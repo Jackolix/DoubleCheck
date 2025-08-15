@@ -9,17 +9,19 @@
 // This file contains some global variables that describe what our
 // sample tile looks like.  For example, it defines what fields a tile has
 // and which fields show in which states of LogonUI. This sample illustrates
-// the use of each UI field type.
+// multi-factor authentication with password and OTP.
 
 #pragma once
 #include "helpers.h"
 
-// The indexes of each of the fields in our credential provider's tiles. Note that we're
-// using each of the nine available field types here.
-enum SAMPLE_FIELD_ID {
+// The indexes of each of the fields in our credential provider's tiles.
+// Multi-factor: password, OTP field, and submit button
+enum SAMPLE_FIELD_ID
+{
     SFI_PASSWORD = 0,
-    SFI_SUBMIT_BUTTON = 1,
-    SFI_NUM_FIELDS = 2,  // Note: if new fields are added, keep NUM_FIELDS last.  This is used as a count of the number of fields
+    SFI_OTP_CODE = 1,
+    SFI_SUBMIT_BUTTON = 2,
+    SFI_NUM_FIELDS = 3,  // Note: if new fields are added, keep NUM_FIELDS last.  This is used as a count of the number of fields
 };
 
 // The first value indicates when the tile is displayed (selected, not selected)
@@ -39,7 +41,8 @@ struct FIELD_STATE_PAIR
 // The Field interactive state indicates when
 static const FIELD_STATE_PAIR s_rgFieldStatePairs[] =
 {
-    { CPFS_DISPLAY_IN_SELECTED_TILE,   CPFIS_FOCUSED },    // SFI_PASSWORD
+    { CPFS_DISPLAY_IN_SELECTED_TILE,   CPFIS_FOCUSED },    // SFI_PASSWORD - initially visible and focused
+    { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_OTP_CODE - initially hidden
     { CPFS_DISPLAY_IN_SELECTED_TILE,   CPFIS_NONE    },    // SFI_SUBMIT_BUTTON
 };
 
@@ -50,13 +53,6 @@ static const FIELD_STATE_PAIR s_rgFieldStatePairs[] =
 static const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR s_rgCredProvFieldDescriptors[] =
 {
     { SFI_PASSWORD,          CPFT_PASSWORD_TEXT, L"Password"                                               },
+    { SFI_OTP_CODE,          CPFT_EDIT_TEXT,     L"Verification Code"                                      },
     { SFI_SUBMIT_BUTTON,     CPFT_SUBMIT_BUTTON, L"Submit"                                                 },
 };
-
-static const PWSTR s_rgComboBoxStrings[] =
-{
-    L"First",
-    L"Second",
-    L"Third",
-};
-

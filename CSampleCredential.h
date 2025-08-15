@@ -104,6 +104,12 @@ public:
 private:
 
     virtual ~CSampleCredential();
+
+    // Helper methods for multi-factor authentication
+    BOOL ValidatePassword(PCWSTR pwzPassword);
+    BOOL ValidateOtpCode(PCWSTR pwzOtpCode);
+    HRESULT SwitchToOtpStep();
+
     long                                    _cRef;
     CREDENTIAL_PROVIDER_USAGE_SCENARIO      _cpus;                                          // The usage scenario for which we were enumerated.
     CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR    _rgCredProvFieldDescriptors[SFI_NUM_FIELDS];    // An array holding the type and name of each field in the tile.
@@ -114,4 +120,8 @@ private:
     ICredentialProviderCredentialEvents2* _pCredProvCredentialEvents;                    // Used to update fields.
     // CredentialEvents2 for Begin and EndFieldUpdates.
     bool                                    _fIsLocalUser;                                  // If the cred prov is assosiating with a local user tile
+
+    // Multi-factor authentication state
+    bool                                    _fPasswordValidated;                            // Tracks if password has been validated
+    bool                                    _fOtpStep;                                      // Tracks if we're in the OTP step
 };

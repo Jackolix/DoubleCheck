@@ -22,7 +22,9 @@ CSampleCredential::CSampleCredential() :
     _pCredProvCredentialEvents(nullptr),
     _pszUserSid(nullptr),
     _pszQualifiedUserName(nullptr),
-    _fIsLocalUser(false)
+    _fIsLocalUser(false),
+    _fPasswordValidated(false),
+    _fOtpStep(false)
 {
     DllAddRef();
 
@@ -48,7 +50,6 @@ CSampleCredential::~CSampleCredential()
     DllRelease();
 }
 
-
 // Initializes one credential with the field information passed in.
 HRESULT CSampleCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     _In_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR const* rgcpfd,
@@ -57,6 +58,8 @@ HRESULT CSampleCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
 {
     HRESULT hr = S_OK;
     _cpus = cpus;
+    _fPasswordValidated = false;
+    _fOtpStep = false;
 
     GUID guidProvider;
     pcpUser->GetProviderID(&guidProvider);
@@ -74,6 +77,10 @@ HRESULT CSampleCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     if (SUCCEEDED(hr))
     {
         hr = SHStrDupW(L"", &_rgFieldStrings[SFI_PASSWORD]);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = SHStrDupW(L"", &_rgFieldStrings[SFI_OTP_CODE]);
     }
     if (SUCCEEDED(hr))
     {
@@ -115,11 +122,6 @@ HRESULT CSampleCredential::UnAdvise()
 }
 
 // LogonUI calls this function when our tile is selected (zoomed)
-// If you simply want fields to show/hide based on the selected state,
-// there's no need to do anything here - you can set that up in the
-// field definitions. But if you want to do something
-// more complicated, like change the contents of a field when the tile is
-// selected, you would do it here.
 HRESULT CSampleCredential::SetSelected(_Out_ BOOL* pbAutoLogon)
 {
     *pbAutoLogon = FALSE;
@@ -128,10 +130,15 @@ HRESULT CSampleCredential::SetSelected(_Out_ BOOL* pbAutoLogon)
 
 // Similarly to SetSelected, LogonUI calls this when your tile was selected
 // and now no longer is. The most common thing to do here (which we do below)
-// is to clear out the password field.
+// is to clear out the password field and reset to initial state.
 HRESULT CSampleCredential::SetDeselected()
 {
     HRESULT hr = S_OK;
+
+    // Reset to initial state
+    _fPasswordValidated = false;
+    _fOtpStep = false;
+
     if (_rgFieldStrings[SFI_PASSWORD])
     {
         size_t lenPassword = wcslen(_rgFieldStrings[SFI_PASSWORD]);
@@ -143,6 +150,17 @@ HRESULT CSampleCredential::SetDeselected()
         if (SUCCEEDED(hr) && _pCredProvCredentialEvents)
         {
             _pCredProvCredentialEvents->SetFieldString(this, SFI_PASSWORD, _rgFieldStrings[SFI_PASSWORD]);
+        }
+    }
+
+    if (_rgFieldStrings[SFI_OTP_CODE])
+    {
+        CoTaskMemFree(_rgFieldStrings[SFI_OTP_CODE]);
+        hr = SHStrDupW(L"", &_rgFieldStrings[SFI_OTP_CODE]);
+
+        if (SUCCEEDED(hr) && _pCredProvCredentialEvents)
+        {
+            _pCredProvCredentialEvents->SetFieldString(this, SFI_OTP_CODE, _rgFieldStrings[SFI_OTP_CODE]);
         }
     }
 
@@ -192,28 +210,32 @@ HRESULT CSampleCredential::GetStringValue(DWORD dwFieldID, _Outptr_result_nullon
     return hr;
 }
 
-// Get the image to show in the user tile - not used in minimal version
+// Get the image to show in the user tile - not used in this version
 HRESULT CSampleCredential::GetBitmapValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ HBITMAP* phbmp)
 {
     HRESULT hr = E_INVALIDARG;
     *phbmp = nullptr;
-    // No bitmap fields in minimal version
+    // No bitmap fields in this version
     return hr;
 }
 
 // Sets pdwAdjacentTo to the index of the field the submit button should be
-// adjacent to. We recommend that the submit button is placed next to the last
-// field which the user is required to enter information in. Optional fields
-// should be below the submit button.
+// adjacent to.
 HRESULT CSampleCredential::GetSubmitButtonValue(DWORD dwFieldID, _Out_ DWORD* pdwAdjacentTo)
 {
     HRESULT hr;
 
     if (SFI_SUBMIT_BUTTON == dwFieldID)
     {
-        // pdwAdjacentTo is a pointer to the fieldID you want the submit button to
-        // appear next to.
-        *pdwAdjacentTo = SFI_PASSWORD;
+        // Position submit button next to the currently active input field
+        if (_fOtpStep)
+        {
+            *pdwAdjacentTo = SFI_OTP_CODE;
+        }
+        else
+        {
+            *pdwAdjacentTo = SFI_PASSWORD;
+        }
         hr = S_OK;
     }
     else
@@ -246,56 +268,84 @@ HRESULT CSampleCredential::SetStringValue(DWORD dwFieldID, _In_ PCWSTR pwz)
     return hr;
 }
 
-// Returns whether a checkbox is checked or not as well as its label.
-// Not used in minimal version
+// Not used in this version
 HRESULT CSampleCredential::GetCheckboxValue(DWORD dwFieldID, _Out_ BOOL* pbChecked, _Outptr_result_nullonfailure_ PWSTR* ppwszLabel)
 {
     *ppwszLabel = nullptr;
     *pbChecked = FALSE;
-    return E_INVALIDARG; // No checkbox in minimal version
+    return E_INVALIDARG;
 }
 
-// Sets whether the specified checkbox is checked or not.
-// Not used in minimal version
 HRESULT CSampleCredential::SetCheckboxValue(DWORD dwFieldID, BOOL bChecked)
 {
-    return E_INVALIDARG; // No checkbox in minimal version
+    return E_INVALIDARG;
 }
 
-// Returns the number of items to be included in the combobox
-// Not used in minimal version
 HRESULT CSampleCredential::GetComboBoxValueCount(DWORD dwFieldID, _Out_ DWORD* pcItems, _Deref_out_range_(< , *pcItems) _Out_ DWORD* pdwSelectedItem)
 {
     *pcItems = 0;
     *pdwSelectedItem = 0;
-    return E_INVALIDARG; // No combobox in minimal version
+    return E_INVALIDARG;
 }
 
-// Called iteratively to fill the combobox with the string (ppwszItem) at index dwItem.
-// Not used in minimal version
 HRESULT CSampleCredential::GetComboBoxValueAt(DWORD dwFieldID, DWORD dwItem, _Outptr_result_nullonfailure_ PWSTR* ppwszItem)
 {
     *ppwszItem = nullptr;
-    return E_INVALIDARG; // No combobox in minimal version
+    return E_INVALIDARG;
 }
 
-// Called when the user changes the selected item in the combobox.
-// Not used in minimal version
 HRESULT CSampleCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSelectedItem)
 {
-    return E_INVALIDARG; // No combobox in minimal version
+    return E_INVALIDARG;
 }
 
-// Called when the user clicks a command link.
-// Not used in minimal version
 HRESULT CSampleCredential::CommandLinkClicked(DWORD dwFieldID)
 {
-    return E_INVALIDARG; // No command links in minimal version
+    return E_INVALIDARG;
 }
 
-// Collect the username and password into a serialized credential for the correct usage scenario
-// (logon/unlock is what's demonstrated in this sample).  LogonUI then passes these credentials
-// back to the system to log on.
+// Helper function to validate password - in real implementation, you'd check against actual credentials
+BOOL CSampleCredential::ValidatePassword(PCWSTR pwzPassword)
+{
+    // For demo purposes, accept any non-empty password
+    // In real implementation, validate against domain/local user credentials
+    return (pwzPassword && wcslen(pwzPassword) > 0);
+}
+
+// Helper function to validate OTP code - implement your OTP validation logic here
+BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
+{
+    // For demo purposes, accept "123456" as valid OTP
+    // In real implementation, validate against your OTP service/algorithm
+    return (pwzOtpCode && wcscmp(pwzOtpCode, L"123456") == 0);
+}
+
+// Switch from password step to OTP step
+HRESULT CSampleCredential::SwitchToOtpStep()
+{
+    HRESULT hr = S_OK;
+
+    if (_pCredProvCredentialEvents)
+    {
+        _pCredProvCredentialEvents->BeginFieldUpdates();
+
+        // Hide password field and show OTP field
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_PASSWORD, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_OTP_CODE, CPFS_DISPLAY_IN_SELECTED_TILE);
+
+        // Clear the OTP field and set focus
+        _pCredProvCredentialEvents->SetFieldString(this, SFI_OTP_CODE, L"");
+        _pCredProvCredentialEvents->SetFieldInteractiveState(this, SFI_OTP_CODE, CPFIS_FOCUSED);
+
+        _pCredProvCredentialEvents->EndFieldUpdates();
+
+        _fOtpStep = true;
+    }
+
+    return hr;
+}
+
+// Multi-factor authentication logic in GetSerialization
 HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
     _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs,
     _Outptr_result_maybenull_ PWSTR* ppwszOptionalStatusText,
@@ -307,99 +357,128 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
     *pcpsiOptionalStatusIcon = CPSI_NONE;
     ZeroMemory(pcpcs, sizeof(*pcpcs));
 
-    // For local user, the domain and user name can be split from _pszQualifiedUserName (domain\username).
-    // CredPackAuthenticationBuffer() cannot be used because it won't work with unlock scenario.
-    if (_fIsLocalUser)
+    if (!_fPasswordValidated)
     {
-        PWSTR pwzProtectedPassword;
-        hr = ProtectIfNecessaryAndCopyPassword(_rgFieldStrings[SFI_PASSWORD], _cpus, &pwzProtectedPassword);
-        if (SUCCEEDED(hr))
+        // Step 1: Validate password
+        if (ValidatePassword(_rgFieldStrings[SFI_PASSWORD]))
         {
-            PWSTR pszDomain;
-            PWSTR pszUsername;
-            hr = SplitDomainAndUsername(_pszQualifiedUserName, &pszDomain, &pszUsername);
+            _fPasswordValidated = true;
+
+            // Switch to OTP step
+            hr = SwitchToOtpStep();
             if (SUCCEEDED(hr))
             {
-                KERB_INTERACTIVE_UNLOCK_LOGON kiul;
-                hr = KerbInteractiveUnlockLogonInit(pszDomain, pszUsername, pwzProtectedPassword, _cpus, &kiul);
-                if (SUCCEEDED(hr))
-                {
-                    // We use KERB_INTERACTIVE_UNLOCK_LOGON in both unlock and logon scenarios.  It contains a
-                    // KERB_INTERACTIVE_LOGON to hold the creds plus a LUID that is filled in for us by Winlogon
-                    // as necessary.
-                    hr = KerbInteractiveUnlockLogonPack(kiul, &pcpcs->rgbSerialization, &pcpcs->cbSerialization);
-                    if (SUCCEEDED(hr))
-                    {
-                        ULONG ulAuthPackage;
-                        hr = RetrieveNegotiateAuthPackage(&ulAuthPackage);
-                        if (SUCCEEDED(hr))
-                        {
-                            pcpcs->ulAuthenticationPackage = ulAuthPackage;
-                            pcpcs->clsidCredentialProvider = CLSID_CSample;
-                            // At this point the credential has created the serialized credential used for logon
-                            // By setting this to CPGSR_RETURN_CREDENTIAL_FINISHED we are letting logonUI know
-                            // that we have all the information we need and it should attempt to submit the
-                            // serialized credential.
-                            *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
-                        }
-                    }
-                }
-                CoTaskMemFree(pszDomain);
-                CoTaskMemFree(pszUsername);
+                // Return "not finished" to continue authentication process
+                *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+                hr = SHStrDupW(L"Please enter your verification code", ppwszOptionalStatusText);
+                *pcpsiOptionalStatusIcon = CPSI_SUCCESS;
             }
-            CoTaskMemFree(pwzProtectedPassword);
         }
+        else
+        {
+            // Invalid password
+            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+            hr = SHStrDupW(L"Invalid password", ppwszOptionalStatusText);
+            *pcpsiOptionalStatusIcon = CPSI_ERROR;
+        }
+        return hr;
     }
     else
     {
-        DWORD dwAuthFlags = CRED_PACK_PROTECTED_CREDENTIALS | CRED_PACK_ID_PROVIDER_CREDENTIALS;
-
-        // First get the size of the authentication buffer to allocate
-        if (!CredPackAuthenticationBuffer(dwAuthFlags, _pszQualifiedUserName, const_cast<PWSTR>(_rgFieldStrings[SFI_PASSWORD]), nullptr, &pcpcs->cbSerialization) &&
-            (GetLastError() == ERROR_INSUFFICIENT_BUFFER))
+        // Step 2: Validate OTP and complete authentication
+        if (ValidateOtpCode(_rgFieldStrings[SFI_OTP_CODE]))
         {
-            pcpcs->rgbSerialization = static_cast<byte*>(CoTaskMemAlloc(pcpcs->cbSerialization));
-            if (pcpcs->rgbSerialization != nullptr)
+            // OTP is valid, proceed with actual credential serialization
+            // This is the same logic as the original implementation for actual login
+
+            // For local user, the domain and user name can be split from _pszQualifiedUserName (domain\username).
+            if (_fIsLocalUser)
             {
-                hr = S_OK;
-
-                // Retrieve the authentication buffer
-                if (CredPackAuthenticationBuffer(dwAuthFlags, _pszQualifiedUserName, const_cast<PWSTR>(_rgFieldStrings[SFI_PASSWORD]), pcpcs->rgbSerialization, &pcpcs->cbSerialization))
+                PWSTR pwzProtectedPassword;
+                hr = ProtectIfNecessaryAndCopyPassword(_rgFieldStrings[SFI_PASSWORD], _cpus, &pwzProtectedPassword);
+                if (SUCCEEDED(hr))
                 {
-                    ULONG ulAuthPackage;
-                    hr = RetrieveNegotiateAuthPackage(&ulAuthPackage);
+                    PWSTR pszDomain;
+                    PWSTR pszUsername;
+                    hr = SplitDomainAndUsername(_pszQualifiedUserName, &pszDomain, &pszUsername);
                     if (SUCCEEDED(hr))
                     {
-                        pcpcs->ulAuthenticationPackage = ulAuthPackage;
-                        pcpcs->clsidCredentialProvider = CLSID_CSample;
-
-                        // At this point the credential has created the serialized credential used for logon
-                        // By setting this to CPGSR_RETURN_CREDENTIAL_FINISHED we are letting logonUI know
-                        // that we have all the information we need and it should attempt to submit the
-                        // serialized credential.
-                        *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
+                        KERB_INTERACTIVE_UNLOCK_LOGON kiul;
+                        hr = KerbInteractiveUnlockLogonInit(pszDomain, pszUsername, pwzProtectedPassword, _cpus, &kiul);
+                        if (SUCCEEDED(hr))
+                        {
+                            hr = KerbInteractiveUnlockLogonPack(kiul, &pcpcs->rgbSerialization, &pcpcs->cbSerialization);
+                            if (SUCCEEDED(hr))
+                            {
+                                ULONG ulAuthPackage;
+                                hr = RetrieveNegotiateAuthPackage(&ulAuthPackage);
+                                if (SUCCEEDED(hr))
+                                {
+                                    pcpcs->ulAuthenticationPackage = ulAuthPackage;
+                                    pcpcs->clsidCredentialProvider = CLSID_CSample;
+                                    *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
+                                }
+                            }
+                        }
+                        CoTaskMemFree(pszDomain);
+                        CoTaskMemFree(pszUsername);
                     }
-                }
-                else
-                {
-                    hr = HRESULT_FROM_WIN32(GetLastError());
-                    if (SUCCEEDED(hr))
-                    {
-                        hr = E_FAIL;
-                    }
-                }
-
-                if (FAILED(hr))
-                {
-                    CoTaskMemFree(pcpcs->rgbSerialization);
+                    CoTaskMemFree(pwzProtectedPassword);
                 }
             }
             else
             {
-                hr = E_OUTOFMEMORY;
+                DWORD dwAuthFlags = CRED_PACK_PROTECTED_CREDENTIALS | CRED_PACK_ID_PROVIDER_CREDENTIALS;
+
+                if (!CredPackAuthenticationBuffer(dwAuthFlags, _pszQualifiedUserName, const_cast<PWSTR>(_rgFieldStrings[SFI_PASSWORD]), nullptr, &pcpcs->cbSerialization) &&
+                    (GetLastError() == ERROR_INSUFFICIENT_BUFFER))
+                {
+                    pcpcs->rgbSerialization = static_cast<byte*>(CoTaskMemAlloc(pcpcs->cbSerialization));
+                    if (pcpcs->rgbSerialization != nullptr)
+                    {
+                        hr = S_OK;
+
+                        if (CredPackAuthenticationBuffer(dwAuthFlags, _pszQualifiedUserName, const_cast<PWSTR>(_rgFieldStrings[SFI_PASSWORD]), pcpcs->rgbSerialization, &pcpcs->cbSerialization))
+                        {
+                            ULONG ulAuthPackage;
+                            hr = RetrieveNegotiateAuthPackage(&ulAuthPackage);
+                            if (SUCCEEDED(hr))
+                            {
+                                pcpcs->ulAuthenticationPackage = ulAuthPackage;
+                                pcpcs->clsidCredentialProvider = CLSID_CSample;
+                                *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
+                            }
+                        }
+                        else
+                        {
+                            hr = HRESULT_FROM_WIN32(GetLastError());
+                            if (SUCCEEDED(hr))
+                            {
+                                hr = E_FAIL;
+                            }
+                        }
+
+                        if (FAILED(hr))
+                        {
+                            CoTaskMemFree(pcpcs->rgbSerialization);
+                        }
+                    }
+                    else
+                    {
+                        hr = E_OUTOFMEMORY;
+                    }
+                }
             }
         }
+        else
+        {
+            // Invalid OTP
+            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+            hr = SHStrDupW(L"Invalid verification code", ppwszOptionalStatusText);
+            *pcpsiOptionalStatusIcon = CPSI_ERROR;
+        }
     }
+
     return hr;
 }
 
@@ -417,10 +496,6 @@ static const REPORT_RESULT_STATUS_INFO s_rgLogonStatusInfo[] =
     { STATUS_ACCOUNT_RESTRICTION, STATUS_ACCOUNT_DISABLED, L"The account is disabled.", CPSI_WARNING },
 };
 
-// ReportResult is completely optional.  Its purpose is to allow a credential to customize the string
-// and the icon displayed in the case of a logon failure.  For example, we have chosen to
-// customize the error shown in the case of bad username/password and in the case of the account
-// being disabled.
 HRESULT CSampleCredential::ReportResult(NTSTATUS ntsStatus,
     NTSTATUS ntsSubstatus,
     _Outptr_result_maybenull_ PWSTR* ppwszOptionalStatusText,
@@ -449,17 +524,20 @@ HRESULT CSampleCredential::ReportResult(NTSTATUS ntsStatus,
         }
     }
 
-    // If we failed the logon, try to erase the password field.
+    // If we failed the logon, try to erase the password field and reset state.
     if (FAILED(HRESULT_FROM_NT(ntsStatus)))
     {
         if (_pCredProvCredentialEvents)
         {
             _pCredProvCredentialEvents->SetFieldString(this, SFI_PASSWORD, L"");
+            _pCredProvCredentialEvents->SetFieldString(this, SFI_OTP_CODE, L"");
         }
+
+        // Reset authentication state
+        _fPasswordValidated = false;
+        _fOtpStep = false;
     }
 
-    // Since nullptr is a valid value for *ppwszOptionalStatusText and *pcpsiOptionalStatusIcon
-    // this function can't fail.
     return S_OK;
 }
 
@@ -472,13 +550,10 @@ HRESULT CSampleCredential::GetUserSid(_Outptr_result_nullonfailure_ PWSTR* ppszS
     {
         hr = SHStrDupW(_pszUserSid, ppszSid);
     }
-    // Return S_FALSE with a null SID in ppszSid for the
-    // credential to be associated with an empty user tile.
-
     return hr;
 }
 
-// GetFieldOptions to enable the password reveal button and touch keyboard auto-invoke in the password field.
+// GetFieldOptions to enable the password reveal button in the password field.
 HRESULT CSampleCredential::GetFieldOptions(DWORD dwFieldID,
     _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_FIELD_OPTIONS* pcpcfo)
 {
