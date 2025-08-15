@@ -414,14 +414,14 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
         {
             _fPasswordValidated = true;
 
-            // Switch to OTP step
+            // Switch to OTP step automatically without status message
             hr = SwitchToOtpStep();
             if (SUCCEEDED(hr))
             {
                 // Return "not finished" to continue authentication process
+                // No status message - user goes directly to OTP field
                 *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-                hr = SHStrDupW(L"Please enter your verification code", ppwszOptionalStatusText);
-                *pcpsiOptionalStatusIcon = CPSI_SUCCESS;
+                hr = S_OK;
             }
         }
         else
