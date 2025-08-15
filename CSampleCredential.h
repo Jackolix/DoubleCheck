@@ -42,7 +42,7 @@ public:
         return cRef;
     }
 
-    IFACEMETHODIMP QueryInterface(_In_ REFIID riid, _COM_Outptr_ void **ppv)
+    IFACEMETHODIMP QueryInterface(_In_ REFIID riid, _COM_Outptr_ void** ppv)
     {
         static const QITAB qit[] =
         {
@@ -53,55 +53,55 @@ public:
         };
         return QISearch(this, qit, riid, ppv);
     }
-  public:
+public:
     // ICredentialProviderCredential
-    IFACEMETHODIMP Advise(_In_ ICredentialProviderCredentialEvents *pcpce);
+    IFACEMETHODIMP Advise(_In_ ICredentialProviderCredentialEvents* pcpce);
     IFACEMETHODIMP UnAdvise();
 
-    IFACEMETHODIMP SetSelected(_Out_ BOOL *pbAutoLogon);
+    IFACEMETHODIMP SetSelected(_Out_ BOOL* pbAutoLogon);
     IFACEMETHODIMP SetDeselected();
 
     IFACEMETHODIMP GetFieldState(DWORD dwFieldID,
-                                 _Out_ CREDENTIAL_PROVIDER_FIELD_STATE *pcpfs,
-                                 _Out_ CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE *pcpfis);
+        _Out_ CREDENTIAL_PROVIDER_FIELD_STATE* pcpfs,
+        _Out_ CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE* pcpfis);
 
-    IFACEMETHODIMP GetStringValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ PWSTR *ppwsz);
-    IFACEMETHODIMP GetBitmapValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ HBITMAP *phbmp);
-    IFACEMETHODIMP GetCheckboxValue(DWORD dwFieldID, _Out_ BOOL *pbChecked, _Outptr_result_nullonfailure_ PWSTR *ppwszLabel);
-    IFACEMETHODIMP GetComboBoxValueCount(DWORD dwFieldID, _Out_ DWORD *pcItems, _Deref_out_range_(<, *pcItems) _Out_ DWORD *pdwSelectedItem);
-    IFACEMETHODIMP GetComboBoxValueAt(DWORD dwFieldID, DWORD dwItem, _Outptr_result_nullonfailure_ PWSTR *ppwszItem);
-    IFACEMETHODIMP GetSubmitButtonValue(DWORD dwFieldID, _Out_ DWORD *pdwAdjacentTo);
+    IFACEMETHODIMP GetStringValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ PWSTR* ppwsz);
+    IFACEMETHODIMP GetBitmapValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ HBITMAP* phbmp);
+    IFACEMETHODIMP GetCheckboxValue(DWORD dwFieldID, _Out_ BOOL* pbChecked, _Outptr_result_nullonfailure_ PWSTR* ppwszLabel);
+    IFACEMETHODIMP GetComboBoxValueCount(DWORD dwFieldID, _Out_ DWORD* pcItems, _Deref_out_range_(< , *pcItems) _Out_ DWORD* pdwSelectedItem);
+    IFACEMETHODIMP GetComboBoxValueAt(DWORD dwFieldID, DWORD dwItem, _Outptr_result_nullonfailure_ PWSTR* ppwszItem);
+    IFACEMETHODIMP GetSubmitButtonValue(DWORD dwFieldID, _Out_ DWORD* pdwAdjacentTo);
 
     IFACEMETHODIMP SetStringValue(DWORD dwFieldID, _In_ PCWSTR pwz);
     IFACEMETHODIMP SetCheckboxValue(DWORD dwFieldID, BOOL bChecked);
     IFACEMETHODIMP SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSelectedItem);
     IFACEMETHODIMP CommandLinkClicked(DWORD dwFieldID);
 
-    IFACEMETHODIMP GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE *pcpgsr,
-                                    _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION *pcpcs,
-                                    _Outptr_result_maybenull_ PWSTR *ppwszOptionalStatusText,
-                                    _Out_ CREDENTIAL_PROVIDER_STATUS_ICON *pcpsiOptionalStatusIcon);
+    IFACEMETHODIMP GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+        _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs,
+        _Outptr_result_maybenull_ PWSTR* ppwszOptionalStatusText,
+        _Out_ CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
     IFACEMETHODIMP ReportResult(NTSTATUS ntsStatus,
-                                NTSTATUS ntsSubstatus,
-                                _Outptr_result_maybenull_ PWSTR *ppwszOptionalStatusText,
-                                _Out_ CREDENTIAL_PROVIDER_STATUS_ICON *pcpsiOptionalStatusIcon);
+        NTSTATUS ntsSubstatus,
+        _Outptr_result_maybenull_ PWSTR* ppwszOptionalStatusText,
+        _Out_ CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
 
 
     // ICredentialProviderCredential2
-    IFACEMETHODIMP GetUserSid(_Outptr_result_nullonfailure_ PWSTR *ppszSid);
+    IFACEMETHODIMP GetUserSid(_Outptr_result_nullonfailure_ PWSTR* ppszSid);
 
     // ICredentialProviderCredentialWithFieldOptions
     IFACEMETHODIMP GetFieldOptions(DWORD dwFieldID,
-                                   _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_FIELD_OPTIONS *pcpcfo);
+        _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_FIELD_OPTIONS* pcpcfo);
 
-  public:
+public:
     HRESULT Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
-                       _In_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR const *rgcpfd,
-                       _In_ FIELD_STATE_PAIR const *rgfsp,
-                       _In_ ICredentialProviderUser *pcpUser);
+        _In_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR const* rgcpfd,
+        _In_ FIELD_STATE_PAIR const* rgfsp,
+        _In_ ICredentialProviderUser* pcpUser);
     CSampleCredential();
 
-  private:
+private:
 
     virtual ~CSampleCredential();
     long                                    _cRef;
@@ -111,10 +111,7 @@ public:
     PWSTR                                   _rgFieldStrings[SFI_NUM_FIELDS];                // An array holding the string value of each field. This is different from the name of the field held in _rgCredProvFieldDescriptors.
     PWSTR                                   _pszUserSid;
     PWSTR                                   _pszQualifiedUserName;                          // The user name that's used to pack the authentication buffer
-    ICredentialProviderCredentialEvents2*    _pCredProvCredentialEvents;                    // Used to update fields.
-                                                                                            // CredentialEvents2 for Begin and EndFieldUpdates.
-    BOOL                                    _fChecked;                                      // Tracks the state of our checkbox.
-    DWORD                                   _dwComboIndex;                                  // Tracks the current index of our combobox.
-    bool                                    _fShowControls;                                 // Tracks the state of our show/hide controls link.
+    ICredentialProviderCredentialEvents2* _pCredProvCredentialEvents;                    // Used to update fields.
+    // CredentialEvents2 for Begin and EndFieldUpdates.
     bool                                    _fIsLocalUser;                                  // If the cred prov is assosiating with a local user tile
 };
