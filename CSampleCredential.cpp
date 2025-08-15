@@ -304,12 +304,62 @@ HRESULT CSampleCredential::CommandLinkClicked(DWORD dwFieldID)
     return E_INVALIDARG;
 }
 
-// Helper function to validate password - in real implementation, you'd check against actual credentials
+// Helper function to validate password against Windows credentials
 BOOL CSampleCredential::ValidatePassword(PCWSTR pwzPassword)
 {
-    // For demo purposes, accept any non-empty password
-    // In real implementation, validate against domain/local user credentials
-    return (pwzPassword && wcslen(pwzPassword) > 0);
+    if (!pwzPassword || wcslen(pwzPassword) == 0)
+    {
+        return FALSE;
+    }
+
+    // For actual password validation, we need domain and username
+    if (!_pszQualifiedUserName)
+    {
+        return FALSE;
+    }
+
+    PWSTR pszDomain = nullptr;
+    PWSTR pszUsername = nullptr;
+
+    // Split the qualified username (domain\username)
+    HRESULT hr = SplitDomainAndUsername(_pszQualifiedUserName, &pszDomain, &pszUsername);
+    if (FAILED(hr))
+    {
+        return FALSE;
+    }
+
+    BOOL isValid = FALSE;
+    HANDLE hToken = nullptr;
+
+    // Use LogonUser to validate credentials without creating a full logon session
+    // LOGON32_LOGON_NETWORK doesn't affect interactive logon and is safer for validation
+    if (LogonUser(
+        pszUsername,
+        pszDomain,
+        pwzPassword,
+        LOGON32_LOGON_NETWORK,          // Network logon - doesn't affect interactive session
+        LOGON32_PROVIDER_DEFAULT,       // Use default provider
+        &hToken))
+    {
+        isValid = TRUE;
+        CloseHandle(hToken);
+    }
+    else
+    {
+        // Check the error - if it's wrong password vs account locked, etc.
+        DWORD dwError = GetLastError();
+        // You could log different error types here for debugging
+        // ERROR_LOGON_FAILURE = wrong password
+        // ERROR_ACCOUNT_LOCKED_OUT = account locked
+        // ERROR_PASSWORD_EXPIRED = password expired
+        isValid = FALSE;
+    }
+
+    // Clean up
+    CoTaskMemFree(pszDomain);
+    CoTaskMemFree(pszUsername);
+
+    return isValid;
 }
 
 // Helper function to validate OTP code - implement your OTP validation logic here
