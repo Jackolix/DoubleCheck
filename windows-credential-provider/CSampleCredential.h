@@ -1,21 +1,11 @@
 //
-// THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
-// ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED TO
-// THE IMPLIED WARRANTIES OF MERCHANTABILITY AND/OR FITNESS FOR A
-// PARTICULAR PURPOSE.
+// CSampleCredential.h (Updated with Configuration Support)
 //
-// Copyright (c) Microsoft Corporation. All rights reserved.
-//
-// CSampleCredential is our implementation of ICredentialProviderCredential.
-// ICredentialProviderCredential is what LogonUI uses to let a credential
-// provider specify what a user tile looks like and then tell it what the
-// user has entered into the tile.  ICredentialProviderCredential is also
-// responsible for packaging up the users credentials into a buffer that
-// LogonUI then sends on to LSA.
 
 #pragma once
 
 #include "common.h"
+#include "ConfigService.h"  // Add configuration support
 #include <windows.h>
 #include <strsafe.h>
 #include <shlguid.h>
@@ -110,6 +100,11 @@ private:
     BOOL ValidateOtpCode(PCWSTR pwzOtpCode);
     HRESULT SwitchToOtpStep();
 
+    // Configuration-related helper methods
+    bool Initialize2FAConfig();
+    bool Is2FARequiredForUser();
+    void LogAuthenticationAttempt(bool success, const std::wstring& reason = L"");
+
     long                                    _cRef;
     CREDENTIAL_PROVIDER_USAGE_SCENARIO      _cpus;                                          // The usage scenario for which we were enumerated.
     CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR    _rgCredProvFieldDescriptors[SFI_NUM_FIELDS];    // An array holding the type and name of each field in the tile.
@@ -117,11 +112,14 @@ private:
     PWSTR                                   _rgFieldStrings[SFI_NUM_FIELDS];                // An array holding the string value of each field. This is different from the name of the field held in _rgCredProvFieldDescriptors.
     PWSTR                                   _pszUserSid;
     PWSTR                                   _pszQualifiedUserName;                          // The user name that's used to pack the authentication buffer
-    ICredentialProviderCredentialEvents2* _pCredProvCredentialEvents;                    // Used to update fields.
+    ICredentialProviderCredentialEvents2* _pCredProvCredentialEvents;                       // Used to update fields.
     // CredentialEvents2 for Begin and EndFieldUpdates.
     bool                                    _fIsLocalUser;                                  // If the cred prov is assosiating with a local user tile
 
     // Multi-factor authentication state
     bool                                    _fPasswordValidated;                            // Tracks if password has been validated
     bool                                    _fOtpStep;                                      // Tracks if we're in the OTP step
+
+    // Configuration state
+    bool                                    _fConfigInitialized;                            // Tracks if configuration was loaded successfully
 };

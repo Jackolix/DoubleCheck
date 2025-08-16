@@ -50,9 +50,10 @@ static const FIELD_STATE_PAIR s_rgFieldStatePairs[] =
 // The first field is the index of the field.
 // The second is the type of the field.
 // The third is the name of the field, NOT the value which will appear in the field.
+// Fixed: Use const_cast to work around C++17 strict string literal conversion
 static const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR s_rgCredProvFieldDescriptors[] =
 {
-    { SFI_PASSWORD,          CPFT_PASSWORD_TEXT, L"Password"                                               },
-    { SFI_OTP_CODE,          CPFT_EDIT_TEXT,     L"Verification Code"                                      },
-    { SFI_SUBMIT_BUTTON,     CPFT_SUBMIT_BUTTON, L"Submit"                                                 },
+    { SFI_PASSWORD,          CPFT_PASSWORD_TEXT, const_cast<LPWSTR>(L"Password")                          },
+    { SFI_OTP_CODE,          CPFT_EDIT_TEXT,     const_cast<LPWSTR>(L"Verification Code")                },
+    { SFI_SUBMIT_BUTTON,     CPFT_SUBMIT_BUTTON, const_cast<LPWSTR>(L"Submit")                           },
 };

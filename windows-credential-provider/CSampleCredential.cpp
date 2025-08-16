@@ -1,12 +1,6 @@
 //
-// THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
-// ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED TO
-// THE IMPLIED WARRANTIES OF MERCHANTABILITY AND/OR FITNESS FOR A
-// PARTICULAR PURPOSE.
-//
-// Copyright (c) Microsoft Corporation. All rights reserved.
-//
-//
+// CSampleCredential.cpp (Complete Implementation with Configuration Support)
+// 
 
 #ifndef WIN32_NO_STATUS
 #include <ntstatus.h>
@@ -16,6 +10,8 @@
 #include "CSampleCredential.h"
 #include "common.h"
 #include "guid.h"
+#include "ConfigService.h"  // Add configuration support
+#include <string>
 
 CSampleCredential::CSampleCredential() :
     _cRef(1),
@@ -24,13 +20,17 @@ CSampleCredential::CSampleCredential() :
     _pszQualifiedUserName(nullptr),
     _fIsLocalUser(false),
     _fPasswordValidated(false),
-    _fOtpStep(false)
+    _fOtpStep(false),
+    _fConfigInitialized(false)  // Initialize configuration state
 {
     DllAddRef();
 
     ZeroMemory(_rgCredProvFieldDescriptors, sizeof(_rgCredProvFieldDescriptors));
     ZeroMemory(_rgFieldStatePairs, sizeof(_rgFieldStatePairs));
     ZeroMemory(_rgFieldStrings, sizeof(_rgFieldStrings));
+
+    // Initialize configuration service
+    Initialize2FAConfig();
 }
 
 CSampleCredential::~CSampleCredential()
@@ -48,6 +48,365 @@ CSampleCredential::~CSampleCredential()
     CoTaskMemFree(_pszUserSid);
     CoTaskMemFree(_pszQualifiedUserName);
     DllRelease();
+}
+
+// ICredentialProviderCredential interface methods
+
+HRESULT CSampleCredential::Advise(_In_ ICredentialProviderCredentialEvents* pcpce)
+{
+    if (_pCredProvCredentialEvents)
+    {
+        _pCredProvCredentialEvents->Release();
+        _pCredProvCredentialEvents = nullptr;
+    }
+
+    if (pcpce)
+    {
+        HRESULT hr = pcpce->QueryInterface(IID_ICredentialProviderCredentialEvents2,
+            (void**)&_pCredProvCredentialEvents);
+        if (FAILED(hr))
+        {
+            _pCredProvCredentialEvents = nullptr;
+            return S_OK;
+        }
+    }
+
+    return S_OK;
+}
+
+HRESULT CSampleCredential::UnAdvise()
+{
+    if (_pCredProvCredentialEvents)
+    {
+        _pCredProvCredentialEvents->Release();
+        _pCredProvCredentialEvents = nullptr;
+    }
+    return S_OK;
+}
+
+HRESULT CSampleCredential::SetSelected(_Out_ BOOL* pbAutoLogon)
+{
+    *pbAutoLogon = FALSE;
+    return S_OK;
+}
+
+HRESULT CSampleCredential::SetDeselected()
+{
+    HRESULT hr = S_OK;
+    if (_rgFieldStrings[SFI_PASSWORD])
+    {
+        size_t lenPassword = wcslen(_rgFieldStrings[SFI_PASSWORD]);
+        SecureZeroMemory(_rgFieldStrings[SFI_PASSWORD], lenPassword * sizeof(*_rgFieldStrings[SFI_PASSWORD]));
+    }
+    return hr;
+}
+
+HRESULT CSampleCredential::GetFieldState(DWORD dwFieldID,
+    _Out_ CREDENTIAL_PROVIDER_FIELD_STATE* pcpfs,
+    _Out_ CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE* pcpfis)
+{
+    HRESULT hr;
+    if ((dwFieldID < SFI_NUM_FIELDS) && pcpfs && pcpfis)
+    {
+        *pcpfs = _rgFieldStatePairs[dwFieldID].cpfs;
+        *pcpfis = _rgFieldStatePairs[dwFieldID].cpfis;
+        hr = S_OK;
+    }
+    else
+    {
+        hr = E_INVALIDARG;
+    }
+    return hr;
+}
+
+HRESULT CSampleCredential::GetStringValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ PWSTR* ppwsz)
+{
+    HRESULT hr;
+    *ppwsz = nullptr;
+
+    // Check that dwFieldID is a legitimate index
+    if (dwFieldID < SFI_NUM_FIELDS && ppwsz)
+    {
+        // Make a copy of the string and return that. The caller
+        // is responsible for freeing it.
+        hr = SHStrDupW(_rgFieldStrings[dwFieldID], ppwsz);
+    }
+    else
+    {
+        hr = E_INVALIDARG;
+    }
+
+    return hr;
+}
+
+HRESULT CSampleCredential::GetBitmapValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ HBITMAP* phbmp)
+{
+    HRESULT hr;
+    *phbmp = nullptr;
+
+    if ((SFI_SUBMIT_BUTTON == dwFieldID))
+    {
+        HBITMAP hbmp = LoadBitmap(HINST_THISDLL, MAKEINTRESOURCE(IDB_TILE_IMAGE));
+        if (hbmp != nullptr)
+        {
+            hr = S_OK;
+            *phbmp = hbmp;
+        }
+        else
+        {
+            hr = HRESULT_FROM_WIN32(GetLastError());
+        }
+    }
+    else
+    {
+        hr = E_INVALIDARG;
+    }
+
+    return hr;
+}
+
+HRESULT CSampleCredential::GetCheckboxValue(DWORD dwFieldID, _Out_ BOOL* pbChecked, _Outptr_result_nullonfailure_ PWSTR* ppwszLabel)
+{
+    UNREFERENCED_PARAMETER(dwFieldID);
+    UNREFERENCED_PARAMETER(pbChecked);
+    UNREFERENCED_PARAMETER(ppwszLabel);
+
+    // We don't have any checkbox fields in this sample
+    return E_INVALIDARG;
+}
+
+HRESULT CSampleCredential::GetComboBoxValueCount(DWORD dwFieldID, _Out_ DWORD* pcItems, _Deref_out_range_(< , *pcItems) _Out_ DWORD* pdwSelectedItem)
+{
+    UNREFERENCED_PARAMETER(dwFieldID);
+    UNREFERENCED_PARAMETER(pcItems);
+    UNREFERENCED_PARAMETER(pdwSelectedItem);
+
+    // We don't have any combobox fields in this sample
+    return E_INVALIDARG;
+}
+
+HRESULT CSampleCredential::GetComboBoxValueAt(DWORD dwFieldID, DWORD dwItem, _Outptr_result_nullonfailure_ PWSTR* ppwszItem)
+{
+    UNREFERENCED_PARAMETER(dwFieldID);
+    UNREFERENCED_PARAMETER(dwItem);
+    UNREFERENCED_PARAMETER(ppwszItem);
+
+    // We don't have any combobox fields in this sample
+    return E_INVALIDARG;
+}
+
+HRESULT CSampleCredential::GetSubmitButtonValue(DWORD dwFieldID, _Out_ DWORD* pdwAdjacentTo)
+{
+    HRESULT hr;
+
+    if (SFI_SUBMIT_BUTTON == dwFieldID && pdwAdjacentTo)
+    {
+        // pdwAdjacentTo is a pointer to the fieldID you want the submit button to 
+        // appear next to.
+        if (_fOtpStep)
+        {
+            *pdwAdjacentTo = SFI_OTP_CODE;
+        }
+        else
+        {
+            *pdwAdjacentTo = SFI_PASSWORD;
+        }
+        hr = S_OK;
+    }
+    else
+    {
+        hr = E_INVALIDARG;
+    }
+    return hr;
+}
+
+HRESULT CSampleCredential::SetStringValue(DWORD dwFieldID, _In_ PCWSTR pwz)
+{
+    HRESULT hr;
+
+    // Validate parameters.
+    if (dwFieldID < SFI_NUM_FIELDS &&
+        (CPFT_EDIT_TEXT == _rgCredProvFieldDescriptors[dwFieldID].cpft ||
+            CPFT_PASSWORD_TEXT == _rgCredProvFieldDescriptors[dwFieldID].cpft))
+    {
+        PWSTR* ppwszStored = &_rgFieldStrings[dwFieldID];
+        CoTaskMemFree(*ppwszStored);
+        hr = SHStrDupW(pwz, ppwszStored);
+    }
+    else
+    {
+        hr = E_INVALIDARG;
+    }
+
+    return hr;
+}
+
+HRESULT CSampleCredential::SetCheckboxValue(DWORD dwFieldID, BOOL bChecked)
+{
+    UNREFERENCED_PARAMETER(dwFieldID);
+    UNREFERENCED_PARAMETER(bChecked);
+
+    // We don't have any checkbox fields in this sample
+    return E_INVALIDARG;
+}
+
+HRESULT CSampleCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSelectedItem)
+{
+    UNREFERENCED_PARAMETER(dwFieldID);
+    UNREFERENCED_PARAMETER(dwSelectedItem);
+
+    // We don't have any combobox fields in this sample
+    return E_INVALIDARG;
+}
+
+HRESULT CSampleCredential::CommandLinkClicked(DWORD dwFieldID)
+{
+    UNREFERENCED_PARAMETER(dwFieldID);
+
+    // We don't have any command link fields in this sample
+    return E_INVALIDARG;
+}
+
+HRESULT CSampleCredential::ReportResult(NTSTATUS ntsStatus,
+    NTSTATUS ntsSubstatus,
+    _Outptr_result_maybenull_ PWSTR* ppwszOptionalStatusText,
+    _Out_ CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
+{
+    UNREFERENCED_PARAMETER(ntsStatus);
+    UNREFERENCED_PARAMETER(ntsSubstatus);
+
+    *ppwszOptionalStatusText = nullptr;
+    *pcpsiOptionalStatusIcon = CPSI_NONE;
+
+    // Since we're not setting an optional status text or icon, we can just return S_OK
+    return S_OK;
+}
+
+// ICredentialProviderCredential2
+HRESULT CSampleCredential::GetUserSid(_Outptr_result_nullonfailure_ PWSTR* ppszSid)
+{
+    *ppszSid = nullptr;
+    HRESULT hr = E_UNEXPECTED;
+    if (_pszUserSid != nullptr)
+    {
+        hr = SHStrDupW(_pszUserSid, ppszSid);
+    }
+    // Return S_FALSE with a null SID in ppszSid for the
+    // credential to be associated with an empty user tile.
+
+    return hr;
+}
+
+// ICredentialProviderCredentialWithFieldOptions
+HRESULT CSampleCredential::GetFieldOptions(DWORD dwFieldID,
+    _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_FIELD_OPTIONS* pcpcfo)
+{
+    *pcpcfo = CPCFO_NONE;
+
+    if (dwFieldID == SFI_PASSWORD)
+    {
+        *pcpcfo = CPCFO_ENABLE_PASSWORD_REVEAL;
+    }
+
+    return S_OK;
+}
+
+// Helper function to validate password against Windows credentials
+BOOL CSampleCredential::ValidatePassword(PCWSTR pwzPassword)
+{
+    if (!pwzPassword || wcslen(pwzPassword) == 0)
+    {
+        return FALSE;
+    }
+
+    // For actual password validation, we need domain and username
+    if (!_pszQualifiedUserName)
+    {
+        return FALSE;
+    }
+
+    PWSTR pszDomain = nullptr;
+    PWSTR pszUsername = nullptr;
+
+    // Split the qualified username (domain\username)
+    HRESULT hr = SplitDomainAndUsername(_pszQualifiedUserName, &pszDomain, &pszUsername);
+    if (FAILED(hr))
+    {
+        return FALSE;
+    }
+
+    BOOL isValid = FALSE;
+    HANDLE hToken = nullptr;
+
+    // Use LogonUser to validate credentials without creating a full logon session
+    // LOGON32_LOGON_NETWORK doesn't affect interactive logon and is safer for validation
+    if (LogonUser(
+        pszUsername,
+        pszDomain,
+        pwzPassword,
+        LOGON32_LOGON_NETWORK,          // Network logon - doesn't affect interactive session
+        LOGON32_PROVIDER_DEFAULT,       // Use default provider
+        &hToken))
+    {
+        isValid = TRUE;
+        CloseHandle(hToken);
+    }
+    else
+    {
+        // Check the error - if it's wrong password vs account locked, etc.
+        DWORD dwError = GetLastError();
+
+        // Log different error types for debugging
+        std::wstring errorReason;
+        switch (dwError) {
+        case ERROR_LOGON_FAILURE:
+            errorReason = L"Invalid password";
+            break;
+        case ERROR_ACCOUNT_LOCKED_OUT:
+            errorReason = L"Account locked";
+            break;
+        case ERROR_PASSWORD_EXPIRED:
+            errorReason = L"Password expired";
+            break;
+        default:
+            errorReason = L"Logon failed with error " + std::to_wstring(dwError);
+            break;
+        }
+
+        LogAuthenticationAttempt(false, errorReason);
+        isValid = FALSE;
+    }
+
+    // Clean up
+    CoTaskMemFree(pszDomain);
+    CoTaskMemFree(pszUsername);
+
+    return isValid;
+}
+
+// Switch from password step to OTP step
+HRESULT CSampleCredential::SwitchToOtpStep()
+{
+    HRESULT hr = S_OK;
+
+    if (_pCredProvCredentialEvents)
+    {
+        _pCredProvCredentialEvents->BeginFieldUpdates();
+
+        // Hide password field and show OTP field
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_PASSWORD, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_OTP_CODE, CPFS_DISPLAY_IN_SELECTED_TILE);
+
+        // Clear the OTP field and set focus
+        _pCredProvCredentialEvents->SetFieldString(this, SFI_OTP_CODE, L"");
+        _pCredProvCredentialEvents->SetFieldInteractiveState(this, SFI_OTP_CODE, CPFIS_FOCUSED);
+
+        _pCredProvCredentialEvents->EndFieldUpdates();
+
+        _fOtpStep = true;
+    }
+
+    return hr;
 }
 
 // Initializes one credential with the field information passed in.
@@ -100,302 +459,37 @@ HRESULT CSampleCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     return hr;
 }
 
-// LogonUI calls this in order to give us a callback in case we need to notify it of anything.
-HRESULT CSampleCredential::Advise(_In_ ICredentialProviderCredentialEvents* pcpce)
-{
-    if (_pCredProvCredentialEvents != nullptr)
-    {
-        _pCredProvCredentialEvents->Release();
-    }
-    return pcpce->QueryInterface(IID_PPV_ARGS(&_pCredProvCredentialEvents));
-}
-
-// LogonUI calls this to tell us to release the callback.
-HRESULT CSampleCredential::UnAdvise()
-{
-    if (_pCredProvCredentialEvents)
-    {
-        _pCredProvCredentialEvents->Release();
-    }
-    _pCredProvCredentialEvents = nullptr;
-    return S_OK;
-}
-
-// LogonUI calls this function when our tile is selected (zoomed)
-HRESULT CSampleCredential::SetSelected(_Out_ BOOL* pbAutoLogon)
-{
-    *pbAutoLogon = FALSE;
-    return S_OK;
-}
-
-// Similarly to SetSelected, LogonUI calls this when your tile was selected
-// and now no longer is. The most common thing to do here (which we do below)
-// is to clear out the password field and reset to initial state.
-HRESULT CSampleCredential::SetDeselected()
-{
-    HRESULT hr = S_OK;
-
-    // Reset to initial state
-    _fPasswordValidated = false;
-    _fOtpStep = false;
-
-    if (_rgFieldStrings[SFI_PASSWORD])
-    {
-        size_t lenPassword = wcslen(_rgFieldStrings[SFI_PASSWORD]);
-        SecureZeroMemory(_rgFieldStrings[SFI_PASSWORD], lenPassword * sizeof(*_rgFieldStrings[SFI_PASSWORD]));
-
-        CoTaskMemFree(_rgFieldStrings[SFI_PASSWORD]);
-        hr = SHStrDupW(L"", &_rgFieldStrings[SFI_PASSWORD]);
-
-        if (SUCCEEDED(hr) && _pCredProvCredentialEvents)
-        {
-            _pCredProvCredentialEvents->SetFieldString(this, SFI_PASSWORD, _rgFieldStrings[SFI_PASSWORD]);
-        }
-    }
-
-    if (_rgFieldStrings[SFI_OTP_CODE])
-    {
-        CoTaskMemFree(_rgFieldStrings[SFI_OTP_CODE]);
-        hr = SHStrDupW(L"", &_rgFieldStrings[SFI_OTP_CODE]);
-
-        if (SUCCEEDED(hr) && _pCredProvCredentialEvents)
-        {
-            _pCredProvCredentialEvents->SetFieldString(this, SFI_OTP_CODE, _rgFieldStrings[SFI_OTP_CODE]);
-        }
-    }
-
-    return hr;
-}
-
-// Get info for a particular field of a tile. Called by logonUI to get information
-// to display the tile.
-HRESULT CSampleCredential::GetFieldState(DWORD dwFieldID,
-    _Out_ CREDENTIAL_PROVIDER_FIELD_STATE* pcpfs,
-    _Out_ CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE* pcpfis)
-{
-    HRESULT hr;
-
-    // Validate our parameters.
-    if ((dwFieldID < ARRAYSIZE(_rgFieldStatePairs)))
-    {
-        *pcpfs = _rgFieldStatePairs[dwFieldID].cpfs;
-        *pcpfis = _rgFieldStatePairs[dwFieldID].cpfis;
-        hr = S_OK;
-    }
-    else
-    {
-        hr = E_INVALIDARG;
-    }
-    return hr;
-}
-
-// Sets ppwsz to the string value of the field at the index dwFieldID
-HRESULT CSampleCredential::GetStringValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ PWSTR* ppwsz)
-{
-    HRESULT hr;
-    *ppwsz = nullptr;
-
-    // Check to make sure dwFieldID is a legitimate index
-    if (dwFieldID < ARRAYSIZE(_rgCredProvFieldDescriptors))
-    {
-        // Make a copy of the string and return that. The caller
-        // is responsible for freeing it.
-        hr = SHStrDupW(_rgFieldStrings[dwFieldID], ppwsz);
-    }
-    else
-    {
-        hr = E_INVALIDARG;
-    }
-
-    return hr;
-}
-
-// Get the image to show in the user tile - not used in this version
-HRESULT CSampleCredential::GetBitmapValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ HBITMAP* phbmp)
-{
-    HRESULT hr = E_INVALIDARG;
-    *phbmp = nullptr;
-    // No bitmap fields in this version
-    return hr;
-}
-
-// Sets pdwAdjacentTo to the index of the field the submit button should be
-// adjacent to.
-HRESULT CSampleCredential::GetSubmitButtonValue(DWORD dwFieldID, _Out_ DWORD* pdwAdjacentTo)
-{
-    HRESULT hr;
-
-    if (SFI_SUBMIT_BUTTON == dwFieldID)
-    {
-        // Position submit button next to the currently active input field
-        if (_fOtpStep)
-        {
-            *pdwAdjacentTo = SFI_OTP_CODE;
-        }
-        else
-        {
-            *pdwAdjacentTo = SFI_PASSWORD;
-        }
-        hr = S_OK;
-    }
-    else
-    {
-        hr = E_INVALIDARG;
-    }
-    return hr;
-}
-
-// Sets the value of a field which can accept a string as a value.
-// This is called on each keystroke when a user types into an edit field
-HRESULT CSampleCredential::SetStringValue(DWORD dwFieldID, _In_ PCWSTR pwz)
-{
-    HRESULT hr;
-
-    // Validate parameters.
-    if (dwFieldID < ARRAYSIZE(_rgCredProvFieldDescriptors) &&
-        (CPFT_EDIT_TEXT == _rgCredProvFieldDescriptors[dwFieldID].cpft ||
-            CPFT_PASSWORD_TEXT == _rgCredProvFieldDescriptors[dwFieldID].cpft))
-    {
-        PWSTR* ppwszStored = &_rgFieldStrings[dwFieldID];
-        CoTaskMemFree(*ppwszStored);
-        hr = SHStrDupW(pwz, ppwszStored);
-    }
-    else
-    {
-        hr = E_INVALIDARG;
-    }
-
-    return hr;
-}
-
-// Not used in this version
-HRESULT CSampleCredential::GetCheckboxValue(DWORD dwFieldID, _Out_ BOOL* pbChecked, _Outptr_result_nullonfailure_ PWSTR* ppwszLabel)
-{
-    *ppwszLabel = nullptr;
-    *pbChecked = FALSE;
-    return E_INVALIDARG;
-}
-
-HRESULT CSampleCredential::SetCheckboxValue(DWORD dwFieldID, BOOL bChecked)
-{
-    return E_INVALIDARG;
-}
-
-HRESULT CSampleCredential::GetComboBoxValueCount(DWORD dwFieldID, _Out_ DWORD* pcItems, _Deref_out_range_(< , *pcItems) _Out_ DWORD* pdwSelectedItem)
-{
-    *pcItems = 0;
-    *pdwSelectedItem = 0;
-    return E_INVALIDARG;
-}
-
-HRESULT CSampleCredential::GetComboBoxValueAt(DWORD dwFieldID, DWORD dwItem, _Outptr_result_nullonfailure_ PWSTR* ppwszItem)
-{
-    *ppwszItem = nullptr;
-    return E_INVALIDARG;
-}
-
-HRESULT CSampleCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSelectedItem)
-{
-    return E_INVALIDARG;
-}
-
-HRESULT CSampleCredential::CommandLinkClicked(DWORD dwFieldID)
-{
-    return E_INVALIDARG;
-}
-
-// Helper function to validate password against Windows credentials
-BOOL CSampleCredential::ValidatePassword(PCWSTR pwzPassword)
-{
-    if (!pwzPassword || wcslen(pwzPassword) == 0)
-    {
-        return FALSE;
-    }
-
-    // For actual password validation, we need domain and username
-    if (!_pszQualifiedUserName)
-    {
-        return FALSE;
-    }
-
-    PWSTR pszDomain = nullptr;
-    PWSTR pszUsername = nullptr;
-
-    // Split the qualified username (domain\username)
-    HRESULT hr = SplitDomainAndUsername(_pszQualifiedUserName, &pszDomain, &pszUsername);
-    if (FAILED(hr))
-    {
-        return FALSE;
-    }
-
-    BOOL isValid = FALSE;
-    HANDLE hToken = nullptr;
-
-    // Use LogonUser to validate credentials without creating a full logon session
-    // LOGON32_LOGON_NETWORK doesn't affect interactive logon and is safer for validation
-    if (LogonUser(
-        pszUsername,
-        pszDomain,
-        pwzPassword,
-        LOGON32_LOGON_NETWORK,          // Network logon - doesn't affect interactive session
-        LOGON32_PROVIDER_DEFAULT,       // Use default provider
-        &hToken))
-    {
-        isValid = TRUE;
-        CloseHandle(hToken);
-    }
-    else
-    {
-        // Check the error - if it's wrong password vs account locked, etc.
-        DWORD dwError = GetLastError();
-        // You could log different error types here for debugging
-        // ERROR_LOGON_FAILURE = wrong password
-        // ERROR_ACCOUNT_LOCKED_OUT = account locked
-        // ERROR_PASSWORD_EXPIRED = password expired
-        isValid = FALSE;
-    }
-
-    // Clean up
-    CoTaskMemFree(pszDomain);
-    CoTaskMemFree(pszUsername);
-
-    return isValid;
-}
-
-// Helper function to validate OTP code - implement your OTP validation logic here
+// Updated OTP validation using configuration
 BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
 {
-    // For demo purposes, accept "123456" as valid OTP
-    // In real implementation, validate against your OTP service/algorithm
-    return (pwzOtpCode && wcscmp(pwzOtpCode, L"123456") == 0);
-}
-
-// Switch from password step to OTP step
-HRESULT CSampleCredential::SwitchToOtpStep()
-{
-    HRESULT hr = S_OK;
-
-    if (_pCredProvCredentialEvents)
+    if (!pwzOtpCode || wcslen(pwzOtpCode) == 0)
     {
-        _pCredProvCredentialEvents->BeginFieldUpdates();
-
-        // Hide password field and show OTP field
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_PASSWORD, CPFS_HIDDEN);
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_OTP_CODE, CPFS_DISPLAY_IN_SELECTED_TILE);
-
-        // Clear the OTP field and set focus
-        _pCredProvCredentialEvents->SetFieldString(this, SFI_OTP_CODE, L"");
-        _pCredProvCredentialEvents->SetFieldInteractiveState(this, SFI_OTP_CODE, CPFIS_FOCUSED);
-
-        _pCredProvCredentialEvents->EndFieldUpdates();
-
-        _fOtpStep = true;
+        LogAuthenticationAttempt(false, L"Empty OTP code provided");
+        return FALSE;
     }
 
-    return hr;
+    // Use configuration service for local validation
+    ConfigService& config = ConfigService::GetInstance();
+
+    if (!_fConfigInitialized) {
+        LogAuthenticationAttempt(false, L"Configuration not initialized");
+        return FALSE;
+    }
+
+    // For local testing, validate against configured OTP codes
+    bool isValid = config.ValidateLocalOTP(pwzOtpCode);
+
+    if (isValid) {
+        LogAuthenticationAttempt(true, L"OTP validation successful");
+    }
+    else {
+        LogAuthenticationAttempt(false, L"Invalid OTP code");
+    }
+
+    return isValid ? TRUE : FALSE;
 }
 
-// Multi-factor authentication logic in GetSerialization
+// Updated GetSerialization with configuration-based 2FA enforcement
 HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
     _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs,
     _Outptr_result_maybenull_ PWSTR* ppwszOptionalStatusText,
@@ -407,6 +501,109 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
     *pcpsiOptionalStatusIcon = CPSI_NONE;
     ZeroMemory(pcpcs, sizeof(*pcpcs));
 
+    // Check if 2FA is required for this user
+    if (!Is2FARequiredForUser())
+    {
+        // 2FA is disabled, proceed with standard Windows authentication
+        LogAuthenticationAttempt(true, L"2FA disabled, proceeding with standard auth");
+
+        // Validate password first
+        if (!ValidatePassword(_rgFieldStrings[SFI_PASSWORD]))
+        {
+            // Invalid password
+            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+            hr = SHStrDupW(L"Invalid password", ppwszOptionalStatusText);
+            *pcpsiOptionalStatusIcon = CPSI_ERROR;
+            LogAuthenticationAttempt(false, L"Invalid password (2FA disabled)");
+            return hr;
+        }
+
+        // Password is valid, complete authentication without OTP
+        LogAuthenticationAttempt(true, L"Password validated, completing login (2FA disabled)");
+
+        // Standard credential serialization (same as after OTP validation)
+        if (_fIsLocalUser)
+        {
+            PWSTR pwzProtectedPassword;
+            hr = ProtectIfNecessaryAndCopyPassword(_rgFieldStrings[SFI_PASSWORD], _cpus, &pwzProtectedPassword);
+            if (SUCCEEDED(hr))
+            {
+                PWSTR pszDomain;
+                PWSTR pszUsername;
+                hr = SplitDomainAndUsername(_pszQualifiedUserName, &pszDomain, &pszUsername);
+                if (SUCCEEDED(hr))
+                {
+                    KERB_INTERACTIVE_UNLOCK_LOGON kiul;
+                    hr = KerbInteractiveUnlockLogonInit(pszDomain, pszUsername, pwzProtectedPassword, _cpus, &kiul);
+                    if (SUCCEEDED(hr))
+                    {
+                        hr = KerbInteractiveUnlockLogonPack(kiul, &pcpcs->rgbSerialization, &pcpcs->cbSerialization);
+                        if (SUCCEEDED(hr))
+                        {
+                            ULONG ulAuthPackage;
+                            hr = RetrieveNegotiateAuthPackage(&ulAuthPackage);
+                            if (SUCCEEDED(hr))
+                            {
+                                pcpcs->ulAuthenticationPackage = ulAuthPackage;
+                                pcpcs->clsidCredentialProvider = CLSID_CSample;
+                                *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
+                            }
+                        }
+                    }
+                    CoTaskMemFree(pszDomain);
+                    CoTaskMemFree(pszUsername);
+                }
+                CoTaskMemFree(pwzProtectedPassword);
+            }
+        }
+        else
+        {
+            DWORD dwAuthFlags = CRED_PACK_PROTECTED_CREDENTIALS | CRED_PACK_ID_PROVIDER_CREDENTIALS;
+
+            if (!CredPackAuthenticationBuffer(dwAuthFlags, _pszQualifiedUserName, const_cast<PWSTR>(_rgFieldStrings[SFI_PASSWORD]), nullptr, &pcpcs->cbSerialization) &&
+                (GetLastError() == ERROR_INSUFFICIENT_BUFFER))
+            {
+                pcpcs->rgbSerialization = static_cast<byte*>(CoTaskMemAlloc(pcpcs->cbSerialization));
+                if (pcpcs->rgbSerialization != nullptr)
+                {
+                    hr = S_OK;
+
+                    if (CredPackAuthenticationBuffer(dwAuthFlags, _pszQualifiedUserName, const_cast<PWSTR>(_rgFieldStrings[SFI_PASSWORD]), pcpcs->rgbSerialization, &pcpcs->cbSerialization))
+                    {
+                        ULONG ulAuthPackage;
+                        hr = RetrieveNegotiateAuthPackage(&ulAuthPackage);
+                        if (SUCCEEDED(hr))
+                        {
+                            pcpcs->ulAuthenticationPackage = ulAuthPackage;
+                            pcpcs->clsidCredentialProvider = CLSID_CSample;
+                            *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
+                        }
+                    }
+                    else
+                    {
+                        hr = HRESULT_FROM_WIN32(GetLastError());
+                        if (SUCCEEDED(hr))
+                        {
+                            hr = E_FAIL;
+                        }
+                    }
+
+                    if (FAILED(hr))
+                    {
+                        CoTaskMemFree(pcpcs->rgbSerialization);
+                    }
+                }
+                else
+                {
+                    hr = E_OUTOFMEMORY;
+                }
+            }
+        }
+
+        return hr;
+    }
+
+    // 2FA is required, follow the multi-factor flow
     if (!_fPasswordValidated)
     {
         // Step 1: Validate password
@@ -430,6 +627,7 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
             *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
             hr = SHStrDupW(L"Invalid password", ppwszOptionalStatusText);
             *pcpsiOptionalStatusIcon = CPSI_ERROR;
+            LogAuthenticationAttempt(false, L"Invalid password");
         }
         return hr;
     }
@@ -439,7 +637,7 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
         if (ValidateOtpCode(_rgFieldStrings[SFI_OTP_CODE]))
         {
             // OTP is valid, proceed with actual credential serialization
-            // This is the same logic as the original implementation for actual login
+            LogAuthenticationAttempt(true, L"Both password and OTP validated, completing login");
 
             // For local user, the domain and user name can be split from _pszQualifiedUserName (domain\username).
             if (_fIsLocalUser)
@@ -532,87 +730,81 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
     return hr;
 }
 
-struct REPORT_RESULT_STATUS_INFO
+// Helper method to initialize 2FA configuration
+bool CSampleCredential::Initialize2FAConfig()
 {
-    NTSTATUS ntsStatus;
-    NTSTATUS ntsSubstatus;
-    PWSTR     pwzMessage;
-    CREDENTIAL_PROVIDER_STATUS_ICON cpsi;
-};
+    ConfigService& config = ConfigService::GetInstance();
+    _fConfigInitialized = config.Initialize();
 
-static const REPORT_RESULT_STATUS_INFO s_rgLogonStatusInfo[] =
-{
-    { STATUS_LOGON_FAILURE, STATUS_SUCCESS, L"Incorrect password or username.", CPSI_ERROR, },
-    { STATUS_ACCOUNT_RESTRICTION, STATUS_ACCOUNT_DISABLED, L"The account is disabled.", CPSI_WARNING },
-};
-
-HRESULT CSampleCredential::ReportResult(NTSTATUS ntsStatus,
-    NTSTATUS ntsSubstatus,
-    _Outptr_result_maybenull_ PWSTR* ppwszOptionalStatusText,
-    _Out_ CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
-{
-    *ppwszOptionalStatusText = nullptr;
-    *pcpsiOptionalStatusIcon = CPSI_NONE;
-
-    DWORD dwStatusInfo = (DWORD)-1;
-
-    // Look for a match on status and substatus.
-    for (DWORD i = 0; i < ARRAYSIZE(s_rgLogonStatusInfo); i++)
-    {
-        if (s_rgLogonStatusInfo[i].ntsStatus == ntsStatus && s_rgLogonStatusInfo[i].ntsSubstatus == ntsSubstatus)
-        {
-            dwStatusInfo = i;
-            break;
-        }
+    if (!_fConfigInitialized) {
+        LogAuthenticationAttempt(false, L"Failed to initialize configuration service");
+    }
+    else {
+        // Test logging system
+        config.TestLogging();
+        LogAuthenticationAttempt(true, L"Configuration service initialized successfully");
     }
 
-    if ((DWORD)-1 != dwStatusInfo)
-    {
-        if (SUCCEEDED(SHStrDupW(s_rgLogonStatusInfo[dwStatusInfo].pwzMessage, ppwszOptionalStatusText)))
-        {
-            *pcpsiOptionalStatusIcon = s_rgLogonStatusInfo[dwStatusInfo].cpsi;
-        }
-    }
-
-    // If we failed the logon, try to erase the password field and reset state.
-    if (FAILED(HRESULT_FROM_NT(ntsStatus)))
-    {
-        if (_pCredProvCredentialEvents)
-        {
-            _pCredProvCredentialEvents->SetFieldString(this, SFI_PASSWORD, L"");
-            _pCredProvCredentialEvents->SetFieldString(this, SFI_OTP_CODE, L"");
-        }
-
-        // Reset authentication state
-        _fPasswordValidated = false;
-        _fOtpStep = false;
-    }
-
-    return S_OK;
+    return _fConfigInitialized;
 }
 
-// Gets the SID of the user corresponding to the credential.
-HRESULT CSampleCredential::GetUserSid(_Outptr_result_nullonfailure_ PWSTR* ppszSid)
+// Helper method to check if 2FA is required for current user
+bool CSampleCredential::Is2FARequiredForUser()
 {
-    *ppszSid = nullptr;
-    HRESULT hr = E_UNEXPECTED;
-    if (_pszUserSid != nullptr)
-    {
-        hr = SHStrDupW(_pszUserSid, ppszSid);
+    if (!_fConfigInitialized) {
+        // If config failed to load, default to requiring 2FA for security
+        return true;
     }
-    return hr;
+
+    ConfigService& config = ConfigService::GetInstance();
+
+    // Extract username and domain for the check
+    std::wstring username, domain;
+    if (_pszQualifiedUserName) {
+        std::wstring qualified(_pszQualifiedUserName);
+        size_t pos = qualified.find(L'\\');
+        if (pos != std::wstring::npos) {
+            domain = qualified.substr(0, pos);
+            username = qualified.substr(pos + 1);
+        }
+        else {
+            username = qualified;
+            domain = L"";
+        }
+    }
+
+    return config.Is2FARequired(username, domain);
 }
 
-// GetFieldOptions to enable the password reveal button in the password field.
-HRESULT CSampleCredential::GetFieldOptions(DWORD dwFieldID,
-    _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_FIELD_OPTIONS* pcpcfo)
+// Helper method for logging authentication attempts
+void CSampleCredential::LogAuthenticationAttempt(bool success, const std::wstring& reason)
 {
-    *pcpcfo = CPCFO_NONE;
+    if (!_fConfigInitialized) return;
 
-    if (dwFieldID == SFI_PASSWORD)
-    {
-        *pcpcfo = CPCFO_ENABLE_PASSWORD_REVEAL;
+    ConfigService& config = ConfigService::GetInstance();
+    const TwoFAConfig& cfg = config.GetConfig();
+
+    // Build the log message
+    std::wstring logMessage = L"[2FA] Auth attempt - ";
+    logMessage += success ? L"SUCCESS" : L"FAILURE";
+
+    if (_pszQualifiedUserName) {
+        logMessage += L" - User: " + std::wstring(_pszQualifiedUserName);
     }
 
-    return S_OK;
+    if (!reason.empty()) {
+        logMessage += L" - Reason: " + reason;
+    }
+
+    // Use the config to check logging level (this removes the unused variable warning)
+    if (cfg.logging.level == L"debug") {
+        // Add more detailed logging for debug level
+        logMessage += L" [DEBUG_MODE]";
+    }
+
+    // Write to debug output (for immediate debugging)
+    OutputDebugStringW((logMessage + L"\n").c_str());
+
+    // Write to log file (for persistent logging)
+    config.WriteToLogFile(logMessage);
 }
