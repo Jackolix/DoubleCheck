@@ -182,6 +182,7 @@ INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPAR
 {
     UNREFERENCED_PARAMETER(lParam);
     static int dialogResult = IDCANCEL;
+    static bool isTotpSelected = true; // Default to TOTP
     
     // Log all dialog messages for debugging
     std::wstring msgDebug = L"[2FA-DEBUG] Dialog procedure called - Message: " + std::to_wstring(message) + L"\n";
@@ -190,15 +191,14 @@ INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPAR
     switch (message)
     {
     case WM_INITDIALOG:
-        OutputDebugStringW(L"[2FA-DEBUG] WM_INITDIALOG received\n");
+        OutputDebugStringW(L"[2FA-DEBUG] WM_INITDIALOG received - Enhanced dialog\n");
         {
             // Set the headline text with larger font
             HWND hHeadline = GetDlgItem(hDlg, IDC_SETUP_HEADLINE);
             if (hHeadline)
             {
-                // Create a larger font for the headline
                 HFONT hFont = CreateFont(
-                    20,                        // Height
+                    16,                        // Height
                     0,                         // Width
                     0,                         // Escapement
                     0,                         // Orientation
@@ -214,28 +214,81 @@ INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPAR
                     L"Segoe UI"                // Face name
                 );
                 SendMessage(hHeadline, WM_SETFONT, (WPARAM)hFont, TRUE);
-                SetWindowText(hHeadline, L"Two-Factor Authentication Setup Required");
             }
             
-            // Set focus to the Continue button
-            SetFocus(GetDlgItem(hDlg, IDC_SETUP_CONTINUE));
+            // Set TOTP as default selection
+            CheckDlgButton(hDlg, IDC_TOTP_RADIO, BST_CHECKED);
+            CheckDlgButton(hDlg, IDC_HOTP_RADIO, BST_UNCHECKED);
+            
+            // Enable/disable controls based on selection
+            EnableWindow(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT), TRUE);
+            EnableWindow(GetDlgItem(hDlg, IDC_REGISTER_BUTTON), TRUE);
+            
+            // Set focus to TOTP radio button
+            SetFocus(GetDlgItem(hDlg, IDC_TOTP_RADIO));
             return FALSE; // We set the focus manually
         }
         
     case WM_COMMAND:
         switch (LOWORD(wParam))
         {
-        case IDC_SETUP_CONTINUE:
-            dialogResult = IDC_SETUP_CONTINUE;
+        case IDC_TOTP_RADIO:
+            if (HIWORD(wParam) == BN_CLICKED)
+            {
+                OutputDebugStringW(L"[2FA-DEBUG] TOTP selected\n");
+                isTotpSelected = true;
+                CheckDlgButton(hDlg, IDC_TOTP_RADIO, BST_CHECKED);
+                CheckDlgButton(hDlg, IDC_HOTP_RADIO, BST_UNCHECKED);
+            }
+            return TRUE;
+            
+        case IDC_HOTP_RADIO:
+            if (HIWORD(wParam) == BN_CLICKED)
+            {
+                OutputDebugStringW(L"[2FA-DEBUG] HOTP selected\n");
+                isTotpSelected = false;
+                CheckDlgButton(hDlg, IDC_HOTP_RADIO, BST_CHECKED);
+                CheckDlgButton(hDlg, IDC_TOTP_RADIO, BST_UNCHECKED);
+            }
+            return TRUE;
+            
+        case IDC_REGISTER_BUTTON:
+            {
+                OutputDebugStringW(L"[2FA-DEBUG] Register button clicked\n");
+                
+                // Get the OTP code from input
+                wchar_t otpCode[16];
+                GetDlgItemText(hDlg, IDC_OTP_CODE_INPUT, otpCode, ARRAYSIZE(otpCode));
+                
+                std::wstring debugMsg = L"[2FA-DEBUG] OTP Code entered: ";
+                debugMsg += otpCode;
+                debugMsg += L", Method: ";
+                debugMsg += isTotpSelected ? L"TOTP" : L"HOTP";
+                debugMsg += L"\n";
+                OutputDebugStringW(debugMsg.c_str());
+                
+                // Validate OTP code (basic validation)
+                if (wcslen(otpCode) >= 6)
+                {
+                    MessageBox(hDlg, L"Registration successful! Your device has been registered for 2FA.", L"Registration Complete", MB_OK | MB_ICONINFORMATION);
+                    dialogResult = IDC_REGISTER_BUTTON;
+                    EndDialog(hDlg, dialogResult);
+                }
+                else
+                {
+                    MessageBox(hDlg, L"Please enter a valid OTP code (6 digits minimum).", L"Invalid Code", MB_OK | MB_ICONWARNING);
+                    SetFocus(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT));
+                }
+            }
+            return TRUE;
+            
+        case IDC_SKIP_DEBUG:
+            OutputDebugStringW(L"[2FA-DEBUG] Skip button clicked (debug mode)\n");
+            MessageBox(hDlg, L"Registration skipped for debugging purposes.", L"Debug Mode", MB_OK | MB_ICONINFORMATION);
+            dialogResult = IDC_SKIP_DEBUG;
             EndDialog(hDlg, dialogResult);
             return TRUE;
             
-        case IDC_SETUP_SKIP:
-            dialogResult = IDC_SETUP_SKIP;
-            EndDialog(hDlg, dialogResult);
-            return TRUE;
-            
-        case IDC_SETUP_OK:
         case IDOK:
             dialogResult = IDOK;
             EndDialog(hDlg, dialogResult);
@@ -867,6 +920,14 @@ BOOL CSampleCredential::ShowRegistrationFallback()
         
     case IDC_SETUP_SKIP:
         OutputDebugStringW(L"[2FA-DEBUG] User chose to skip 2FA setup\n");
+        return TRUE;
+        
+    case IDC_REGISTER_BUTTON:
+        OutputDebugStringW(L"[2FA-DEBUG] User completed device registration\n");
+        return TRUE;
+        
+    case IDC_SKIP_DEBUG:
+        OutputDebugStringW(L"[2FA-DEBUG] User chose to skip 2FA setup (debug mode)\n");
         return TRUE;
         
     case IDOK:

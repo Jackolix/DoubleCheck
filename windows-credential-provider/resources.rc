@@ -1,23 +1,45 @@
 #include <windows.h>
 #include "resource.h"
 
-// Icon
+// Icons
 IDI_2FA_ICON ICON "2fa_icon.ico"
+IDI_TOTP_ICON ICON "totp_icon.ico"
+IDI_HOTP_ICON ICON "hotp_icon.ico"
 
-// Dialog
-IDD_2FA_SETUP_DIALOG DIALOGEX 0, 0, 350, 200
+// Enhanced Dialog
+IDD_2FA_SETUP_DIALOG DIALOGEX 0, 0, 450, 280
 STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
 EXSTYLE WS_EX_TOPMOST | WS_EX_TOOLWINDOW
 CAPTION "Two-Factor Authentication Setup"
-FONT 12, "Segoe UI"
+FONT 9, "Segoe UI"
 BEGIN
-    LTEXT           "Two-Factor Authentication Setup Required", IDC_SETUP_HEADLINE, 20, 20, 310, 25, SS_CENTER
-    CONTROL         "", IDC_SETUP_HEADLINE, "Static", SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 20, 20, 310, 25
+    // Header
+    LTEXT           "Setup Two-Factor Authentication", IDC_SETUP_HEADLINE, 20, 15, 410, 20, SS_CENTER
+    CONTROL         "", IDC_SETUP_HEADLINE, "Static", SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 20, 15, 410, 20
     
-    PUSHBUTTON      "Continue with 2FA Setup", IDC_SETUP_CONTINUE, 50, 80, 250, 35, BS_DEFPUSHBUTTON
-    PUSHBUTTON      "Skip Setup (Login Only)", IDC_SETUP_SKIP, 50, 125, 250, 35
+    // Instructions
+    LTEXT           "Choose your preferred OTP method and register your device:", IDC_INSTRUCTIONS, 20, 40, 410, 15, SS_LEFT
     
-    PUSHBUTTON      "OK", IDC_SETUP_OK, 280, 170, 50, 20
+    // OTP Method Selection Group
+    GROUPBOX        "OTP Method", IDC_OTP_METHOD_GROUP, 20, 65, 410, 120
+    
+    // TOTP Option
+    AUTORADIOBUTTON "Time-based One-Time Password (TOTP)", IDC_TOTP_RADIO, 40, 85, 200, 15, WS_GROUP | WS_TABSTOP
+    ICON            IDI_TOTP_ICON, IDC_TOTP_ICON, 45, 105, 16, 16
+    LTEXT           "Generates codes that change every 30 seconds.\nWorks with Google Authenticator, Authy, etc.\nRecommended for most users.", IDC_TOTP_DESC, 70, 105, 340, 30, SS_LEFT
+    
+    // HOTP Option  
+    AUTORADIOBUTTON "HMAC-based One-Time Password (HOTP)", IDC_HOTP_RADIO, 40, 140, 200, 15
+    ICON            IDI_HOTP_ICON, IDC_HOTP_ICON, 45, 160, 16, 16
+    LTEXT           "Generates codes based on a counter.\nRequires manual synchronization.\nUse only if TOTP is not supported.", IDC_HOTP_DESC, 70, 160, 340, 30, SS_LEFT
+    
+    // OTP Code Input
+    LTEXT           "Enter OTP code to register:", IDC_OTP_CODE_LABEL, 20, 205, 150, 15, SS_LEFT
+    EDITTEXT        IDC_OTP_CODE_INPUT, 20, 225, 120, 20, ES_NUMBER | WS_BORDER | WS_TABSTOP
+    
+    // Action Buttons
+    PUSHBUTTON      "Register Device", IDC_REGISTER_BUTTON, 160, 225, 100, 25, BS_DEFPUSHBUTTON
+    PUSHBUTTON      "Skip (Debug)", IDC_SKIP_DEBUG, 280, 225, 80, 25
 END
 
 // String Table

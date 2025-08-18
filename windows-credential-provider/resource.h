@@ -23,3 +23,21 @@
 #define IDC_SETUP_SKIP                  303
 #define IDC_SETUP_OK                    304
 
+// Enhanced OTP setup controls
+#define IDC_OTP_METHOD_GROUP            310
+#define IDC_TOTP_RADIO                  311
+#define IDC_HOTP_RADIO                  312
+#define IDC_TOTP_ICON                   313
+#define IDC_HOTP_ICON                   314
+#define IDC_TOTP_DESC                   315
+#define IDC_HOTP_DESC                   316
+#define IDC_OTP_CODE_LABEL              317
+#define IDC_OTP_CODE_INPUT              318
+#define IDC_REGISTER_BUTTON             319
+#define IDC_SKIP_DEBUG                  320
+#define IDC_INSTRUCTIONS                321
+
+// Icons
+#define IDI_TOTP_ICON                   101
+#define IDI_HOTP_ICON                   102
+
