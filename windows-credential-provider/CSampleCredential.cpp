@@ -8,6 +8,7 @@
 #endif
 #include <unknwn.h>
 #include "CSampleCredential.h"
+#include "ApplicationLogger.h"
 #include "common.h"
 #include "guid.h"
 #include "ConfigService.h"
@@ -36,6 +37,7 @@ CSampleCredential::CSampleCredential() :
 
     // Debug: Initial state
     OutputDebugStringW(L"[2FA-DEBUG] CSampleCredential created\n");
+    ApplicationLogger::GetInstance().LogDebug(L"CSampleCredential instance created", L"CSampleCredential");
 }
 
 CSampleCredential::~CSampleCredential()
@@ -445,10 +447,12 @@ HRESULT CSampleCredential::GetFieldOptions(DWORD dwFieldID,
 BOOL CSampleCredential::ValidatePassword(PCWSTR pwzPassword)
 {
     OutputDebugStringW(L"[2FA-DEBUG] ValidatePassword called\n");
+    ApplicationLogger::GetInstance().LogDebug(L"Password validation started", L"CSampleCredential");
 
     if (!pwzPassword || wcslen(pwzPassword) == 0)
     {
         OutputDebugStringW(L"[2FA-DEBUG] Empty password provided\n");
+        ApplicationLogger::GetInstance().LogWarning(L"Empty password provided", L"CSampleCredential");
         return FALSE;
     }
 
@@ -491,6 +495,7 @@ BOOL CSampleCredential::ValidatePassword(PCWSTR pwzPassword)
         isValid = TRUE;
         CloseHandle(hToken);
         OutputDebugStringW(L"[2FA-DEBUG] Password validation successful\n");
+        ApplicationLogger::GetInstance().LogInfo(L"Password validation successful", L"CSampleCredential");
     }
     else
     {
@@ -624,6 +629,7 @@ HRESULT CSampleCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
 BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
 {
     OutputDebugStringW(L"[2FA-DEBUG] ValidateOtpCode called\n");
+    ApplicationLogger::GetInstance().LogDebug(L"OTP validation started", L"CSampleCredential");
 
     if (!pwzOtpCode || wcslen(pwzOtpCode) == 0)
     {
@@ -648,6 +654,7 @@ BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
         }
 
         LogAuthenticationAttempt(true, L"OTP validation successful");
+        ApplicationLogger::GetInstance().LogInfo(L"OTP validation successful", L"CSampleCredential");
         OutputDebugStringW(L"[2FA-DEBUG] OTP validation successful\n");
         return TRUE;
     }
@@ -690,6 +697,7 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
     _Out_ CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
 {
     OutputDebugStringW(L"[2FA-DEBUG] GetSerialization called\n");
+    ApplicationLogger::GetInstance().LogDebug(L"GetSerialization called - starting authentication flow", L"CSampleCredential");
 
     HRESULT hr = E_UNEXPECTED;
     *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
@@ -706,6 +714,7 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
     {
         // 2FA is disabled, proceed with standard Windows authentication
         LogAuthenticationAttempt(true, L"2FA disabled, proceeding with standard auth");
+        ApplicationLogger::GetInstance().LogInfo(L"2FA disabled - proceeding with standard authentication", L"CSampleCredential");
         OutputDebugStringW(L"[2FA-DEBUG] 2FA disabled - using standard auth\n");
 
         // Validate password first
@@ -726,6 +735,7 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
     {
         // 2FA is required, follow the multi-factor flow
         OutputDebugStringW(L"[2FA-DEBUG] 2FA required - starting multi-factor flow\n");
+        ApplicationLogger::GetInstance().LogInfo(L"2FA required - starting multi-factor authentication flow", L"CSampleCredential");
 
         std::wstring pwdValidatedMsg = L"[2FA-DEBUG] Password already validated: " + std::wstring(_fPasswordValidated ? L"YES" : L"NO") + L"\n";
         OutputDebugStringW(pwdValidatedMsg.c_str());
@@ -925,24 +935,23 @@ bool CSampleCredential::Initialize2FAConfig()
         _fConfigInitialized = config.Initialize();
 
         if (!_fConfigInitialized) {
-            LogAuthenticationAttempt(false, L"Failed to initialize configuration service");
+            ApplicationLogger::GetInstance().LogError(L"Failed to initialize ConfigService", L"CSampleCredential");
             OutputDebugStringW(L"[2FA-DEBUG] Configuration initialization failed\n");
         }
         else {
-            LogAuthenticationAttempt(true, L"Configuration service initialized successfully");
+            ApplicationLogger::GetInstance().LogInfo(L"ConfigService initialized successfully", L"CSampleCredential");
             OutputDebugStringW(L"[2FA-DEBUG] Configuration initialized successfully\n");
         }
     }
     catch (...) {
         _fConfigInitialized = false;
-        LogAuthenticationAttempt(false, L"Exception during configuration initialization");
+        ApplicationLogger::GetInstance().LogError(L"Exception during configuration initialization", L"CSampleCredential");
         OutputDebugStringW(L"[2FA-DEBUG] Exception during configuration initialization\n");
     }
 
     return _fConfigInitialized;
 }
 
-// Replace your SetPostLogin2FARequired method with this enhanced debug version:
 
 // Replace your SetPostLogin2FARequired method with this version that writes to the correct user context:
 

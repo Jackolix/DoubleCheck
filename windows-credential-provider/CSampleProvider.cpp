@@ -12,6 +12,7 @@
 #include <initguid.h>
 #include "CSampleProvider.h"
 #include "CSampleCredential.h"
+#include "ApplicationLogger.h"
 #include "common.h"
 #include "guid.h"
 #include <vector>
@@ -21,6 +22,7 @@ CSampleProvider::CSampleProvider() :
     _pCredProviderUserArray(nullptr)
 {
     DllAddRef();
+    ApplicationLogger::GetInstance().LogDebug(L"CSampleProvider instance created", L"CSampleProvider");
 }
 
 CSampleProvider::~CSampleProvider()
@@ -42,6 +44,7 @@ HRESULT CSampleProvider::SetUsageScenario(
     CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     DWORD /*dwFlags*/)
 {
+    ApplicationLogger::GetInstance().LogDebug(L"SetUsageScenario called", L"CSampleProvider");
     HRESULT hr;
 
     // Decide which scenarios to support here. Returning E_NOTIMPL simply tells the caller
@@ -50,6 +53,7 @@ HRESULT CSampleProvider::SetUsageScenario(
     {
     case CPUS_LOGON:
     case CPUS_UNLOCK_WORKSTATION:
+        ApplicationLogger::GetInstance().LogInfo(L"Provider activated for logon/unlock scenario", L"CSampleProvider");
         // The reason why we need _fRecreateEnumeratedCredentials is because ICredentialProviderSetUserArray::SetUserArray() is called after ICredentialProvider::SetUsageScenario(),
         // while we need the ICredentialProviderUserArray during enumeration in ICredentialProvider::GetCredentialCount()
         _cpus = cpus;
@@ -59,6 +63,7 @@ HRESULT CSampleProvider::SetUsageScenario(
 
     case CPUS_CHANGE_PASSWORD:
     case CPUS_CREDUI:
+        ApplicationLogger::GetInstance().LogWarning(L"Provider called for unsupported scenario (CHANGE_PASSWORD/CREDUI)", L"CSampleProvider");
         hr = E_NOTIMPL;
         break;
 

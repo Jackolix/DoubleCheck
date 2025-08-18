@@ -3,87 +3,15 @@
 //
 
 #include "ConfigService.h"
-#include <fstream>
-#include <sstream>
-#include <filesystem>
-#include <algorithm>
+#include "ApplicationLogger.h"
 #include <shlobj.h>
 #include <comutil.h>
 #include <iomanip>
+#include <algorithm>
+#include <sstream>
+#include <fstream>
+#include <vector>
 
-// Simple JSON parsing - for production, use nlohmann/json or similar
-// This is a minimal implementation for local testing
-class SimpleJsonParser {
-public:
-    static std::string GetStringValue(const std::string& json, const std::string& key, const std::string& defaultValue = "") {
-        std::string searchKey = "\"" + key + "\"";
-        size_t pos = json.find(searchKey);
-        if (pos == std::string::npos) return defaultValue;
-
-        pos = json.find(":", pos);
-        if (pos == std::string::npos) return defaultValue;
-
-        pos = json.find("\"", pos);
-        if (pos == std::string::npos) return defaultValue;
-
-        size_t endPos = json.find("\"", pos + 1);
-        if (endPos == std::string::npos) return defaultValue;
-
-        return json.substr(pos + 1, endPos - pos - 1);
-    }
-
-    static bool GetBoolValue(const std::string& json, const std::string& key, bool defaultValue = false) {
-        std::string searchKey = "\"" + key + "\"";
-        size_t pos = json.find(searchKey);
-        if (pos == std::string::npos) return defaultValue;
-
-        pos = json.find(":", pos);
-        if (pos == std::string::npos) return defaultValue;
-
-        size_t truePos = json.find("true", pos);
-        size_t falsePos = json.find("false", pos);
-        size_t nextKeyPos = json.find("\"", pos + 1);
-
-        if (truePos != std::string::npos && (nextKeyPos == std::string::npos || truePos < nextKeyPos)) {
-            return true;
-        }
-        if (falsePos != std::string::npos && (nextKeyPos == std::string::npos || falsePos < nextKeyPos)) {
-            return false;
-        }
-
-        return defaultValue;
-    }
-
-    static int GetIntValue(const std::string& json, const std::string& key, int defaultValue = 0) {
-        std::string strValue = GetStringValue(json, key);
-        if (strValue.empty()) {
-            // Try to find numeric value without quotes
-            std::string searchKey = "\"" + key + "\"";
-            size_t pos = json.find(searchKey);
-            if (pos == std::string::npos) return defaultValue;
-
-            pos = json.find(":", pos);
-            if (pos == std::string::npos) return defaultValue;
-
-            // Skip whitespace
-            while (pos < json.length() && (json[pos] == ':' || json[pos] == ' ' || json[pos] == '\t')) pos++;
-
-            size_t endPos = pos;
-            while (endPos < json.length() && std::isdigit(json[endPos])) endPos++;
-
-            if (endPos > pos) {
-                return std::stoi(json.substr(pos, endPos - pos));
-            }
-            return defaultValue;
-        }
-        try {
-            return std::stoi(strValue);
-        }
-        catch (...) {
-            return defaultValue;
-        }
-    }
-};
 
 ConfigService& ConfigService::GetInstance() {
     static ConfigService instance;
@@ -93,19 +21,22 @@ ConfigService& ConfigService::GetInstance() {
 bool ConfigService::Initialize() {
     if (initialized_) return true;
 
-    // Set config file path
-    configPath_ = GetConfigFilePath();
-
-    // Ensure directory exists
-    EnsureDirectoryExists();
+    // Set registry key path
+    registryKeyPath_ = GetRegistryKeyPath();
 
     // Try to load existing config, create default if not found
-    if (!LoadFromFile()) {
+    if (!LoadFromRegistry()) {
         CreateDefaultConfig();
-        SaveToFile();
+        SaveToRegistry();
     }
 
     initialized_ = true;
+    
+    // Initialize application logger
+    ApplicationLogger& appLogger = ApplicationLogger::GetInstance();
+    appLogger.Initialize();
+    appLogger.LogInfo(L"ConfigService initialized successfully", L"ConfigService");
+    
     return true;
 }
 
@@ -114,11 +45,11 @@ const TwoFAConfig& ConfigService::GetConfig() const {
 }
 
 bool ConfigService::SaveConfig() {
-    return SaveToFile();
+    return SaveToRegistry();
 }
 
 bool ConfigService::ReloadConfig() {
-    return LoadFromFile();
+    return LoadFromRegistry();
 }
 
 bool ConfigService::Is2FARequired(const std::wstring& username, const std::wstring& domain) const {
@@ -137,44 +68,101 @@ bool ConfigService::ValidateLocalOTP(const std::wstring& otpCode) const {
     return std::find(validCodes.begin(), validCodes.end(), otpCode) != validCodes.end();
 }
 
-std::wstring ConfigService::GetConfigFilePath() const {
-    // Use ProgramData for system-wide configuration
-    WCHAR programDataPath[MAX_PATH];
-    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_APPDATA, NULL, 0, programDataPath))) {
-        std::wstring path = programDataPath;
-        path += L"\\YourCompany\\2FA\\config.json";
-        return path;
-    }
-
-    // Fallback to current directory
-    return L".\\config.json";
+std::wstring ConfigService::GetRegistryKeyPath() const {
+    return L"SOFTWARE\\YourCompany\\2FA";
 }
 
-bool ConfigService::LoadFromFile() {
-    std::ifstream file(configPath_);
-    if (!file.is_open()) {
+bool ConfigService::LoadFromRegistry() {
+    HKEY hKey;
+    LONG result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, registryKeyPath_.c_str(), 0, KEY_READ, &hKey);
+    if (result != ERROR_SUCCESS) {
         return false;
     }
 
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    std::string content = buffer.str();
-    file.close();
+    // Load server settings
+    ReadRegistryValue(hKey, L"ServerEndpoint", config_.server.endpoint, L"https://localhost:8443/api/v1");
+    ReadRegistryValue(hKey, L"ServerTimeoutSeconds", config_.server.timeout_seconds, 30);
+    ReadRegistryValue(hKey, L"ServerRetryAttempts", config_.server.retry_attempts, 3);
+    ReadRegistryValue(hKey, L"ServerTlsVerify", config_.server.tls_verify, true);
+    ReadRegistryValue(hKey, L"ServerClientCert", config_.server.client_cert, L"");
 
-    return ParseJsonConfig(content);
+    // Load 2FA settings
+    ReadRegistryValue(hKey, L"TwoFAEnabled", config_.twofa.enabled, true);
+    ReadRegistryValue(hKey, L"TwoFAEnforcementMode", config_.twofa.enforcement_mode, L"all_users");
+    ReadRegistryValue(hKey, L"TwoFARequireForRdp", config_.twofa.require_for_rdp, true);
+    ReadRegistryValue(hKey, L"TwoFARequireForConsole", config_.twofa.require_for_console, true);
+    ReadRegistryValue(hKey, L"TwoFAAllowBackupCodes", config_.twofa.allow_backup_codes, true);
+
+    // Load offline settings
+    ReadRegistryValue(hKey, L"OfflineEnabled", config_.offline.enabled, true);
+    ReadRegistryValue(hKey, L"OfflineCacheDurationHours", config_.offline.cache_duration_hours, 72);
+    ReadRegistryValue(hKey, L"OfflineMaxCachedCodes", config_.offline.max_cached_codes, 50);
+
+    // Load logging settings
+    ReadRegistryValue(hKey, L"LoggingLevel", config_.logging.level, L"info");
+    ReadRegistryValue(hKey, L"LoggingLocalFile", config_.logging.local_file, L"C:\\ProgramData\\YourCompany\\2FA\\logs\\credprov.log");
+    ReadRegistryValue(hKey, L"LoggingSendToServer", config_.logging.send_to_server, false);
+    ReadRegistryValue(hKey, L"LoggingBufferSize", config_.logging.buffer_size, 100);
+
+    // Load UI settings
+    ReadRegistryValue(hKey, L"UIShowRegistrationHelp", config_.ui.show_registration_help, true);
+    ReadRegistryValue(hKey, L"UICompanyName", config_.ui.company_name, L"Your Company");
+    ReadRegistryValue(hKey, L"UISupportUrl", config_.ui.support_url, L"https://helpdesk.company.com");
+    ReadRegistryValue(hKey, L"UITimeoutSeconds", config_.ui.timeout_seconds, 120);
+
+    // Load machine settings
+    ReadRegistryValue(hKey, L"MachineGuid", config_.machine.guid, L"");
+    ReadRegistryValue(hKey, L"MachineHostname", config_.machine.hostname, L"");
+    ReadRegistryValue(hKey, L"MachineHeartbeatIntervalMinutes", config_.machine.heartbeat_interval_minutes, 15);
+
+    RegCloseKey(hKey);
+    return true;
 }
 
-bool ConfigService::SaveToFile() {
-    std::string jsonContent = ConfigToJson();
-
-    std::ofstream file(configPath_);
-    if (!file.is_open()) {
+bool ConfigService::SaveToRegistry() {
+    HKEY hKey;
+    LONG result = RegCreateKeyExW(HKEY_LOCAL_MACHINE, registryKeyPath_.c_str(), 0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL);
+    if (result != ERROR_SUCCESS) {
         return false;
     }
 
-    file << jsonContent;
-    file.close();
+    // Save server settings
+    WriteRegistryValue(hKey, L"ServerEndpoint", config_.server.endpoint);
+    WriteRegistryValue(hKey, L"ServerTimeoutSeconds", config_.server.timeout_seconds);
+    WriteRegistryValue(hKey, L"ServerRetryAttempts", config_.server.retry_attempts);
+    WriteRegistryValue(hKey, L"ServerTlsVerify", config_.server.tls_verify);
+    WriteRegistryValue(hKey, L"ServerClientCert", config_.server.client_cert);
 
+    // Save 2FA settings
+    WriteRegistryValue(hKey, L"TwoFAEnabled", config_.twofa.enabled);
+    WriteRegistryValue(hKey, L"TwoFAEnforcementMode", config_.twofa.enforcement_mode);
+    WriteRegistryValue(hKey, L"TwoFARequireForRdp", config_.twofa.require_for_rdp);
+    WriteRegistryValue(hKey, L"TwoFARequireForConsole", config_.twofa.require_for_console);
+    WriteRegistryValue(hKey, L"TwoFAAllowBackupCodes", config_.twofa.allow_backup_codes);
+
+    // Save offline settings
+    WriteRegistryValue(hKey, L"OfflineEnabled", config_.offline.enabled);
+    WriteRegistryValue(hKey, L"OfflineCacheDurationHours", config_.offline.cache_duration_hours);
+    WriteRegistryValue(hKey, L"OfflineMaxCachedCodes", config_.offline.max_cached_codes);
+
+    // Save logging settings
+    WriteRegistryValue(hKey, L"LoggingLevel", config_.logging.level);
+    WriteRegistryValue(hKey, L"LoggingLocalFile", config_.logging.local_file);
+    WriteRegistryValue(hKey, L"LoggingSendToServer", config_.logging.send_to_server);
+    WriteRegistryValue(hKey, L"LoggingBufferSize", config_.logging.buffer_size);
+
+    // Save UI settings
+    WriteRegistryValue(hKey, L"UIShowRegistrationHelp", config_.ui.show_registration_help);
+    WriteRegistryValue(hKey, L"UICompanyName", config_.ui.company_name);
+    WriteRegistryValue(hKey, L"UISupportUrl", config_.ui.support_url);
+    WriteRegistryValue(hKey, L"UITimeoutSeconds", config_.ui.timeout_seconds);
+
+    // Save machine settings
+    WriteRegistryValue(hKey, L"MachineGuid", config_.machine.guid);
+    WriteRegistryValue(hKey, L"MachineHostname", config_.machine.hostname);
+    WriteRegistryValue(hKey, L"MachineHeartbeatIntervalMinutes", config_.machine.heartbeat_interval_minutes);
+
+    RegCloseKey(hKey);
     return true;
 }
 
@@ -198,29 +186,15 @@ void ConfigService::CreateDefaultConfig() {
     }
 }
 
-void ConfigService::EnsureDirectoryExists() {
-    std::filesystem::path configFile(configPath_);
-    std::filesystem::path directory = configFile.parent_path();
-
-    try {
-        std::filesystem::create_directories(directory);
-    }
-    catch (...) {
-        // Directory creation failed, will fallback to current directory
-    }
-}
 
 void ConfigService::EnsureLogDirectoryExists() const {
     if (config_.logging.local_file.empty()) return;
 
-    std::filesystem::path logFile(config_.logging.local_file);
-    std::filesystem::path directory = logFile.parent_path();
-
-    try {
-        std::filesystem::create_directories(directory);
-    }
-    catch (...) {
-        // Directory creation failed
+    std::wstring logPath = config_.logging.local_file;
+    size_t lastSlash = logPath.find_last_of(L'\\');
+    if (lastSlash != std::wstring::npos) {
+        std::wstring directory = logPath.substr(0, lastSlash);
+        SHCreateDirectoryExW(NULL, directory.c_str(), NULL);
     }
 }
 
@@ -235,7 +209,7 @@ void ConfigService::WriteToLogFile(const std::wstring& message) const {
         SYSTEMTIME st;
         GetLocalTime(&st);
 
-        std::wostringstream timestampedMessage;
+        std::wstringstream timestampedMessage;
         timestampedMessage << L"["
             << std::setfill(L'0') << std::setw(4) << st.wYear << L"-"
             << std::setfill(L'0') << std::setw(2) << st.wMonth << L"-"
@@ -250,7 +224,7 @@ void ConfigService::WriteToLogFile(const std::wstring& message) const {
         }
 
         // Append to log file
-        std::wofstream logFile(config_.logging.local_file, std::ios::app);
+        std::wofstream logFile(config_.logging.local_file.c_str(), std::ios::app);
         if (logFile.is_open()) {
             logFile << timestampedMessage.str();
             logFile.close();
@@ -272,8 +246,8 @@ void ConfigService::TestLogging() const {
     // Write to log file
     WriteToLogFile(testMessage);
 
-    // Test config path
-    std::wstring pathMessage = L"[TEST] Config file path: " + configPath_;
+    // Test registry path
+    std::wstring pathMessage = L"[TEST] Registry key path: HKLM\\" + registryKeyPath_;
     OutputDebugStringW((pathMessage + L"\n").c_str());
     WriteToLogFile(pathMessage);
 
@@ -283,186 +257,60 @@ void ConfigService::TestLogging() const {
     WriteToLogFile(logPathMessage);
 }
 
-bool ConfigService::ParseJsonConfig(const std::string& jsonContent) {
-    try {
-        // Find the "2fa" section first
-        size_t twofaStart = jsonContent.find("\"2fa\"");
-        if (twofaStart == std::string::npos) {
-            return false;
-        }
-
-        // Find the opening brace of the 2fa section
-        size_t braceStart = jsonContent.find("{", twofaStart);
-        if (braceStart == std::string::npos) {
-            return false;
-        }
-
-        // Find the closing brace of the 2fa section (simple approach - find next })
-        size_t braceEnd = jsonContent.find("}", braceStart);
-        if (braceEnd == std::string::npos) {
-            return false;
-        }
-
-        // Extract the 2fa section
-        std::string twofaSection = jsonContent.substr(braceStart, braceEnd - braceStart + 1);
-
-        // Parse 2FA settings from the extracted section
-        config_.twofa.enabled = SimpleJsonParser::GetBoolValue(twofaSection, "enabled", true);
-        config_.twofa.require_for_rdp = SimpleJsonParser::GetBoolValue(twofaSection, "require_for_rdp", true);
-        config_.twofa.require_for_console = SimpleJsonParser::GetBoolValue(twofaSection, "require_for_console", true);
-        config_.twofa.allow_backup_codes = SimpleJsonParser::GetBoolValue(twofaSection, "allow_backup_codes", true);
-
-        std::string enforcementMode = SimpleJsonParser::GetStringValue(twofaSection, "enforcement_mode", "all_users");
-        config_.twofa.enforcement_mode = std::wstring(enforcementMode.begin(), enforcementMode.end());
-
-        // Parse other top-level sections
-
-        // Server settings
-        size_t serverStart = jsonContent.find("\"server\"");
-        if (serverStart != std::string::npos) {
-            size_t serverBraceStart = jsonContent.find("{", serverStart);
-            size_t serverBraceEnd = jsonContent.find("}", serverBraceStart);
-            if (serverBraceStart != std::string::npos && serverBraceEnd != std::string::npos) {
-                std::string serverSection = jsonContent.substr(serverBraceStart, serverBraceEnd - serverBraceStart + 1);
-
-                std::string endpoint = SimpleJsonParser::GetStringValue(serverSection, "endpoint", "https://localhost:8443/api/v1");
-                config_.server.endpoint = std::wstring(endpoint.begin(), endpoint.end());
-                config_.server.timeout_seconds = SimpleJsonParser::GetIntValue(serverSection, "timeout_seconds", 30);
-                config_.server.retry_attempts = SimpleJsonParser::GetIntValue(serverSection, "retry_attempts", 3);
-                config_.server.tls_verify = SimpleJsonParser::GetBoolValue(serverSection, "tls_verify", true);
-            }
-        }
-
-        // Logging settings
-        size_t loggingStart = jsonContent.find("\"logging\"");
-        if (loggingStart != std::string::npos) {
-            size_t loggingBraceStart = jsonContent.find("{", loggingStart);
-            size_t loggingBraceEnd = jsonContent.find("}", loggingBraceStart);
-            if (loggingBraceStart != std::string::npos && loggingBraceEnd != std::string::npos) {
-                std::string loggingSection = jsonContent.substr(loggingBraceStart, loggingBraceEnd - loggingBraceStart + 1);
-
-                std::string level = SimpleJsonParser::GetStringValue(loggingSection, "level", "info");
-                config_.logging.level = std::wstring(level.begin(), level.end());
-                config_.logging.send_to_server = SimpleJsonParser::GetBoolValue(loggingSection, "send_to_server", false);
-                config_.logging.buffer_size = SimpleJsonParser::GetIntValue(loggingSection, "buffer_size", 100);
-
-                std::string logFile = SimpleJsonParser::GetStringValue(loggingSection, "local_file", "C:\\ProgramData\\YourCompany\\2FA\\logs\\credprov.log");
-                config_.logging.local_file = std::wstring(logFile.begin(), logFile.end());
-            }
-        }
-
-        // UI settings
-        size_t uiStart = jsonContent.find("\"ui\"");
-        if (uiStart != std::string::npos) {
-            size_t uiBraceStart = jsonContent.find("{", uiStart);
-            size_t uiBraceEnd = jsonContent.find("}", uiBraceStart);
-            if (uiBraceStart != std::string::npos && uiBraceEnd != std::string::npos) {
-                std::string uiSection = jsonContent.substr(uiBraceStart, uiBraceEnd - uiBraceStart + 1);
-
-                config_.ui.show_registration_help = SimpleJsonParser::GetBoolValue(uiSection, "show_registration_help", true);
-                config_.ui.timeout_seconds = SimpleJsonParser::GetIntValue(uiSection, "timeout_seconds", 120);
-
-                std::string companyName = SimpleJsonParser::GetStringValue(uiSection, "company_name", "Your Company");
-                config_.ui.company_name = std::wstring(companyName.begin(), companyName.end());
-
-                std::string supportUrl = SimpleJsonParser::GetStringValue(uiSection, "support_url", "https://helpdesk.company.com");
-                config_.ui.support_url = std::wstring(supportUrl.begin(), supportUrl.end());
-            }
-        }
-
-        // Offline settings
-        size_t offlineStart = jsonContent.find("\"offline\"");
-        if (offlineStart != std::string::npos) {
-            size_t offlineBraceStart = jsonContent.find("{", offlineStart);
-            size_t offlineBraceEnd = jsonContent.find("}", offlineBraceStart);
-            if (offlineBraceStart != std::string::npos && offlineBraceEnd != std::string::npos) {
-                std::string offlineSection = jsonContent.substr(offlineBraceStart, offlineBraceEnd - offlineBraceStart + 1);
-
-                config_.offline.enabled = SimpleJsonParser::GetBoolValue(offlineSection, "enabled", true);
-                config_.offline.cache_duration_hours = SimpleJsonParser::GetIntValue(offlineSection, "cache_duration_hours", 72);
-                config_.offline.max_cached_codes = SimpleJsonParser::GetIntValue(offlineSection, "max_cached_codes", 50);
-            }
-        }
-
-        // Machine settings
-        size_t machineStart = jsonContent.find("\"machine\"");
-        if (machineStart != std::string::npos) {
-            size_t machineBraceStart = jsonContent.find("{", machineStart);
-            size_t machineBraceEnd = jsonContent.find("}", machineBraceStart);
-            if (machineBraceStart != std::string::npos && machineBraceEnd != std::string::npos) {
-                std::string machineSection = jsonContent.substr(machineBraceStart, machineBraceEnd - machineBraceStart + 1);
-
-                std::string guid = SimpleJsonParser::GetStringValue(machineSection, "guid", "");
-                config_.machine.guid = std::wstring(guid.begin(), guid.end());
-
-                std::string hostname = SimpleJsonParser::GetStringValue(machineSection, "hostname", "");
-                config_.machine.hostname = std::wstring(hostname.begin(), hostname.end());
-
-                config_.machine.heartbeat_interval_minutes = SimpleJsonParser::GetIntValue(machineSection, "heartbeat_interval_minutes", 15);
-            }
-        }
-
-        return true;
-    }
-    catch (...) {
-        // Parse error, keep default config
+bool ConfigService::ReadRegistryValue(HKEY hKey, const std::wstring& valueName, std::wstring& result, const std::wstring& defaultValue) {
+    DWORD dataSize = 0;
+    LONG regResult = RegQueryValueExW(hKey, valueName.c_str(), NULL, NULL, NULL, &dataSize);
+    if (regResult != ERROR_SUCCESS || dataSize == 0) {
+        result = defaultValue;
         return false;
     }
-}
 
-std::string ConfigService::ConfigToJson() const {
-    // Simple JSON generation - for production use a proper JSON library
-    std::ostringstream json;
-
-    json << "{\n";
-    json << "  \"server\": {\n";
-    json << "    \"endpoint\": \"" << std::string(config_.server.endpoint.begin(), config_.server.endpoint.end()) << "\",\n";
-    json << "    \"timeout_seconds\": " << config_.server.timeout_seconds << ",\n";
-    json << "    \"retry_attempts\": " << config_.server.retry_attempts << ",\n";
-    json << "    \"tls_verify\": " << (config_.server.tls_verify ? "true" : "false") << "\n";
-    json << "  },\n";
-
-    json << "  \"2fa\": {\n";
-    json << "    \"enabled\": " << (config_.twofa.enabled ? "true" : "false") << ",\n";
-    json << "    \"enforcement_mode\": \"" << std::string(config_.twofa.enforcement_mode.begin(), config_.twofa.enforcement_mode.end()) << "\",\n";
-    json << "    \"require_for_rdp\": " << (config_.twofa.require_for_rdp ? "true" : "false") << ",\n";
-    json << "    \"require_for_console\": " << (config_.twofa.require_for_console ? "true" : "false") << ",\n";
-    json << "    \"allow_backup_codes\": " << (config_.twofa.allow_backup_codes ? "true" : "false") << ",\n";
-    json << "    \"valid_local_otps\": [";
-    for (size_t i = 0; i < config_.twofa.valid_local_otps.size(); ++i) {
-        if (i > 0) json << ", ";
-        json << "\"" << std::string(config_.twofa.valid_local_otps[i].begin(), config_.twofa.valid_local_otps[i].end()) << "\"";
+    std::vector<WCHAR> buffer(dataSize / sizeof(WCHAR));
+    regResult = RegQueryValueExW(hKey, valueName.c_str(), NULL, NULL, (LPBYTE)buffer.data(), &dataSize);
+    if (regResult == ERROR_SUCCESS) {
+        result = std::wstring(buffer.data());
+        return true;
     }
-    json << "]\n";
-    json << "  },\n";
 
-    json << "  \"offline\": {\n";
-    json << "    \"enabled\": " << (config_.offline.enabled ? "true" : "false") << ",\n";
-    json << "    \"cache_duration_hours\": " << config_.offline.cache_duration_hours << ",\n";
-    json << "    \"max_cached_codes\": " << config_.offline.max_cached_codes << "\n";
-    json << "  },\n";
-
-    json << "  \"logging\": {\n";
-    json << "    \"level\": \"" << std::string(config_.logging.level.begin(), config_.logging.level.end()) << "\",\n";
-    json << "    \"local_file\": \"" << std::string(config_.logging.local_file.begin(), config_.logging.local_file.end()) << "\",\n";
-    json << "    \"send_to_server\": " << (config_.logging.send_to_server ? "true" : "false") << ",\n";
-    json << "    \"buffer_size\": " << config_.logging.buffer_size << "\n";
-    json << "  },\n";
-
-    json << "  \"ui\": {\n";
-    json << "    \"show_registration_help\": " << (config_.ui.show_registration_help ? "true" : "false") << ",\n";
-    json << "    \"company_name\": \"" << std::string(config_.ui.company_name.begin(), config_.ui.company_name.end()) << "\",\n";
-    json << "    \"support_url\": \"" << std::string(config_.ui.support_url.begin(), config_.ui.support_url.end()) << "\",\n";
-    json << "    \"timeout_seconds\": " << config_.ui.timeout_seconds << "\n";
-    json << "  },\n";
-
-    json << "  \"machine\": {\n";
-    json << "    \"guid\": \"" << std::string(config_.machine.guid.begin(), config_.machine.guid.end()) << "\",\n";
-    json << "    \"hostname\": \"" << std::string(config_.machine.hostname.begin(), config_.machine.hostname.end()) << "\",\n";
-    json << "    \"heartbeat_interval_minutes\": " << config_.machine.heartbeat_interval_minutes << "\n";
-    json << "  }\n";
-
-    json << "}\n";
-
-    return json.str();
+    result = defaultValue;
+    return false;
 }
+
+bool ConfigService::ReadRegistryValue(HKEY hKey, const std::wstring& valueName, DWORD& result, DWORD defaultValue) {
+    DWORD dataSize = sizeof(DWORD);
+    LONG regResult = RegQueryValueExW(hKey, valueName.c_str(), NULL, NULL, (LPBYTE)&result, &dataSize);
+    if (regResult != ERROR_SUCCESS) {
+        result = defaultValue;
+        return false;
+    }
+    return true;
+}
+
+bool ConfigService::ReadRegistryValue(HKEY hKey, const std::wstring& valueName, bool& result, bool defaultValue) {
+    DWORD value;
+    if (ReadRegistryValue(hKey, valueName, value, defaultValue ? 1 : 0)) {
+        result = (value != 0);
+        return true;
+    }
+    result = defaultValue;
+    return false;
+}
+
+bool ConfigService::WriteRegistryValue(HKEY hKey, const std::wstring& valueName, const std::wstring& value) {
+    LONG regResult = RegSetValueExW(hKey, valueName.c_str(), 0, REG_SZ, 
+        (const BYTE*)value.c_str(), (DWORD)((value.length() + 1) * sizeof(WCHAR)));
+    return regResult == ERROR_SUCCESS;
+}
+
+bool ConfigService::WriteRegistryValue(HKEY hKey, const std::wstring& valueName, DWORD value) {
+    LONG regResult = RegSetValueExW(hKey, valueName.c_str(), 0, REG_DWORD, 
+        (const BYTE*)&value, sizeof(DWORD));
+    return regResult == ERROR_SUCCESS;
+}
+
+bool ConfigService::WriteRegistryValue(HKEY hKey, const std::wstring& valueName, bool value) {
+    DWORD dwordValue = value ? 1 : 0;
+    return WriteRegistryValue(hKey, valueName, dwordValue);
+}
+
+

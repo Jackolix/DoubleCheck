@@ -1,32 +1,11 @@
 #include "resource.h"
-#include <winuser.rh>
 
-// Simple Registration Dialog
-1001 DIALOG 0, 0, 300, 200
-STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "2FA Registration"
-BEGIN
-    LTEXT           "Two-Factor Authentication Setup", -1, 10, 10, 280, 12
-    LTEXT           "Install Google Authenticator or similar app on your phone", -1, 10, 30, 280, 12
-    LTEXT           "Secret Key:", -1, 10, 50, 50, 12
-    EDITTEXT        2005, 70, 48, 200, 12, ES_READONLY
-    LTEXT           "QR Code Data:", -1, 10, 70, 60, 12
-    EDITTEXT        2007, 10, 85, 280, 40, ES_READONLY | ES_MULTILINE
-    LTEXT           "After adding account to your app, click OK", -1, 10, 135, 280, 12
-    DEFPUSHBUTTON   "OK", 2009, 180, 170, 50, 20
-    PUSHBUTTON      "Cancel", 2010, 240, 170, 50, 20
-END
+// Icon
+IDI_2FA_ICON ICON "2fa_icon.ico"
 
-// Simple OTP Input Dialog  
-1002 DIALOG 0, 0, 250, 120
-STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Enter Verification Code"
+// String Table
+STRINGTABLE
 BEGIN
-    LTEXT           "Enter the 6-digit code from your authenticator app:", -1, 10, 10, 230, 12
-    LTEXT           "Verification Code:", -1, 10, 35, 80, 12
-    EDITTEXT        3004, 100, 33, 80, 12
-    LTEXT           "(6 digits)", -1, 190, 35, 40, 12
-    LTEXT           "Note: In demo mode, any 6-digit code works", -1, 10, 55, 230, 12
-    DEFPUSHBUTTON   "Verify", 3006, 120, 90, 50, 20
-    PUSHBUTTON      "Cancel", 3007, 180, 90, 50, 20
+    IDS_CREDENTIAL_PROVIDER_LABEL   L"2FA Credential Provider"
+    IDS_CREDENTIAL_PROVIDER_INFO    L"Two-Factor Authentication"
 END

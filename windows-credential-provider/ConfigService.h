@@ -14,8 +14,8 @@ struct TwoFAConfig {
     // Server settings (for future HTTPS implementation)
     struct {
         std::wstring endpoint = L"https://localhost:8443/api/v1";
-        int timeout_seconds = 30;
-        int retry_attempts = 3;
+        DWORD timeout_seconds = 30;
+        DWORD retry_attempts = 3;
         bool tls_verify = true;
         std::wstring client_cert = L"";
     } server;
@@ -34,8 +34,8 @@ struct TwoFAConfig {
     // Offline caching (for future implementation)
     struct {
         bool enabled = true;
-        int cache_duration_hours = 72;
-        int max_cached_codes = 50;
+        DWORD cache_duration_hours = 72;
+        DWORD max_cached_codes = 50;
     } offline;
 
     // Logging configuration
@@ -43,7 +43,7 @@ struct TwoFAConfig {
         std::wstring level = L"info"; // "debug", "info", "warn", "error"
         std::wstring local_file = L"C:\\ProgramData\\YourCompany\\2FA\\logs\\credprov.log";
         bool send_to_server = false; // Disabled for local testing
-        int buffer_size = 100;
+        DWORD buffer_size = 100;
     } logging;
 
     // UI customization
@@ -51,14 +51,14 @@ struct TwoFAConfig {
         bool show_registration_help = true;
         std::wstring company_name = L"Your Company";
         std::wstring support_url = L"https://helpdesk.company.com";
-        int timeout_seconds = 120;
+        DWORD timeout_seconds = 120;
     } ui;
 
     // Machine identification
     struct {
         std::wstring guid = L"";
         std::wstring hostname = L"";
-        int heartbeat_interval_minutes = 15;
+        DWORD heartbeat_interval_minutes = 15;
     } machine;
 };
 
@@ -84,8 +84,8 @@ public:
     // Validate OTP code (local validation for testing)
     bool ValidateLocalOTP(const std::wstring& otpCode) const;
 
-    // Get configuration file path
-    std::wstring GetConfigFilePath() const;
+    // Get registry key path
+    std::wstring GetRegistryKeyPath() const;
 
     void WriteToLogFile(const std::wstring& message) const;
     void EnsureLogDirectoryExists() const;
@@ -97,14 +97,17 @@ private:
     ConfigService(const ConfigService&) = delete;
     ConfigService& operator=(const ConfigService&) = delete;
 
-    bool LoadFromFile();
-    bool SaveToFile();
+    bool LoadFromRegistry();
+    bool SaveToRegistry();
     void CreateDefaultConfig();
-    void EnsureDirectoryExists();
-    bool ParseJsonConfig(const std::string& jsonContent);
-    std::string ConfigToJson() const;
+    bool ReadRegistryValue(HKEY hKey, const std::wstring& valueName, std::wstring& result, const std::wstring& defaultValue = L"");
+    bool ReadRegistryValue(HKEY hKey, const std::wstring& valueName, DWORD& result, DWORD defaultValue = 0);
+    bool ReadRegistryValue(HKEY hKey, const std::wstring& valueName, bool& result, bool defaultValue = false);
+    bool WriteRegistryValue(HKEY hKey, const std::wstring& valueName, const std::wstring& value);
+    bool WriteRegistryValue(HKEY hKey, const std::wstring& valueName, DWORD value);
+    bool WriteRegistryValue(HKEY hKey, const std::wstring& valueName, bool value);
 
     TwoFAConfig config_;
     bool initialized_ = false;
-    std::wstring configPath_;
+    std::wstring registryKeyPath_;
 };
