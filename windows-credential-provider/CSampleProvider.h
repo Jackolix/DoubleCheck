@@ -12,13 +12,14 @@
 #include <windows.h>
 #include <strsafe.h>
 #include <new>
+#include <vector>
 
 #include "CSampleCredential.h"
 
 class CSampleProvider : public ICredentialProvider,
-                        public ICredentialProviderSetUserArray
+    public ICredentialProviderSetUserArray
 {
-  public:
+public:
     // IUnknown
     IFACEMETHODIMP_(ULONG) AddRef()
     {
@@ -35,7 +36,7 @@ class CSampleProvider : public ICredentialProvider,
         return cRef;
     }
 
-    IFACEMETHODIMP QueryInterface(_In_ REFIID riid, _COM_Outptr_ void **ppv)
+    IFACEMETHODIMP QueryInterface(_In_ REFIID riid, _COM_Outptr_ void** ppv)
     {
         static const QITAB qit[] =
         {
@@ -46,41 +47,39 @@ class CSampleProvider : public ICredentialProvider,
         return QISearch(this, qit, riid, ppv);
     }
 
-  public:
+public:
     IFACEMETHODIMP SetUsageScenario(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus, DWORD dwFlags);
-    IFACEMETHODIMP SetSerialization(_In_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION const *pcpcs);
+    IFACEMETHODIMP SetSerialization(_In_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION const* pcpcs);
 
-    IFACEMETHODIMP Advise(_In_ ICredentialProviderEvents *pcpe, _In_ UINT_PTR upAdviseContext);
+    IFACEMETHODIMP Advise(_In_ ICredentialProviderEvents* pcpe, _In_ UINT_PTR upAdviseContext);
     IFACEMETHODIMP UnAdvise();
 
-    IFACEMETHODIMP GetFieldDescriptorCount(_Out_ DWORD *pdwCount);
-    IFACEMETHODIMP GetFieldDescriptorAt(DWORD dwIndex,  _Outptr_result_nullonfailure_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR **ppcpfd);
+    IFACEMETHODIMP GetFieldDescriptorCount(_Out_ DWORD* pdwCount);
+    IFACEMETHODIMP GetFieldDescriptorAt(DWORD dwIndex, _Outptr_result_nullonfailure_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR** ppcpfd);
 
-    IFACEMETHODIMP GetCredentialCount(_Out_ DWORD *pdwCount,
-                                      _Out_ DWORD *pdwDefault,
-                                      _Out_ BOOL *pbAutoLogonWithDefault);
+    IFACEMETHODIMP GetCredentialCount(_Out_ DWORD* pdwCount,
+        _Out_ DWORD* pdwDefault,
+        _Out_ BOOL* pbAutoLogonWithDefault);
     IFACEMETHODIMP GetCredentialAt(DWORD dwIndex,
-                                   _Outptr_result_nullonfailure_ ICredentialProviderCredential **ppcpc);
+        _Outptr_result_nullonfailure_ ICredentialProviderCredential** ppcpc);
 
-    IFACEMETHODIMP SetUserArray(_In_ ICredentialProviderUserArray *users);
+    IFACEMETHODIMP SetUserArray(_In_ ICredentialProviderUserArray* users);
 
     friend HRESULT CSample_CreateInstance(_In_ REFIID riid, _Outptr_ void** ppv);
 
-  protected:
+protected:
     CSampleProvider();
     __override ~CSampleProvider();
 
-  private:
+private:
     void _ReleaseEnumeratedCredentials();
     void _CreateEnumeratedCredentials();
-    HRESULT _EnumerateEmpty();
     HRESULT _EnumerateCredentials();
-    HRESULT _EnumerateEmptyTileCredential();
+
 private:
     long                                    _cRef;            // Used for reference counting.
-    CSampleCredential                       *_pCredential;    // SampleV2Credential
+    std::vector<CSampleCredential*>         _credentials;     // Vector to store credentials for all users
     bool                                    _fRecreateEnumeratedCredentials;
     CREDENTIAL_PROVIDER_USAGE_SCENARIO      _cpus;
-    ICredentialProviderUserArray            *_pCredProviderUserArray;
-
+    ICredentialProviderUserArray* _pCredProviderUserArray;
 };

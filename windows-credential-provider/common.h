@@ -21,7 +21,7 @@ enum SAMPLE_FIELD_ID
     SFI_PASSWORD = 0,
     SFI_OTP_CODE = 1,
     SFI_SUBMIT_BUTTON = 2,
-    SFI_NUM_FIELDS = 3,  // Note: if new fields are added, keep NUM_FIELDS last.  This is used as a count of the number of fields
+    SFI_NUM_FIELDS = 3,
 };
 
 // The first value indicates when the tile is displayed (selected, not selected)
@@ -47,12 +47,9 @@ static const FIELD_STATE_PAIR s_rgFieldStatePairs[] =
 };
 
 // Field descriptors for unlock and logon.
-// The first field is the index of the field.
-// The second is the type of the field.
-// The third is the name of the field, NOT the value which will appear in the field.
 static const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR s_rgCredProvFieldDescriptors[] =
 {
-    { SFI_PASSWORD,          CPFT_PASSWORD_TEXT, L"Password"                                               },
-    { SFI_OTP_CODE,          CPFT_EDIT_TEXT,     L"Verification Code"                                      },
-    { SFI_SUBMIT_BUTTON,     CPFT_SUBMIT_BUTTON, L"Submit"                                                 },
+    { SFI_PASSWORD,          CPFT_PASSWORD_TEXT, const_cast<LPWSTR>(L"Password")                          },
+    { SFI_OTP_CODE,          CPFT_EDIT_TEXT,     const_cast<LPWSTR>(L"Verification Code")                },
+    { SFI_SUBMIT_BUTTON,     CPFT_SUBMIT_BUTTON, const_cast<LPWSTR>(L"Submit")                           },
 };

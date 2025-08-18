@@ -1,25 +1,17 @@
 //
-// THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
-// ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED TO
-// THE IMPLIED WARRANTIES OF MERCHANTABILITY AND/OR FITNESS FOR A
-// PARTICULAR PURPOSE.
+// CSampleCredential.h (Cleaned up and Fixed)
 //
-// Copyright (c) Microsoft Corporation. All rights reserved.
-//
-// CSampleCredential is our implementation of ICredentialProviderCredential.
-// ICredentialProviderCredential is what LogonUI uses to let a credential
-// provider specify what a user tile looks like and then tell it what the
-// user has entered into the tile.  ICredentialProviderCredential is also
-// responsible for packaging up the users credentials into a buffer that
-// LogonUI then sends on to LSA.
 
 #pragma once
 
 #include "common.h"
+#include "ConfigService.h"
 #include <windows.h>
 #include <strsafe.h>
 #include <shlguid.h>
 #include <propkey.h>
+#include <string>
+#include <commctrl.h>
 #include "dll.h"
 #include "resource.h"
 
@@ -53,6 +45,7 @@ public:
         };
         return QISearch(this, qit, riid, ppv);
     }
+
 public:
     // ICredentialProviderCredential
     IFACEMETHODIMP Advise(_In_ ICredentialProviderCredentialEvents* pcpce);
@@ -86,7 +79,6 @@ public:
         _Outptr_result_maybenull_ PWSTR* ppwszOptionalStatusText,
         _Out_ CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
 
-
     // ICredentialProviderCredential2
     IFACEMETHODIMP GetUserSid(_Outptr_result_nullonfailure_ PWSTR* ppszSid);
 
@@ -102,26 +94,53 @@ public:
     CSampleCredential();
 
 private:
-
     virtual ~CSampleCredential();
 
-    // Helper methods for multi-factor authentication
+    // Core authentication methods
     BOOL ValidatePassword(PCWSTR pwzPassword);
     BOOL ValidateOtpCode(PCWSTR pwzOtpCode);
     HRESULT SwitchToOtpStep();
 
+    // Simplified 2FA Registration methods
+    bool IsUserRegisteredFor2FA();
+    bool MarkUserAsRegistered();
+    BOOL ShowRegistrationWindow();           // Simplified version
+    BOOL ShowRegistrationFallback();        // Keep for testing
+
+    // Post-login helper
+    void SetPostLogin2FARequired();         // NEW METHOD
+
+    // TOTP helper methods
+    std::wstring GenerateTOTPSecret();
+    std::wstring GenerateQRCodeData(const std::wstring& secret, const std::wstring& username);
+
+    // Configuration and logging methods
+    bool Initialize2FAConfig();
+    bool Is2FARequiredForUser();
+    void LogAuthenticationAttempt(bool success, const std::wstring& reason = L"");
+
+    // Member variables
     long                                    _cRef;
-    CREDENTIAL_PROVIDER_USAGE_SCENARIO      _cpus;                                          // The usage scenario for which we were enumerated.
-    CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR    _rgCredProvFieldDescriptors[SFI_NUM_FIELDS];    // An array holding the type and name of each field in the tile.
-    FIELD_STATE_PAIR                        _rgFieldStatePairs[SFI_NUM_FIELDS];             // An array holding the state of each field in the tile.
-    PWSTR                                   _rgFieldStrings[SFI_NUM_FIELDS];                // An array holding the string value of each field. This is different from the name of the field held in _rgCredProvFieldDescriptors.
+    CREDENTIAL_PROVIDER_USAGE_SCENARIO      _cpus;
+    CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR    _rgCredProvFieldDescriptors[SFI_NUM_FIELDS];
+    FIELD_STATE_PAIR                        _rgFieldStatePairs[SFI_NUM_FIELDS];
+    PWSTR                                   _rgFieldStrings[SFI_NUM_FIELDS];
     PWSTR                                   _pszUserSid;
-    PWSTR                                   _pszQualifiedUserName;                          // The user name that's used to pack the authentication buffer
-    ICredentialProviderCredentialEvents2* _pCredProvCredentialEvents;                    // Used to update fields.
-    // CredentialEvents2 for Begin and EndFieldUpdates.
-    bool                                    _fIsLocalUser;                                  // If the cred prov is assosiating with a local user tile
+    PWSTR                                   _pszQualifiedUserName;
+    ICredentialProviderCredentialEvents2* _pCredProvCredentialEvents;
+    bool                                    _fIsLocalUser;
 
     // Multi-factor authentication state
-    bool                                    _fPasswordValidated;                            // Tracks if password has been validated
-    bool                                    _fOtpStep;                                      // Tracks if we're in the OTP step
+    bool                                    _fPasswordValidated;
+    bool                                    _fOtpStep;
+
+    // Registration state
+    bool                                    _fRegistrationShown;
+    std::wstring                            _currentSecret;
+
+    // Configuration state
+    bool                                    _fConfigInitialized;
+    
+    // Parent window handle for dialogs
+    HWND                                    _hwndParent;
 };
