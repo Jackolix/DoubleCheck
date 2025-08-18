@@ -1,7 +1,24 @@
+#include <windows.h>
 #include "resource.h"
 
 // Icon
 IDI_2FA_ICON ICON "2fa_icon.ico"
+
+// Dialog
+IDD_2FA_SETUP_DIALOG DIALOGEX 0, 0, 350, 200
+STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
+EXSTYLE WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+CAPTION "Two-Factor Authentication Setup"
+FONT 12, "Segoe UI"
+BEGIN
+    LTEXT           "Two-Factor Authentication Setup Required", IDC_SETUP_HEADLINE, 20, 20, 310, 25, SS_CENTER
+    CONTROL         "", IDC_SETUP_HEADLINE, "Static", SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 20, 20, 310, 25
+    
+    PUSHBUTTON      "Continue with 2FA Setup", IDC_SETUP_CONTINUE, 50, 80, 250, 35, BS_DEFPUSHBUTTON
+    PUSHBUTTON      "Skip Setup (Login Only)", IDC_SETUP_SKIP, 50, 125, 250, 35
+    
+    PUSHBUTTON      "OK", IDC_SETUP_OK, 280, 170, 50, 20
+END
 
 // String Table
 STRINGTABLE
@@ -9,3 +26,4 @@ BEGIN
     IDS_CREDENTIAL_PROVIDER_LABEL   L"2FA Credential Provider"
     IDS_CREDENTIAL_PROVIDER_INFO    L"Two-Factor Authentication"
 END
+

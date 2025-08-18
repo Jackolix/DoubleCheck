@@ -140,4 +140,7 @@ private:
 
     // Configuration state
     bool                                    _fConfigInitialized;
+    
+    // Parent window handle for dialogs
+    HWND                                    _hwndParent;
 };

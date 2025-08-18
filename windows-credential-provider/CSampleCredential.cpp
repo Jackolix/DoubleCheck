@@ -12,6 +12,7 @@
 #include "common.h"
 #include "guid.h"
 #include "ConfigService.h"
+#include "resource.h"
 #include <string>
 #include "dll.h"
 
@@ -24,7 +25,8 @@ CSampleCredential::CSampleCredential() :
     _fPasswordValidated(false),
     _fOtpStep(false),
     _fRegistrationShown(false),
-    _fConfigInitialized(false)
+    _fConfigInitialized(false),
+    _hwndParent(nullptr)
 {
     DllAddRef();
 
@@ -175,6 +177,86 @@ struct DialogData {
     CSampleCredential* pCredential;
 };
 
+// Dialog procedure for 2FA Setup Dialog
+INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    UNREFERENCED_PARAMETER(lParam);
+    static int dialogResult = IDCANCEL;
+    
+    // Log all dialog messages for debugging
+    std::wstring msgDebug = L"[2FA-DEBUG] Dialog procedure called - Message: " + std::to_wstring(message) + L"\n";
+    OutputDebugStringW(msgDebug.c_str());
+    
+    switch (message)
+    {
+    case WM_INITDIALOG:
+        OutputDebugStringW(L"[2FA-DEBUG] WM_INITDIALOG received\n");
+        {
+            // Set the headline text with larger font
+            HWND hHeadline = GetDlgItem(hDlg, IDC_SETUP_HEADLINE);
+            if (hHeadline)
+            {
+                // Create a larger font for the headline
+                HFONT hFont = CreateFont(
+                    20,                        // Height
+                    0,                         // Width
+                    0,                         // Escapement
+                    0,                         // Orientation
+                    FW_BOLD,                   // Weight
+                    FALSE,                     // Italic
+                    FALSE,                     // Underline
+                    FALSE,                     // StrikeOut
+                    DEFAULT_CHARSET,           // CharSet
+                    OUT_DEFAULT_PRECIS,        // OutPrecision
+                    CLIP_DEFAULT_PRECIS,       // ClipPrecision
+                    DEFAULT_QUALITY,           // Quality
+                    DEFAULT_PITCH | FF_SWISS,  // PitchAndFamily
+                    L"Segoe UI"                // Face name
+                );
+                SendMessage(hHeadline, WM_SETFONT, (WPARAM)hFont, TRUE);
+                SetWindowText(hHeadline, L"Two-Factor Authentication Setup Required");
+            }
+            
+            // Set focus to the Continue button
+            SetFocus(GetDlgItem(hDlg, IDC_SETUP_CONTINUE));
+            return FALSE; // We set the focus manually
+        }
+        
+    case WM_COMMAND:
+        switch (LOWORD(wParam))
+        {
+        case IDC_SETUP_CONTINUE:
+            dialogResult = IDC_SETUP_CONTINUE;
+            EndDialog(hDlg, dialogResult);
+            return TRUE;
+            
+        case IDC_SETUP_SKIP:
+            dialogResult = IDC_SETUP_SKIP;
+            EndDialog(hDlg, dialogResult);
+            return TRUE;
+            
+        case IDC_SETUP_OK:
+        case IDOK:
+            dialogResult = IDOK;
+            EndDialog(hDlg, dialogResult);
+            return TRUE;
+            
+        case IDCANCEL:
+            dialogResult = IDCANCEL;
+            EndDialog(hDlg, dialogResult);
+            return TRUE;
+        }
+        break;
+        
+    case WM_CLOSE:
+        dialogResult = IDCANCEL;
+        EndDialog(hDlg, dialogResult);
+        return TRUE;
+    }
+    
+    return FALSE;
+}
+
 // Generate TOTP secret (demo implementation)
 std::wstring CSampleCredential::GenerateTOTPSecret()
 {
@@ -219,6 +301,22 @@ HRESULT CSampleCredential::Advise(_In_ ICredentialProviderCredentialEvents* pcpc
         {
             _pCredProvCredentialEvents = nullptr;
             return S_OK;
+        }
+        
+        // Get the parent window handle for dialogs
+        if (_pCredProvCredentialEvents)
+        {
+            HRESULT hrWindow = _pCredProvCredentialEvents->OnCreatingWindow(&_hwndParent);
+            if (SUCCEEDED(hrWindow))
+            {
+                std::wstring parentMsg = L"[2FA-DEBUG] Got parent window handle: " + std::to_wstring((uintptr_t)_hwndParent) + L"\n";
+                OutputDebugStringW(parentMsg.c_str());
+            }
+            else
+            {
+                OutputDebugStringW(L"[2FA-DEBUG] Failed to get parent window handle\n");
+                _hwndParent = nullptr;
+            }
         }
     }
 
@@ -673,21 +771,117 @@ BOOL CSampleCredential::ShowRegistrationWindow()
     return TRUE;
 }
 
-// Simple fallback dialog for testing only (when Shift is held)
+// Enhanced 2FA Setup Dialog
 BOOL CSampleCredential::ShowRegistrationFallback()
 {
-    OutputDebugStringW(L"[2FA-DEBUG] Showing fallback registration dialog for testing\n");
+    OutputDebugStringW(L"[2FA-DEBUG] *** ShowRegistrationFallback called ***\n");
 
-    int result = MessageBox(NULL,
-        L"[TESTING MODE] You will be registered for 2FA after login.\n\n"
-        L"This post-login 2FA setup will appear immediately after Windows login.\n\n"
-        L"Click OK to continue with login and show post-login 2FA setup.\n"
-        L"Click Cancel to abort login.\n\n"
-        L"Note: This dialog only appears when holding Shift during login.",
-        L"2FA Registration - Testing Mode",
-        MB_OKCANCEL | MB_ICONINFORMATION | MB_TOPMOST | MB_SYSTEMMODAL);
-
-    return (result == IDOK);
+    // Get the DLL instance with detailed logging
+    HINSTANCE hInstance = g_hinst;
+    std::wstring instanceMsg = L"[2FA-DEBUG] DLL Instance handle: " + std::to_wstring((uintptr_t)hInstance) + L"\n";
+    OutputDebugStringW(instanceMsg.c_str());
+    
+    if (hInstance == NULL) {
+        OutputDebugStringW(L"[2FA-DEBUG] *** ERROR: DLL instance is NULL! ***\n");
+        // Try to get current module handle
+        hInstance = GetModuleHandle(NULL);
+        std::wstring altMsg = L"[2FA-DEBUG] Using GetModuleHandle(NULL): " + std::to_wstring((uintptr_t)hInstance) + L"\n";
+        OutputDebugStringW(altMsg.c_str());
+    }
+    
+    // Check if our dialog resource exists
+    HRSRC hResource = FindResource(hInstance, MAKEINTRESOURCE(IDD_2FA_SETUP_DIALOG), RT_DIALOG);
+    if (hResource == NULL) {
+        DWORD error = GetLastError();
+        std::wstring errMsg = L"[2FA-DEBUG] *** ERROR: Dialog resource not found! Error: " + std::to_wstring(error) + L" ***\n";
+        OutputDebugStringW(errMsg.c_str());
+        
+        // Fallback to simple MessageBox for now
+        OutputDebugStringW(L"[2FA-DEBUG] Falling back to MessageBox\n");
+        int mbResult = MessageBox(NULL,
+            L"Two-Factor Authentication Setup Required\n\n"
+            L"Would you like to continue with 2FA setup?\n\n"
+            L"Click Yes to continue with setup.\n"
+            L"Click No to skip setup for now.",
+            L"2FA Setup Required",
+            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SYSTEMMODAL);
+        return (mbResult == IDYES);
+    }
+    
+    OutputDebugStringW(L"[2FA-DEBUG] Dialog resource found successfully\n");
+    
+    // Use proper parent window handle from OnCreatingWindow
+    std::wstring parentMsg = L"[2FA-DEBUG] Using parent window handle: " + std::to_wstring((uintptr_t)_hwndParent) + L"\n";
+    OutputDebugStringW(parentMsg.c_str());
+    
+    // If we have no parent window, fall back to MessageBox
+    if (_hwndParent == nullptr)
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] No parent window - falling back to MessageBox\n");
+        int result = MessageBox(NULL,
+            L"🔐 TWO-FACTOR AUTHENTICATION SETUP REQUIRED 🔐\n\n"
+            L"Your account needs to be set up for Two-Factor Authentication (2FA) to enhance security.\n\n"
+            L"▶️ Choose 'YES' to continue with 2FA setup after login\n"
+            L"▶️ Choose 'NO' to skip setup (login without 2FA this time)\n\n"
+            L"Note: 2FA setup will happen immediately after you log into Windows.\n"
+            L"This is a one-time setup process.",
+            L"🔐 Two-Factor Authentication Setup Required",
+            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SYSTEMMODAL | MB_SETFOREGROUND);
+        
+        OutputDebugStringW(L"[2FA-DEBUG] MessageBox completed\n");
+        
+        switch (result)
+        {
+        case IDYES:
+            OutputDebugStringW(L"[2FA-DEBUG] User chose YES - continue with 2FA setup\n");
+            return TRUE;
+        case IDNO:
+            OutputDebugStringW(L"[2FA-DEBUG] User chose NO - skip 2FA setup for now\n");
+            return TRUE;
+        default:
+            return FALSE;
+        }
+    }
+    
+    // Try custom dialog with proper parent window
+    OutputDebugStringW(L"[2FA-DEBUG] About to call DialogBox with parent window...\n");
+    INT_PTR result = DialogBox(hInstance, MAKEINTRESOURCE(IDD_2FA_SETUP_DIALOG), _hwndParent, Setup2FADialogProc);
+    
+    OutputDebugStringW(L"[2FA-DEBUG] DialogBox completed\n");
+    
+    std::wstring resultMsg = L"[2FA-DEBUG] DialogBox returned: " + std::to_wstring(result) + L"\n";
+    OutputDebugStringW(resultMsg.c_str());
+    
+    if (result == -1) {
+        DWORD error = GetLastError();
+        std::wstring errMsg = L"[2FA-DEBUG] *** ERROR: DialogBox failed! Error: " + std::to_wstring(error) + L" ***\n";
+        OutputDebugStringW(errMsg.c_str());
+        return FALSE;
+    }
+    
+    switch (result)
+    {
+    case IDC_SETUP_CONTINUE:
+        OutputDebugStringW(L"[2FA-DEBUG] User chose to continue with 2FA setup\n");
+        return TRUE;
+        
+    case IDC_SETUP_SKIP:
+        OutputDebugStringW(L"[2FA-DEBUG] User chose to skip 2FA setup\n");
+        return TRUE;
+        
+    case IDOK:
+        OutputDebugStringW(L"[2FA-DEBUG] User clicked OK in footer\n");
+        return TRUE;
+        
+    case IDCANCEL:
+        OutputDebugStringW(L"[2FA-DEBUG] User cancelled dialog\n");
+        return FALSE;
+        
+    default:
+        std::wstring unknownMsg = L"[2FA-DEBUG] Unknown dialog result: " + std::to_wstring(result) + L"\n";
+        OutputDebugStringW(unknownMsg.c_str());
+        return FALSE;
+    }
 }
 
 // Simplified GetSerialization method - Post-Login 2FA approach
@@ -757,28 +951,31 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
 
                 if (!isRegistered)
                 {
-                    // NEW APPROACH: Allow login, handle registration post-login
-                    OutputDebugStringW(L"[2FA-DEBUG] User not registered - allowing login for post-login setup\n");
+                    // Show 2FA setup dialog automatically for non-enrolled users
+                    OutputDebugStringW(L"[2FA-DEBUG] *** User not registered - about to show 2FA setup dialog ***\n");
+                    ApplicationLogger::GetInstance().LogInfo(L"User not registered - showing 2FA setup dialog", L"CSampleCredential");
 
-                    // Set post-login 2FA flag
+                    OutputDebugStringW(L"[2FA-DEBUG] *** Calling ShowRegistrationFallback now ***\n");
+                    BOOL dialogResult = ShowRegistrationFallback();
+                    std::wstring dialogResultMsg = L"[2FA-DEBUG] *** ShowRegistrationFallback returned: " + std::wstring(dialogResult ? L"TRUE" : L"FALSE") + L" ***\n";
+                    OutputDebugStringW(dialogResultMsg.c_str());
+
+                    if (!dialogResult) {
+                        // User cancelled the setup dialog - deny login
+                        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+                        hr = SHStrDupW(L"2FA setup cancelled", ppwszOptionalStatusText);
+                        *pcpsiOptionalStatusIcon = CPSI_ERROR;
+                        LogAuthenticationAttempt(false, L"User cancelled 2FA setup dialog");
+                        return hr;
+                    }
+
+                    // User accepted the setup - set post-login 2FA flag
                     SetPostLogin2FARequired();
 
                     // Mark as pending registration (so they won't be asked again this session)
                     MarkUserAsRegistered();
 
-                    // Show simple test dialog only if Shift is held (for testing)
-                    if (GetAsyncKeyState(VK_SHIFT) & 0x8000) {
-                        OutputDebugStringW(L"[2FA-DEBUG] Shift held - showing test dialog\n");
-                        if (!ShowRegistrationFallback()) {
-                            // User cancelled test dialog - deny login
-                            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-                            hr = SHStrDupW(L"2FA setup cancelled", ppwszOptionalStatusText);
-                            *pcpsiOptionalStatusIcon = CPSI_ERROR;
-                            return hr;
-                        }
-                    }
-
-                    LogAuthenticationAttempt(true, L"Password valid, 2FA setup deferred to post-login");
+                    LogAuthenticationAttempt(true, L"Password valid, 2FA setup accepted, deferred to post-login");
                     // Continue to credential serialization below
                 }
                 else

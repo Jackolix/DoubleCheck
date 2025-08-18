@@ -16,3 +16,10 @@
 #define IDS_CREDENTIAL_PROVIDER_LABEL   200
 #define IDS_CREDENTIAL_PROVIDER_INFO    201
 
+// Dialog resources
+#define IDD_2FA_SETUP_DIALOG            300
+#define IDC_SETUP_HEADLINE              301
+#define IDC_SETUP_CONTINUE              302
+#define IDC_SETUP_SKIP                  303
+#define IDC_SETUP_OK                    304
+
