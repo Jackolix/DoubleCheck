@@ -176,7 +176,11 @@ struct DialogData {
     std::wstring username;
     std::wstring otpCode;
     CSampleCredential* pCredential;
+    bool isHOTP; // Flag to indicate HOTP vs TOTP
 };
+
+// Forward declaration for simplified setup dialog procedure
+INT_PTR CALLBACK OTPSetupDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
 
 // Dialog procedure for 2FA Setup Dialog
 INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
@@ -184,6 +188,8 @@ INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPAR
     UNREFERENCED_PARAMETER(lParam);
     static int dialogResult = IDCANCEL;
     static bool isTotpSelected = true; // Default to TOTP
+    static bool isInSetupMode = false; // Track if we're in setup content mode
+    static DialogData setupData;
     
     // Log all dialog messages for debugging
     std::wstring msgDebug = L"[2FA-DEBUG] Dialog procedure called - Message: " + std::to_wstring(message) + L"\n";
@@ -192,7 +198,7 @@ INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPAR
     switch (message)
     {
     case WM_INITDIALOG:
-        OutputDebugStringW(L"[2FA-DEBUG] WM_INITDIALOG received - Enhanced dialog\n");
+        OutputDebugStringW(L"[2FA-DEBUG] WM_INITDIALOG received - Dynamic dialog\n");
         {
             // Set the headline text with larger font
             HWND hHeadline = GetDlgItem(hDlg, IDC_SETUP_HEADLINE);
@@ -217,67 +223,149 @@ INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPAR
                 SendMessage(hHeadline, WM_SETFONT, (WPARAM)hFont, TRUE);
             }
             
-            // Set TOTP as default selection
-            CheckDlgButton(hDlg, IDC_TOTP_RADIO, BST_CHECKED);
-            CheckDlgButton(hDlg, IDC_HOTP_RADIO, BST_UNCHECKED);
+            // Initialize with button selection view
+            isInSetupMode = false;
             
-            // Enable/disable controls based on selection
-            EnableWindow(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT), TRUE);
-            EnableWindow(GetDlgItem(hDlg, IDC_REGISTER_BUTTON), TRUE);
-            
-            // Set focus to TOTP radio button
-            SetFocus(GetDlgItem(hDlg, IDC_TOTP_RADIO));
+            // Set focus to TOTP button
+            SetFocus(GetDlgItem(hDlg, IDC_TOTP_SETUP_BUTTON));
             return FALSE; // We set the focus manually
         }
         
     case WM_COMMAND:
+        {
+            std::wstring commandDebug = L"[2FA-DEBUG] WM_COMMAND received - Control ID: " + std::to_wstring(LOWORD(wParam)) + L", Notification: " + std::to_wstring(HIWORD(wParam)) + L"\n";
+            OutputDebugStringW(commandDebug.c_str());
+        }
         switch (LOWORD(wParam))
         {
-        case IDC_TOTP_RADIO:
+        case IDC_TOTP_SETUP_BUTTON:
             if (HIWORD(wParam) == BN_CLICKED)
             {
-                OutputDebugStringW(L"[2FA-DEBUG] TOTP selected\n");
+                OutputDebugStringW(L"[2FA-DEBUG] TOTP Setup button clicked\n");
                 isTotpSelected = true;
-                CheckDlgButton(hDlg, IDC_TOTP_RADIO, BST_CHECKED);
-                CheckDlgButton(hDlg, IDC_HOTP_RADIO, BST_UNCHECKED);
+                
+                // Hide button selection section
+                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_INSTRUCTIONS), SW_HIDE);
+                ShowWindow(GetDlgItem(hDlg, IDC_TOTP_SETUP_BUTTON), SW_HIDE);
+                ShowWindow(GetDlgItem(hDlg, IDC_HOTP_SETUP_BUTTON), SW_HIDE);
+                
+                // Show setup content section
+                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_CONTENT_GROUP), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_TITLE), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_INSTRUCTIONS), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_SECRET_LABEL), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_SECRET_TEXT), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_CODE_LABEL), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_VERIFY_BUTTON), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_BACK_BUTTON), SW_SHOW);
+                
+                // Setup dialog data for TOTP
+                setupData.secret = L"JBSWY3DPEHPK3PXP";
+                setupData.username = L"user";
+                setupData.isHOTP = false;
+                setupData.qrCodeData = L"otpauth://totp/YourCompany2FA:user?secret=JBSWY3DPEHPK3PXP&issuer=YourCompany2FA";
+                
+                SetDlgItemText(hDlg, IDC_OTP_TITLE, L"TOTP Setup");
+                SetDlgItemText(hDlg, IDC_OTP_INSTRUCTIONS, L"1. Install an authenticator app (Google Authenticator, Authy, etc.)\n2. Add account manually using the secret below\n3. Enter the 6-digit code from your app");
+                SetDlgItemText(hDlg, IDC_OTP_SECRET_TEXT, setupData.secret.c_str());
+                
+                isInSetupMode = true;
+                
+                // Set focus to code input
+                SetFocus(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT));
             }
             return TRUE;
             
-        case IDC_HOTP_RADIO:
+        case IDC_HOTP_SETUP_BUTTON:
             if (HIWORD(wParam) == BN_CLICKED)
             {
-                OutputDebugStringW(L"[2FA-DEBUG] HOTP selected\n");
+                OutputDebugStringW(L"[2FA-DEBUG] HOTP Setup button clicked\n");
                 isTotpSelected = false;
-                CheckDlgButton(hDlg, IDC_HOTP_RADIO, BST_CHECKED);
-                CheckDlgButton(hDlg, IDC_TOTP_RADIO, BST_UNCHECKED);
+                
+                // Hide button selection section
+                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_INSTRUCTIONS), SW_HIDE);
+                ShowWindow(GetDlgItem(hDlg, IDC_TOTP_SETUP_BUTTON), SW_HIDE);
+                ShowWindow(GetDlgItem(hDlg, IDC_HOTP_SETUP_BUTTON), SW_HIDE);
+                
+                // Show setup content section
+                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_CONTENT_GROUP), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_TITLE), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_INSTRUCTIONS), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_SECRET_LABEL), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_SECRET_TEXT), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_CODE_LABEL), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_VERIFY_BUTTON), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_BACK_BUTTON), SW_SHOW);
+                
+                // Setup dialog data for HOTP
+                setupData.secret = L"JBSWY3DPEHPK3PXP";
+                setupData.username = L"user";
+                setupData.isHOTP = true;
+                setupData.qrCodeData = L"otpauth://hotp/YourCompany2FA:user?secret=JBSWY3DPEHPK3PXP&issuer=YourCompany2FA&counter=0";
+                
+                SetDlgItemText(hDlg, IDC_OTP_TITLE, L"HOTP Setup");
+                SetDlgItemText(hDlg, IDC_OTP_INSTRUCTIONS, L"1. Install an authenticator app that supports HOTP\n2. Add account manually using the secret below\n3. Enter the 6-digit code from your app");
+                SetDlgItemText(hDlg, IDC_OTP_SECRET_TEXT, setupData.secret.c_str());
+                
+                isInSetupMode = true;
+                
+                // Set focus to code input
+                SetFocus(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT));
             }
             return TRUE;
             
-        case IDC_REGISTER_BUTTON:
+        case IDC_BACK_BUTTON:
+            if (HIWORD(wParam) == BN_CLICKED)
             {
-                OutputDebugStringW(L"[2FA-DEBUG] Register button clicked\n");
+                OutputDebugStringW(L"[2FA-DEBUG] Back button clicked\n");
                 
-                // Get the OTP code from input
-                wchar_t otpCode[16];
-                GetDlgItemText(hDlg, IDC_OTP_CODE_INPUT, otpCode, ARRAYSIZE(otpCode));
+                // Hide setup content section
+                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_CONTENT_GROUP), SW_HIDE);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_TITLE), SW_HIDE);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_INSTRUCTIONS), SW_HIDE);
+                ShowWindow(GetDlgItem(hDlg, IDC_SECRET_LABEL), SW_HIDE);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_SECRET_TEXT), SW_HIDE);
+                ShowWindow(GetDlgItem(hDlg, IDC_CODE_LABEL), SW_HIDE);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT), SW_HIDE);
+                ShowWindow(GetDlgItem(hDlg, IDC_OTP_VERIFY_BUTTON), SW_HIDE);
+                ShowWindow(GetDlgItem(hDlg, IDC_BACK_BUTTON), SW_HIDE);
                 
-                std::wstring debugMsg = L"[2FA-DEBUG] OTP Code entered: ";
-                debugMsg += otpCode;
-                debugMsg += L", Method: ";
-                debugMsg += isTotpSelected ? L"TOTP" : L"HOTP";
-                debugMsg += L"\n";
-                OutputDebugStringW(debugMsg.c_str());
+                // Show button selection section
+                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_INSTRUCTIONS), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_TOTP_SETUP_BUTTON), SW_SHOW);
+                ShowWindow(GetDlgItem(hDlg, IDC_HOTP_SETUP_BUTTON), SW_SHOW);
                 
-                // Validate OTP code (basic validation)
-                if (wcslen(otpCode) >= 6)
-                {
-                    MessageBox(hDlg, L"Registration successful! Your device has been registered for 2FA.", L"Registration Complete", MB_OK | MB_ICONINFORMATION);
-                    dialogResult = IDC_REGISTER_BUTTON;
+                // Clear input field
+                SetDlgItemText(hDlg, IDC_OTP_CODE_INPUT, L"");
+                isInSetupMode = false;
+                
+                // Set focus back to appropriate button
+                SetFocus(GetDlgItem(hDlg, isTotpSelected ? IDC_TOTP_SETUP_BUTTON : IDC_HOTP_SETUP_BUTTON));
+            }
+            return TRUE;
+            
+        case IDC_OTP_VERIFY_BUTTON:
+            if (HIWORD(wParam) == BN_CLICKED && isInSetupMode)
+            {
+                OutputDebugStringW(L"[2FA-DEBUG] Verify button clicked\n");
+                
+                // Get the entered code
+                WCHAR codeBuffer[32];
+                GetDlgItemText(hDlg, IDC_OTP_CODE_INPUT, codeBuffer, ARRAYSIZE(codeBuffer));
+                std::wstring enteredCode(codeBuffer);
+                
+                if (enteredCode.length() == 6) {
+                    // For demo purposes, accept any 6-digit code
+                    OutputDebugStringW(L"[2FA-DEBUG] Code verification successful\n");
+                    MessageBox(hDlg, isTotpSelected ? L"TOTP setup completed successfully!" : L"HOTP setup completed successfully!", 
+                              L"Setup Complete", MB_OK | MB_ICONINFORMATION);
+                    
+                    dialogResult = isTotpSelected ? IDC_TOTP_SETUP_BUTTON : IDC_HOTP_SETUP_BUTTON;
                     EndDialog(hDlg, dialogResult);
-                }
-                else
-                {
-                    MessageBox(hDlg, L"Please enter a valid OTP code (6 digits minimum).", L"Invalid Code", MB_OK | MB_ICONWARNING);
+                } else {
+                    MessageBox(hDlg, L"Please enter a valid 6-digit code.", L"Invalid Code", MB_OK | MB_ICONWARNING);
                     SetFocus(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT));
                 }
             }
@@ -299,12 +387,76 @@ INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPAR
             dialogResult = IDCANCEL;
             EndDialog(hDlg, dialogResult);
             return TRUE;
+            
+        default:
+            {
+                std::wstring unknownCmd = L"[2FA-DEBUG] Unknown command ID: " + std::to_wstring(LOWORD(wParam)) + L"\n";
+                OutputDebugStringW(unknownCmd.c_str());
+            }
+            break;
         }
         break;
         
     case WM_CLOSE:
         dialogResult = IDCANCEL;
         EndDialog(hDlg, dialogResult);
+        return TRUE;
+    }
+    
+    return FALSE;
+}
+
+// Simple OTP Setup Dialog that changes content based on TOTP/HOTP
+INT_PTR CALLBACK OTPSetupDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    static DialogData* pData = nullptr;
+    
+    switch (message)
+    {
+    case WM_INITDIALOG:
+        {
+            pData = (DialogData*)lParam;
+            
+            // Update dialog content based on TOTP vs HOTP
+            if (pData->isHOTP)
+            {
+                SetWindowTextW(hDlg, L"HOTP Setup");
+                SetDlgItemTextW(hDlg, IDC_OTP_TITLE, L"HOTP Setup Instructions");
+                SetDlgItemTextW(hDlg, IDC_OTP_INSTRUCTIONS, L"1. Install FreeOTP or compatible HOTP app\n2. Add account manually using secret below\n3. Enter first code to verify");
+            }
+            else
+            {
+                SetWindowTextW(hDlg, L"TOTP Setup");
+                SetDlgItemTextW(hDlg, IDC_OTP_TITLE, L"TOTP Setup Instructions");
+                SetDlgItemTextW(hDlg, IDC_OTP_INSTRUCTIONS, L"1. Install Google Authenticator or Authy\n2. Add account manually using secret below\n3. Enter 6-digit code to verify");
+            }
+            
+            // Set the secret text
+            SetDlgItemTextW(hDlg, IDC_OTP_SECRET_TEXT, pData->secret.c_str());
+            
+            // Focus on the input field
+            SetFocus(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT));
+        }
+        return FALSE;
+        
+    case WM_COMMAND:
+        switch (LOWORD(wParam))
+        {
+        case IDC_OTP_VERIFY_BUTTON:
+            // For demo purposes, just accept any input
+            MessageBoxW(hDlg, L"Setup completed successfully!", L"Success", MB_OK | MB_ICONINFORMATION);
+            EndDialog(hDlg, IDOK);
+            return TRUE;
+            
+        case IDC_OTP_CANCEL_BUTTON:
+        case IDCANCEL:
+            EndDialog(hDlg, IDCANCEL);
+            return TRUE;
+        }
+        break;
+        
+    case WM_CLOSE:
+        EndDialog(hDlg, IDCANCEL);
         return TRUE;
     }
     
@@ -1162,16 +1314,14 @@ BOOL CSampleCredential::ShowRegistrationFallback()
     
     switch (result)
     {
-    case IDC_SETUP_CONTINUE:
-        OutputDebugStringW(L"[2FA-DEBUG] User chose to continue with 2FA setup\n");
+    case IDC_TOTP_SETUP_BUTTON:
+        OutputDebugStringW(L"[2FA-DEBUG] User chose TOTP setup - proceeding to QR code dialog\n");
+        // Here you would show the QR code registration dialog for TOTP
         return TRUE;
         
-    case IDC_SETUP_SKIP:
-        OutputDebugStringW(L"[2FA-DEBUG] User chose to skip 2FA setup\n");
-        return TRUE;
-        
-    case IDC_REGISTER_BUTTON:
-        OutputDebugStringW(L"[2FA-DEBUG] User completed device registration\n");
+    case IDC_HOTP_SETUP_BUTTON:
+        OutputDebugStringW(L"[2FA-DEBUG] User chose HOTP setup - proceeding to QR code dialog\n");
+        // Here you would show the QR code registration dialog for HOTP
         return TRUE;
         
     case IDC_SKIP_DEBUG:

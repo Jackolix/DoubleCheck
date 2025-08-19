@@ -6,39 +6,38 @@ IDI_2FA_ICON ICON "2fa_icon.ico"
 IDI_TOTP_ICON ICON "totp_icon.ico"
 IDI_HOTP_ICON ICON "hotp_icon.ico"
 
-// Enhanced Dialog
-IDD_2FA_SETUP_DIALOG DIALOGEX 0, 0, 450, 280
+// Enhanced Dialog with Dynamic Content
+IDD_2FA_SETUP_DIALOG DIALOGEX 0, 0, 400, 350
 STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
 EXSTYLE WS_EX_TOPMOST | WS_EX_TOOLWINDOW
 CAPTION "Two-Factor Authentication Setup"
 FONT 9, "Segoe UI"
 BEGIN
     // Header
-    LTEXT           "Setup Two-Factor Authentication", IDC_SETUP_HEADLINE, 20, 15, 410, 20, SS_CENTER
+    LTEXT           "Setup Two-Factor Authentication", IDC_SETUP_HEADLINE, 20, 15, 360, 20, SS_CENTER
     
     // Instructions
-    LTEXT           "Choose your preferred OTP method and register your device:", IDC_INSTRUCTIONS, 20, 40, 410, 15, SS_LEFT
+    LTEXT           "Choose your preferred authentication method:", IDC_SETUP_INSTRUCTIONS, 20, 45, 360, 15, SS_LEFT
     
-    // OTP Method Selection Group
-    GROUPBOX        "OTP Method", IDC_OTP_METHOD_GROUP, 20, 65, 410, 120
+    // TOTP Setup Button
+    PUSHBUTTON      "TOTP Setup\n(Time-based codes)", IDC_TOTP_SETUP_BUTTON, 50, 70, 120, 50, BS_MULTILINE | WS_TABSTOP
     
-    // TOTP Option
-    AUTORADIOBUTTON "Time-based One-Time Password (TOTP)", IDC_TOTP_RADIO, 40, 85, 200, 15, WS_GROUP | WS_TABSTOP
-    ICON            IDI_TOTP_ICON, IDC_TOTP_ICON, 45, 105, 16, 16
-    LTEXT           "Generates codes that change every 30 seconds.\nWorks with Google Authenticator, Authy, etc.\nRecommended for most users.", IDC_TOTP_DESC, 70, 105, 340, 30, SS_LEFT
+    // HOTP Setup Button  
+    PUSHBUTTON      "HOTP Setup\n(Counter-based codes)", IDC_HOTP_SETUP_BUTTON, 230, 70, 120, 50, BS_MULTILINE | WS_TABSTOP
     
-    // HOTP Option  
-    AUTORADIOBUTTON "HMAC-based One-Time Password (HOTP)", IDC_HOTP_RADIO, 40, 140, 200, 15
-    ICON            IDI_HOTP_ICON, IDC_HOTP_ICON, 45, 160, 16, 16
-    LTEXT           "Generates codes based on a counter.\nRequires manual synchronization.\nUse only if TOTP is not supported.", IDC_HOTP_DESC, 70, 160, 340, 30, SS_LEFT
+    // Setup Content Section (Initially Hidden)
+    GROUPBOX        "Setup Instructions", IDC_SETUP_CONTENT_GROUP, 20, 130, 360, 170, NOT WS_VISIBLE
+    LTEXT           "Setup Instructions", IDC_OTP_TITLE, 40, 150, 320, 20, SS_CENTER | NOT WS_VISIBLE
+    LTEXT           "Follow these steps:", IDC_OTP_INSTRUCTIONS, 40, 175, 320, 60, NOT WS_VISIBLE
+    LTEXT           "Secret (manual entry):", IDC_SECRET_LABEL, 40, 240, 100, 15, NOT WS_VISIBLE
+    LTEXT           "", IDC_OTP_SECRET_TEXT, 150, 240, 190, 15, NOT WS_VISIBLE
+    LTEXT           "Enter verification code:", IDC_CODE_LABEL, 40, 265, 120, 15, NOT WS_VISIBLE
+    EDITTEXT        IDC_OTP_CODE_INPUT, 170, 263, 80, 18, ES_CENTER | ES_NUMBER | NOT WS_VISIBLE
+    PUSHBUTTON      "Verify", IDC_OTP_VERIFY_BUTTON, 260, 262, 60, 20, BS_DEFPUSHBUTTON | NOT WS_VISIBLE
+    PUSHBUTTON      "Back", IDC_BACK_BUTTON, 40, 275, 60, 25, NOT WS_VISIBLE
     
-    // OTP Code Input
-    LTEXT           "Enter OTP code to register:", IDC_OTP_CODE_LABEL, 20, 205, 150, 15, SS_LEFT
-    EDITTEXT        IDC_OTP_CODE_INPUT, 20, 225, 120, 20, ES_NUMBER | WS_BORDER | WS_TABSTOP
-    
-    // Action Buttons
-    PUSHBUTTON      "Register Device", IDC_REGISTER_BUTTON, 160, 225, 100, 25, BS_DEFPUSHBUTTON
-    PUSHBUTTON      "Skip (Debug)", IDC_SKIP_DEBUG, 280, 225, 80, 25
+    // Skip button (always visible for debug)
+    PUSHBUTTON      "Skip (Debug)", IDC_SKIP_DEBUG, 160, 310, 80, 25
 END
 
 // QR Code Registration Dialog
@@ -61,6 +60,22 @@ BEGIN
     LTEXT           "", IDC_QR_SECRET_TEXT, 130, 330, 240, 15, SS_LEFT
     
     PUSHBUTTON      "Cancel", IDC_QR_CANCEL_BUTTON, 350, 20, 40, 20
+END
+
+// Simple OTP Setup Dialog (used for both TOTP and HOTP)
+IDD_OTP_SETUP_DIALOG DIALOG 0, 0, 350, 250
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "OTP Setup"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT           "Setup Instructions", IDC_OTP_TITLE, 20, 20, 310, 20, SS_CENTER
+    LTEXT           "Follow these steps:", IDC_OTP_INSTRUCTIONS, 20, 50, 310, 60
+    LTEXT           "Secret (manual entry):", IDC_STATIC, 20, 130, 100, 15
+    LTEXT           "", IDC_OTP_SECRET_TEXT, 130, 130, 190, 15
+    LTEXT           "Enter verification code:", IDC_STATIC, 20, 160, 120, 15
+    EDITTEXT        IDC_OTP_CODE_INPUT, 150, 158, 80, 18, ES_CENTER | ES_NUMBER
+    PUSHBUTTON      "Verify", IDC_OTP_VERIFY_BUTTON, 240, 157, 60, 20, BS_DEFPUSHBUTTON
+    PUSHBUTTON      "Cancel", IDC_OTP_CANCEL_BUTTON, 280, 220, 60, 25
 END
 
 // String Table
