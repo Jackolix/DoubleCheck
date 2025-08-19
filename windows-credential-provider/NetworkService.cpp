@@ -1,0 +1,622 @@
+//
+// NetworkService.cpp - HTTP client implementation for 2FA server communication
+//
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <objidl.h>
+#include <gdiplus.h>
+#include <wincrypt.h>
+#include <vector>
+#include "NetworkService.h"
+#include "ApplicationLogger.h"
+#include "ConfigService.h"
+#include <sstream>
+
+#pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "crypt32.lib")
+
+NetworkService& NetworkService::GetInstance() {
+    static NetworkService instance;
+    return instance;
+}
+
+NetworkService::~NetworkService() {
+    Cleanup();
+}
+
+bool NetworkService::Initialize() {
+    if (initialized_) {
+        return true;
+    }
+
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::Initialize\n");
+
+    // Initialize WinHTTP session
+    hSession_ = WinHttpOpen(
+        L"2FA-CredentialProvider/1.0",
+        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_NO_PROXY_NAME,
+        WINHTTP_NO_PROXY_BYPASS,
+        0
+    );
+
+    if (!hSession_) {
+        DWORD error = GetLastError();
+        std::wstring errorMsg = L"Failed to initialize WinHTTP session. Error: " + std::to_wstring(error);
+        OutputDebugStringW(errorMsg.c_str());
+        ApplicationLogger::GetInstance().LogError(errorMsg, L"NetworkService");
+        return false;
+    }
+
+    // Set timeouts
+    WinHttpSetTimeouts(hSession_, 30000, 30000, timeoutMs_, timeoutMs_);
+
+    // Read server configuration
+    const auto& config = ConfigService::GetInstance().GetConfig();
+    std::wstring endpoint = config.server.endpoint;
+    
+    // Parse endpoint URL (simple parsing for http://localhost:8080/api/v1)
+    if (endpoint.find(L"http://") == 0) {
+        useHttps_ = false;
+        endpoint = endpoint.substr(7); // Remove "http://"
+    } else if (endpoint.find(L"https://") == 0) {
+        useHttps_ = true;
+        endpoint = endpoint.substr(8); // Remove "https://"
+    }
+
+    // Extract host, port, and path
+    size_t pathPos = endpoint.find(L'/');
+    std::wstring hostPort;
+    if (pathPos != std::wstring::npos) {
+        hostPort = endpoint.substr(0, pathPos);
+        serverPath_ = endpoint.substr(pathPos);
+    } else {
+        hostPort = endpoint;
+        serverPath_ = L"/api/v1";
+    }
+
+    size_t portPos = hostPort.find(L':');
+    if (portPos != std::wstring::npos) {
+        serverHost_ = hostPort.substr(0, portPos);
+        serverPort_ = (INTERNET_PORT)_wtoi(hostPort.substr(portPos + 1).c_str());
+    } else {
+        serverHost_ = hostPort;
+        serverPort_ = useHttps_ ? 443 : 80;
+    }
+
+    // Create connection handle
+    hConnect_ = WinHttpConnect(
+        hSession_,
+        serverHost_.c_str(),
+        serverPort_,
+        0
+    );
+
+    if (!hConnect_) {
+        DWORD error = GetLastError();
+        std::wstring errorMsg = L"Failed to connect to server " + serverHost_ + L":" + std::to_wstring(serverPort_) + L". Error: " + std::to_wstring(error);
+        OutputDebugStringW(errorMsg.c_str());
+        ApplicationLogger::GetInstance().LogError(errorMsg, L"NetworkService");
+        WinHttpCloseHandle(hSession_);
+        hSession_ = nullptr;
+        return false;
+    }
+
+    initialized_ = true;
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService initialized successfully\n");
+    ApplicationLogger::GetInstance().LogInfo(L"NetworkService initialized for " + serverHost_ + L":" + std::to_wstring(serverPort_), L"NetworkService");
+    
+    return true;
+}
+
+void NetworkService::Cleanup() {
+    if (hConnect_) {
+        WinHttpCloseHandle(hConnect_);
+        hConnect_ = nullptr;
+    }
+    if (hSession_) {
+        WinHttpCloseHandle(hSession_);
+        hSession_ = nullptr;
+    }
+    initialized_ = false;
+}
+
+bool NetworkService::ValidateOTP(const AuthRequest& request, AuthResponse& response) {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::ValidateOTP\n");
+    
+    if (!initialized_ && !Initialize()) {
+        response.success = false;
+        response.message = L"Network service not initialized";
+        return false;
+    }
+
+    std::wstring jsonRequest = CreateJsonFromAuthRequest(request);
+    std::wstring jsonResponse;
+    
+    std::wstring path = serverPath_ + L"/auth/validate";
+    if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
+        return ParseAuthResponse(jsonResponse, response);
+    } else {
+        response.success = false;
+        response.message = L"Network request failed";
+        return false;
+    }
+}
+
+bool NetworkService::RegisterMachine(const MachineRegistrationRequest& request, MachineRegistrationResponse& response) {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::RegisterMachine\n");
+    
+    if (!initialized_ && !Initialize()) {
+        response.success = false;
+        response.message = L"Network service not initialized";
+        return false;
+    }
+
+    std::wstring jsonRequest = CreateJsonFromMachineRequest(request);
+    std::wstring jsonResponse;
+    
+    std::wstring path = serverPath_ + L"/auth/machine/register";
+    if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
+        return ParseMachineResponse(jsonResponse, response);
+    } else {
+        response.success = false;
+        response.message = L"Network request failed";
+        return false;
+    }
+}
+
+bool NetworkService::SendHeartbeat(const std::wstring& machineGuid, const std::wstring& status) {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::SendHeartbeat\n");
+    
+    if (!initialized_ && !Initialize()) {
+        return false;
+    }
+
+    std::wstring jsonRequest = L"{\"machine_guid\":\"" + machineGuid + 
+                              L"\",\"status\":\"" + status + L"\"}";
+    std::wstring jsonResponse;
+    
+    std::wstring path = serverPath_ + L"/auth/machine/heartbeat";
+    return SendHttpRequest(path, jsonRequest, jsonResponse);
+}
+
+bool NetworkService::RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRegistrationResponse& response) {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::RegisterTOTP\n");
+    
+    if (!initialized_ && !Initialize()) {
+        response.success = false;
+        response.message = L"Network service not initialized";
+        return false;
+    }
+
+    std::wstring jsonRequest = L"{\"username\":\"" + request.username + 
+                              L"\",\"domain\":\"" + request.domain + L"\"}";
+    std::wstring jsonResponse;
+    
+    std::wstring path = serverPath_ + L"/totp/register";
+    if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
+        return ParseTOTPResponse(jsonResponse, response);
+    } else {
+        response.success = false;
+        response.message = L"Network request failed";
+        return false;
+    }
+}
+
+bool NetworkService::VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegistrationResponse& response) {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::VerifyTOTP\n");
+    
+    if (!initialized_ && !Initialize()) {
+        response.success = false;
+        response.message = L"Network service not initialized";
+        return false;
+    }
+
+    std::wstring jsonRequest = L"{\"username\":\"" + request.username + 
+                              L"\",\"domain\":\"" + request.domain + 
+                              L"\",\"otp_code\":\"" + request.otp_code + L"\"}";
+    std::wstring jsonResponse;
+    
+    std::wstring path = serverPath_ + L"/totp/verify";
+    if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
+        return ParseTOTPResponse(jsonResponse, response);
+    } else {
+        response.success = false;
+        response.message = L"Network request failed";
+        return false;
+    }
+}
+
+bool NetworkService::CheckServerHealth() {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::CheckServerHealth\n");
+    
+    if (!initialized_ && !Initialize()) {
+        return false;
+    }
+
+    std::wstring jsonResponse;
+    std::wstring path = serverPath_ + L"/health";
+    
+    // For health check, we'll use GET method
+    HINTERNET hRequest = WinHttpOpenRequest(
+        hConnect_,
+        L"GET",
+        path.c_str(),
+        nullptr,
+        WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES,
+        useHttps_ ? WINHTTP_FLAG_SECURE : 0
+    );
+
+    if (!hRequest) {
+        return false;
+    }
+
+    bool success = false;
+    if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+        if (WinHttpReceiveResponse(hRequest, nullptr)) {
+            DWORD statusCode = 0;
+            DWORD statusCodeSize = sizeof(statusCode);
+            WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                               WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusCodeSize, WINHTTP_NO_HEADER_INDEX);
+            
+            success = (statusCode == 200);
+        }
+    }
+
+    WinHttpCloseHandle(hRequest);
+    return success;
+}
+
+bool NetworkService::SendHttpRequest(const std::wstring& path, const std::wstring& jsonData, std::wstring& response) {
+    HINTERNET hRequest = WinHttpOpenRequest(
+        hConnect_,
+        L"POST",
+        path.c_str(),
+        nullptr,
+        WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES,
+        useHttps_ ? WINHTTP_FLAG_SECURE : 0
+    );
+
+    if (!hRequest) {
+        DWORD error = GetLastError();
+        std::wstring errorMsg = L"Failed to create HTTP request. Error: " + std::to_wstring(error);
+        OutputDebugStringW(errorMsg.c_str());
+        return false;
+    }
+
+    // Set content type header
+    std::wstring headers = L"Content-Type: application/json\r\n";
+    
+    // Convert JSON data to UTF-8
+    int utf8Length = WideCharToMultiByte(CP_UTF8, 0, jsonData.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::unique_ptr<char[]> utf8Data(new char[utf8Length]);
+    WideCharToMultiByte(CP_UTF8, 0, jsonData.c_str(), -1, utf8Data.get(), utf8Length, nullptr, nullptr);
+
+    bool success = false;
+    if (WinHttpSendRequest(hRequest, headers.c_str(), (DWORD)headers.length(), 
+                          utf8Data.get(), utf8Length - 1, utf8Length - 1, 0)) {
+        
+        if (WinHttpReceiveResponse(hRequest, nullptr)) {
+            DWORD statusCode = 0;
+            DWORD statusCodeSize = sizeof(statusCode);
+            WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                               WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusCodeSize, WINHTTP_NO_HEADER_INDEX);
+            
+            LogNetworkRequest(L"POST", path, std::to_wstring(statusCode));
+
+            // Read response data
+            DWORD bytesAvailable = 0;
+            if (WinHttpQueryDataAvailable(hRequest, &bytesAvailable) && bytesAvailable > 0) {
+                std::unique_ptr<char[]> buffer(new char[bytesAvailable + 1]);
+                DWORD bytesRead = 0;
+                
+                if (WinHttpReadData(hRequest, buffer.get(), bytesAvailable, &bytesRead)) {
+                    buffer[bytesRead] = '\0';
+                    
+                    // Convert response from UTF-8 to wide string
+                    int wideLength = MultiByteToWideChar(CP_UTF8, 0, buffer.get(), bytesRead, nullptr, 0);
+                    std::unique_ptr<wchar_t[]> wideBuffer(new wchar_t[wideLength + 1]);
+                    MultiByteToWideChar(CP_UTF8, 0, buffer.get(), bytesRead, wideBuffer.get(), wideLength);
+                    wideBuffer[wideLength] = L'\0';
+                    
+                    response = wideBuffer.get();
+                    success = (statusCode == 200);
+                }
+            }
+        }
+    }
+
+    if (!success) {
+        DWORD error = GetLastError();
+        std::wstring errorMsg = L"HTTP request failed. Error: " + std::to_wstring(error);
+        OutputDebugStringW(errorMsg.c_str());
+        ApplicationLogger::GetInstance().LogError(errorMsg, L"NetworkService");
+    }
+
+    WinHttpCloseHandle(hRequest);
+    return success;
+}
+
+std::wstring NetworkService::CreateJsonFromAuthRequest(const AuthRequest& request) {
+    std::wostringstream json;
+    json << L"{"
+         << L"\"machine_guid\":\"" << request.machine_guid << L"\","
+         << L"\"username\":\"" << request.username << L"\","
+         << L"\"domain\":\"" << request.domain << L"\","
+         << L"\"otp_code\":\"" << request.otp_code << L"\","
+         << L"\"method_type\":\"" << request.method_type << L"\","
+         << L"\"session_id\":\"" << request.session_id << L"\""
+         << L"}";
+    return json.str();
+}
+
+std::wstring NetworkService::CreateJsonFromMachineRequest(const MachineRegistrationRequest& request) {
+    std::wostringstream json;
+    json << L"{"
+         << L"\"machine_guid\":\"" << request.machine_guid << L"\","
+         << L"\"hostname\":\"" << request.hostname << L"\","
+         << L"\"ip_address\":\"" << request.ip_address << L"\","
+         << L"\"os_version\":\"" << request.os_version << L"\","
+         << L"\"credential_provider_version\":\"" << request.credential_provider_version << L"\""
+         << L"}";
+    return json.str();
+}
+
+bool NetworkService::ParseAuthResponse(const std::wstring& jsonResponse, AuthResponse& response) {
+    OutputDebugStringW((L"[2FA-DEBUG] Parsing auth response: " + jsonResponse + L"\n").c_str());
+    
+    // Check for requires_registration field
+    if (jsonResponse.find(L"\"requires_registration\":true") != std::wstring::npos) {
+        response.requires_registration = true;
+        response.success = false;
+    }
+    
+    // Simple JSON parsing - look for success field
+    if (jsonResponse.find(L"\"success\":true") != std::wstring::npos) {
+        response.success = true;
+        response.message = L"Authentication successful";
+        response.cache_duration_hours = 24; // Default value
+        return true;
+    } else {
+        response.success = false;
+        
+        // Try to extract error message
+        size_t messageStart = jsonResponse.find(L"\"message\":\"");
+        if (messageStart != std::wstring::npos) {
+            messageStart += 11; // Length of "\"message\":\""
+            size_t messageEnd = jsonResponse.find(L"\"", messageStart);
+            if (messageEnd != std::wstring::npos) {
+                response.message = jsonResponse.substr(messageStart, messageEnd - messageStart);
+            } else {
+                response.message = L"Invalid OTP code";
+            }
+        } else {
+            response.message = L"Authentication failed";
+        }
+        return false;
+    }
+}
+
+bool NetworkService::ParseMachineResponse(const std::wstring& jsonResponse, MachineRegistrationResponse& response) {
+    OutputDebugStringW((L"[2FA-DEBUG] Parsing machine response: " + jsonResponse + L"\n").c_str());
+    
+    if (jsonResponse.find(L"\"success\":true") != std::wstring::npos) {
+        response.success = true;
+        response.message = L"Machine registered successfully";
+        return true;
+    } else {
+        response.success = false;
+        response.message = L"Machine registration failed";
+        return false;
+    }
+}
+
+bool NetworkService::ParseTOTPResponse(const std::wstring& jsonResponse, TOTPRegistrationResponse& response) {
+    OutputDebugStringW((L"[2FA-DEBUG] Parsing TOTP response: " + jsonResponse + L"\n").c_str());
+    
+    if (jsonResponse.find(L"\"success\":true") != std::wstring::npos) {
+        response.success = true;
+        
+        // Extract message
+        size_t messageStart = jsonResponse.find(L"\"message\":\"");
+        if (messageStart != std::wstring::npos) {
+            messageStart += 11; // Length of "\"message\":\""
+            size_t messageEnd = jsonResponse.find(L"\"", messageStart);
+            if (messageEnd != std::wstring::npos) {
+                response.message = jsonResponse.substr(messageStart, messageEnd - messageStart);
+            }
+        }
+        
+        // Extract QR code data if present
+        size_t qrStart = jsonResponse.find(L"\"qr_code_data\":\"");
+        if (qrStart != std::wstring::npos) {
+            qrStart += 16; // Length of "\"qr_code_data\":\""
+            size_t qrEnd = jsonResponse.find(L"\"", qrStart);
+            if (qrEnd != std::wstring::npos) {
+                response.qr_code_data = jsonResponse.substr(qrStart, qrEnd - qrStart);
+            }
+        }
+        
+        // Extract secret if present
+        size_t secretStart = jsonResponse.find(L"\"secret\":\"");
+        if (secretStart != std::wstring::npos) {
+            secretStart += 10; // Length of "\"secret\":\""
+            size_t secretEnd = jsonResponse.find(L"\"", secretStart);
+            if (secretEnd != std::wstring::npos) {
+                response.secret = jsonResponse.substr(secretStart, secretEnd - secretStart);
+            }
+        }
+        
+        return true;
+    } else {
+        response.success = false;
+        
+        // Extract error message
+        size_t messageStart = jsonResponse.find(L"\"message\":\"");
+        if (messageStart != std::wstring::npos) {
+            messageStart += 11; // Length of "\"message\":\""
+            size_t messageEnd = jsonResponse.find(L"\"", messageStart);
+            if (messageEnd != std::wstring::npos) {
+                response.message = jsonResponse.substr(messageStart, messageEnd - messageStart);
+            } else {
+                response.message = L"TOTP operation failed";
+            }
+        } else {
+            response.message = L"TOTP operation failed";
+        }
+        return false;
+    }
+}
+
+std::wstring NetworkService::GetMachineGuid() {
+    // Generate or retrieve a unique machine GUID
+    // For now, we'll create a simple one based on computer name
+    wchar_t computerName[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD size = sizeof(computerName) / sizeof(computerName[0]);
+    
+    if (GetComputerNameW(computerName, &size)) {
+        return std::wstring(computerName) + L"-" + std::to_wstring(GetTickCount64());
+    } else {
+        return L"unknown-machine-" + std::to_wstring(GetTickCount64());
+    }
+}
+
+std::wstring NetworkService::GetHostname() {
+    wchar_t computerName[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD size = sizeof(computerName) / sizeof(computerName[0]);
+    
+    if (GetComputerNameW(computerName, &size)) {
+        return std::wstring(computerName);
+    } else {
+        return L"unknown-host";
+    }
+}
+
+std::wstring NetworkService::GetLocalIPAddress() {
+    // Simple IP address detection - return placeholder for now
+    return L"192.168.1.100";
+}
+
+void NetworkService::LogNetworkRequest(const std::wstring& method, const std::wstring& path, const std::wstring& status) {
+    std::wstring logMsg = method + L" " + path + L" - Status: " + status;
+    OutputDebugStringW((L"[2FA-DEBUG] " + logMsg + L"\n").c_str());
+    ApplicationLogger::GetInstance().LogInfo(logMsg, L"NetworkService");
+}
+
+void NetworkService::SetServerEndpoint(const std::wstring& endpoint) {
+    // This would update the server configuration
+    // For now, we'll just log it
+    OutputDebugStringW((L"[2FA-DEBUG] Server endpoint set to: " + endpoint + L"\n").c_str());
+}
+
+// Base64 decode function
+std::vector<BYTE> DecodeBase64(const std::string& base64String) {
+    DWORD decodedLength = 0;
+    
+    // First call to get the required buffer size
+    if (!CryptStringToBinaryA(base64String.c_str(), 0, CRYPT_STRING_BASE64, nullptr, &decodedLength, nullptr, nullptr)) {
+        return {};
+    }
+    
+    std::vector<BYTE> decodedData(decodedLength);
+    
+    // Second call to actually decode
+    if (!CryptStringToBinaryA(base64String.c_str(), 0, CRYPT_STRING_BASE64, decodedData.data(), &decodedLength, nullptr, nullptr)) {
+        return {};
+    }
+    
+    decodedData.resize(decodedLength);
+    return decodedData;
+}
+
+HBITMAP NetworkService::CreateQRCodeBitmap(const std::wstring& base64Data) {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::CreateQRCodeBitmap\n");
+    
+    if (base64Data.empty()) {
+        return nullptr;
+    }
+
+    try {
+        // Extract base64 data after "data:image/png;base64,"
+        std::wstring base64Only = base64Data;
+        size_t pos = base64Data.find(L"base64,");
+        if (pos != std::wstring::npos) {
+            base64Only = base64Data.substr(pos + 7); // Skip "base64,"
+        }
+
+        // Convert wide string to regular string for base64 decoding
+        int utf8Length = WideCharToMultiByte(CP_UTF8, 0, base64Only.c_str(), -1, nullptr, 0, nullptr, nullptr);
+        std::unique_ptr<char[]> utf8Data(new char[utf8Length]);
+        WideCharToMultiByte(CP_UTF8, 0, base64Only.c_str(), -1, utf8Data.get(), utf8Length, nullptr, nullptr);
+
+        // Decode base64 to PNG bytes
+        std::string base64Str(utf8Data.get());
+        std::vector<BYTE> pngData = DecodeBase64(base64Str);
+        
+        if (pngData.empty()) {
+            OutputDebugStringW(L"[2FA-DEBUG] Failed to decode base64 data\n");
+            return nullptr;
+        }
+
+        // Create a stream from the PNG data
+        HGLOBAL hGlobal = GlobalAlloc(GMEM_MOVEABLE, pngData.size());
+        if (!hGlobal) {
+            return nullptr;
+        }
+        
+        void* pData = GlobalLock(hGlobal);
+        memcpy(pData, pngData.data(), pngData.size());
+        GlobalUnlock(hGlobal);
+
+        IStream* pStream = nullptr;
+        if (CreateStreamOnHGlobal(hGlobal, TRUE, &pStream) != S_OK) {
+            GlobalFree(hGlobal);
+            return nullptr;
+        }
+
+        // Use GDI+ to load the PNG from stream
+        ULONG_PTR gdiplusToken = 0;
+        Gdiplus::GdiplusStartupInput gdiplusStartupInput;
+        if (Gdiplus::GdiplusStartup(&gdiplusToken, &gdiplusStartupInput, nullptr) != Gdiplus::Ok) {
+            pStream->Release();
+            return nullptr;
+        }
+
+        Gdiplus::Bitmap* gdiplusBitmap = Gdiplus::Bitmap::FromStream(pStream);
+        if (!gdiplusBitmap) {
+            pStream->Release();
+            Gdiplus::GdiplusShutdown(gdiplusToken);
+            return nullptr;
+        }
+
+        // Convert GDI+ bitmap to HBITMAP
+        HBITMAP hBitmap = nullptr;
+        Gdiplus::Color backgroundColor(255, 255, 255, 255); // White background
+        if (gdiplusBitmap->GetHBITMAP(backgroundColor, &hBitmap) != Gdiplus::Ok) {
+            OutputDebugStringW(L"[2FA-DEBUG] Failed to convert GDI+ bitmap to HBITMAP\n");
+            delete gdiplusBitmap;
+            pStream->Release();
+            Gdiplus::GdiplusShutdown(gdiplusToken);
+            return nullptr;
+        }
+
+        // Cleanup
+        delete gdiplusBitmap;
+        pStream->Release();
+        Gdiplus::GdiplusShutdown(gdiplusToken);
+
+        OutputDebugStringW(L"[2FA-DEBUG] Successfully created QR code bitmap\n");
+        return hBitmap;
+    }
+    catch (...) {
+        OutputDebugStringW(L"[2FA-DEBUG] Exception in CreateQRCodeBitmap\n");
+        return nullptr;
+    }
+}
+
+void NetworkService::SetTimeout(DWORD timeoutMs) {
+    timeoutMs_ = timeoutMs;
+}

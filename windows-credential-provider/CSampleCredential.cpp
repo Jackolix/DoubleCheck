@@ -12,6 +12,7 @@
 #include "common.h"
 #include "guid.h"
 #include "ConfigService.h"
+#include "NetworkService.h"
 #include "resource.h"
 #include <string>
 #include "dll.h"
@@ -789,29 +790,107 @@ BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
         return FALSE;
     }
 
-    // For demo purposes, accept any 6-digit code
-    // In production, validate against the TOTP secret
-    if (wcslen(pwzOtpCode) == 6)
+    // Basic format validation first
+    if (wcslen(pwzOtpCode) != 6)
     {
-        // Check if all characters are digits
-        for (int i = 0; i < 6; i++)
-        {
-            if (!iswdigit(pwzOtpCode[i]))
-            {
-                LogAuthenticationAttempt(false, L"Invalid OTP format");
-                OutputDebugStringW(L"[2FA-DEBUG] Invalid OTP format\n");
-                return FALSE;
-            }
-        }
-
-        LogAuthenticationAttempt(true, L"OTP validation successful");
-        ApplicationLogger::GetInstance().LogInfo(L"OTP validation successful", L"CSampleCredential");
-        OutputDebugStringW(L"[2FA-DEBUG] OTP validation successful\n");
-        return TRUE;
+        LogAuthenticationAttempt(false, L"Invalid OTP code length");
+        OutputDebugStringW(L"[2FA-DEBUG] Invalid OTP code length\n");
+        return FALSE;
     }
 
-    LogAuthenticationAttempt(false, L"Invalid OTP code length");
-    OutputDebugStringW(L"[2FA-DEBUG] Invalid OTP code length\n");
+    // Check if all characters are digits
+    for (int i = 0; i < 6; i++)
+    {
+        if (!iswdigit(pwzOtpCode[i]))
+        {
+            LogAuthenticationAttempt(false, L"Invalid OTP format");
+            OutputDebugStringW(L"[2FA-DEBUG] Invalid OTP format\n");
+            return FALSE;
+        }
+    }
+
+    // Try network validation first
+    try {
+        OutputDebugStringW(L"[2FA-DEBUG] Attempting network OTP validation\n");
+        
+        // Prepare authentication request
+        AuthRequest authRequest;
+        authRequest.machine_guid = L"test-machine-123"; // TODO: Get actual machine GUID
+        authRequest.otp_code = pwzOtpCode;
+        authRequest.method_type = L"totp";
+        authRequest.session_id = L"test-session-" + std::to_wstring(GetTickCount64());
+
+        // Extract username and domain from qualified name
+        if (_pszQualifiedUserName) {
+            std::wstring qualified(_pszQualifiedUserName);
+            size_t pos = qualified.find(L'\\');
+            if (pos != std::wstring::npos) {
+                authRequest.domain = qualified.substr(0, pos);
+                authRequest.username = qualified.substr(pos + 1);
+            } else {
+                authRequest.username = qualified;
+                authRequest.domain = L"";
+            }
+        } else {
+            authRequest.username = L"unknown";
+            authRequest.domain = L"";
+        }
+
+        // Make network request
+        AuthResponse authResponse;
+        if (NetworkService::GetInstance().ValidateOTP(authRequest, authResponse)) {
+            if (authResponse.success) {
+                LogAuthenticationAttempt(true, L"Network OTP validation successful");
+                ApplicationLogger::GetInstance().LogInfo(L"Network OTP validation successful", L"CSampleCredential");
+                OutputDebugStringW(L"[2FA-DEBUG] Network OTP validation successful\n");
+                return TRUE;
+            } else if (authResponse.requires_registration) {
+                OutputDebugStringW(L"[2FA-DEBUG] User requires TOTP registration\n");
+                ApplicationLogger::GetInstance().LogInfo(L"User requires TOTP registration", L"CSampleCredential");
+                
+                // Show registration dialog
+                if (ShowTOTPRegistration()) {
+                    // Registration completed, now validate the OTP code
+                    if (NetworkService::GetInstance().ValidateOTP(authRequest, authResponse) && authResponse.success) {
+                        LogAuthenticationAttempt(true, L"OTP validation successful after registration");
+                        return TRUE;
+                    }
+                }
+                
+                LogAuthenticationAttempt(false, L"TOTP registration failed or incomplete");
+                return FALSE;
+            } else {
+                std::wstring errorMsg = L"Network OTP validation failed: " + authResponse.message;
+                LogAuthenticationAttempt(false, errorMsg);
+                ApplicationLogger::GetInstance().LogError(errorMsg, L"CSampleCredential");
+                OutputDebugStringW((L"[2FA-DEBUG] " + errorMsg + L"\n").c_str());
+            }
+        } else {
+            OutputDebugStringW(L"[2FA-DEBUG] Network request failed, falling back to local validation\n");
+            ApplicationLogger::GetInstance().LogWarning(L"Network validation failed, using local fallback", L"CSampleCredential");
+        }
+    }
+    catch (...) {
+        OutputDebugStringW(L"[2FA-DEBUG] Exception during network validation, falling back to local\n");
+        ApplicationLogger::GetInstance().LogError(L"Exception during network validation", L"CSampleCredential");
+    }
+
+    // Fallback to local validation using ConfigService
+    const auto& config = ConfigService::GetInstance().GetConfig();
+    std::wstring otpCode(pwzOtpCode);
+    
+    for (const auto& validCode : config.twofa.valid_local_otps) {
+        if (otpCode == validCode) {
+            LogAuthenticationAttempt(true, L"Local OTP validation successful (fallback)");
+            ApplicationLogger::GetInstance().LogInfo(L"Local OTP validation successful (fallback)", L"CSampleCredential");
+            OutputDebugStringW(L"[2FA-DEBUG] Local OTP validation successful (fallback)\n");
+            return TRUE;
+        }
+    }
+
+    LogAuthenticationAttempt(false, L"OTP validation failed (both network and local)");
+    ApplicationLogger::GetInstance().LogError(L"OTP validation failed", L"CSampleCredential");
+    OutputDebugStringW(L"[2FA-DEBUG] OTP validation failed\n");
     return FALSE;
 }
 
@@ -822,6 +901,175 @@ BOOL CSampleCredential::ShowRegistrationWindow()
     // For normal operation, just return TRUE to allow login
     LogAuthenticationAttempt(true, L"2FA registration deferred to post-login");
     return TRUE;
+}
+
+// Dialog procedure for QR registration dialog
+INT_PTR CALLBACK QRRegistrationDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
+
+// Network-based TOTP Registration with embedded QR code
+BOOL CSampleCredential::ShowTOTPRegistration()
+{
+    OutputDebugStringW(L"[2FA-DEBUG] ShowTOTPRegistration called\n");
+    ApplicationLogger::GetInstance().LogInfo(L"Starting TOTP registration process", L"CSampleCredential");
+
+    // Extract username and domain
+    std::wstring username, domain;
+    if (_pszQualifiedUserName) {
+        std::wstring qualified(_pszQualifiedUserName);
+        size_t pos = qualified.find(L'\\');
+        if (pos != std::wstring::npos) {
+            domain = qualified.substr(0, pos);
+            username = qualified.substr(pos + 1);
+        } else {
+            username = qualified;
+            domain = L"local";
+        }
+    } else {
+        username = L"unknown";
+        domain = L"local";
+    }
+
+    try {
+        // Step 1: Register for TOTP and get QR code
+        TOTPRegistrationRequest regRequest;
+        regRequest.username = username;
+        regRequest.domain = domain;
+
+        TOTPRegistrationResponse regResponse;
+        if (!NetworkService::GetInstance().RegisterTOTP(regRequest, regResponse) || !regResponse.success) {
+            std::wstring errorMsg = L"TOTP registration failed: " + regResponse.message;
+            MessageBoxW(nullptr, errorMsg.c_str(), L"2FA Registration Error", MB_OK | MB_ICONERROR);
+            return FALSE;
+        }
+
+        // Step 2: Show dialog with embedded QR code
+        struct DialogData {
+            TOTPRegistrationResponse* response;
+            std::wstring username;
+            std::wstring domain;
+            BOOL verificationResult;
+        } dialogData;
+
+        dialogData.response = &regResponse;
+        dialogData.username = username;
+        dialogData.domain = domain;
+        dialogData.verificationResult = FALSE;
+
+        // Show the QR code dialog
+        INT_PTR result = DialogBoxParamW(
+            g_hinst,
+            MAKEINTRESOURCEW(IDD_QR_REGISTRATION_DIALOG),
+            nullptr,
+            QRRegistrationDialogProc,
+            (LPARAM)&dialogData
+        );
+
+        if (result == IDOK && dialogData.verificationResult) {
+            OutputDebugStringW(L"[2FA-DEBUG] TOTP registration completed successfully\n");
+            ApplicationLogger::GetInstance().LogInfo(L"TOTP registration completed", L"CSampleCredential");
+            return TRUE;
+        } else {
+            OutputDebugStringW(L"[2FA-DEBUG] TOTP registration cancelled or failed\n");
+            return FALSE;
+        }
+    }
+    catch (...) {
+        OutputDebugStringW(L"[2FA-DEBUG] Exception during TOTP registration\n");
+        ApplicationLogger::GetInstance().LogError(L"Exception during TOTP registration", L"CSampleCredential");
+        MessageBoxW(nullptr, L"An error occurred during 2FA registration. Please try again.", 
+                   L"2FA Registration Error", MB_OK | MB_ICONERROR);
+        return FALSE;
+    }
+}
+
+// Dialog procedure for QR registration dialog
+INT_PTR CALLBACK QRRegistrationDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    static struct {
+        TOTPRegistrationResponse* response;
+        std::wstring username;
+        std::wstring domain;
+        BOOL verificationResult;
+        HBITMAP hQRBitmap;
+    }* pDialogData = nullptr;
+
+    switch (message)
+    {
+    case WM_INITDIALOG:
+        {
+            pDialogData = (decltype(pDialogData))lParam;
+            
+            // Set the secret text
+            SetDlgItemTextW(hDlg, IDC_QR_SECRET_TEXT, pDialogData->response->secret.c_str());
+            
+            // Create and set QR code bitmap
+            pDialogData->hQRBitmap = NetworkService::GetInstance().CreateQRCodeBitmap(pDialogData->response->qr_code_data);
+            if (pDialogData->hQRBitmap) {
+                HWND hQRImage = GetDlgItem(hDlg, IDC_QR_CODE_IMAGE);
+                SendMessage(hQRImage, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)pDialogData->hQRBitmap);
+            }
+            
+            // Set focus to OTP input
+            SetFocus(GetDlgItem(hDlg, IDC_QR_OTP_INPUT));
+            return FALSE; // We set focus manually
+        }
+
+    case WM_COMMAND:
+        switch (LOWORD(wParam))
+        {
+        case IDC_QR_VERIFY_BUTTON:
+            {
+                // Get the OTP code from input
+                WCHAR otpCode[16] = {0};
+                GetDlgItemTextW(hDlg, IDC_QR_OTP_INPUT, otpCode, ARRAYSIZE(otpCode));
+                
+                if (wcslen(otpCode) != 6) {
+                    MessageBoxW(hDlg, L"Please enter a 6-digit code.", L"Invalid Code", MB_OK | MB_ICONWARNING);
+                    break;
+                }
+
+                // Verify the OTP code with the server
+                TOTPVerificationRequest verifyRequest;
+                verifyRequest.username = pDialogData->username;
+                verifyRequest.domain = pDialogData->domain;
+                verifyRequest.otp_code = otpCode;
+
+                TOTPRegistrationResponse verifyResponse;
+                if (NetworkService::GetInstance().VerifyTOTP(verifyRequest, verifyResponse) && verifyResponse.success) {
+                    MessageBoxW(hDlg, L"2FA setup completed successfully!", L"Success", MB_OK | MB_ICONINFORMATION);
+                    pDialogData->verificationResult = TRUE;
+                    EndDialog(hDlg, IDOK);
+                } else {
+                    std::wstring errorMsg = L"Verification failed: " + verifyResponse.message;
+                    MessageBoxW(hDlg, errorMsg.c_str(), L"Verification Failed", MB_OK | MB_ICONERROR);
+                    // Clear the input and let user try again
+                    SetDlgItemTextW(hDlg, IDC_QR_OTP_INPUT, L"");
+                    SetFocus(GetDlgItem(hDlg, IDC_QR_OTP_INPUT));
+                }
+            }
+            break;
+
+        case IDC_QR_CANCEL_BUTTON:
+        case IDCANCEL:
+            EndDialog(hDlg, IDCANCEL);
+            break;
+        }
+        break;
+
+    case WM_CLOSE:
+        EndDialog(hDlg, IDCANCEL);
+        break;
+
+    case WM_DESTROY:
+        // Clean up bitmap
+        if (pDialogData && pDialogData->hQRBitmap) {
+            DeleteObject(pDialogData->hQRBitmap);
+            pDialogData->hQRBitmap = nullptr;
+        }
+        break;
+    }
+
+    return FALSE;
 }
 
 // Enhanced 2FA Setup Dialog

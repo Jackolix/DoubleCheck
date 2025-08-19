@@ -15,7 +15,6 @@ FONT 9, "Segoe UI"
 BEGIN
     // Header
     LTEXT           "Setup Two-Factor Authentication", IDC_SETUP_HEADLINE, 20, 15, 410, 20, SS_CENTER
-    CONTROL         "", IDC_SETUP_HEADLINE, "Static", SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 20, 15, 410, 20
     
     // Instructions
     LTEXT           "Choose your preferred OTP method and register your device:", IDC_INSTRUCTIONS, 20, 40, 410, 15, SS_LEFT
@@ -40,6 +39,28 @@ BEGIN
     // Action Buttons
     PUSHBUTTON      "Register Device", IDC_REGISTER_BUTTON, 160, 225, 100, 25, BS_DEFPUSHBUTTON
     PUSHBUTTON      "Skip (Debug)", IDC_SKIP_DEBUG, 280, 225, 80, 25
+END
+
+// QR Code Registration Dialog
+IDD_QR_REGISTRATION_DIALOG DIALOGEX 0, 0, 400, 350
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "2FA Setup - Scan QR Code"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT           "Set up Two-Factor Authentication", IDC_STATIC, 20, 20, 360, 20, SS_LEFT
+    LTEXT           "1. Install an authenticator app on your phone (Google Authenticator, Authy, etc.)", IDC_QR_INSTRUCTIONS, 20, 50, 360, 20, SS_LEFT
+    LTEXT           "2. Scan this QR code with your authenticator app:", IDC_STATIC, 20, 75, 360, 15, SS_LEFT
+    
+    CONTROL         "", IDC_QR_CODE_IMAGE, "static", SS_BITMAP | SS_CENTERIMAGE, 100, 100, 200, 200, WS_EX_STATICEDGE
+    
+    LTEXT           "3. Enter the 6-digit code from your app:", IDC_STATIC, 20, 310, 200, 15, SS_LEFT
+    EDITTEXT        IDC_QR_OTP_INPUT, 230, 308, 60, 18, ES_CENTER | ES_NUMBER
+    PUSHBUTTON      "Verify", IDC_QR_VERIFY_BUTTON, 300, 307, 50, 20
+    
+    LTEXT           "Secret (for manual entry):", IDC_QR_SECRET_LABEL, 20, 330, 100, 15, SS_LEFT
+    LTEXT           "", IDC_QR_SECRET_TEXT, 130, 330, 240, 15, SS_LEFT
+    
+    PUSHBUTTON      "Cancel", IDC_QR_CANCEL_BUTTON, 350, 20, 40, 20
 END
 
 // String Table

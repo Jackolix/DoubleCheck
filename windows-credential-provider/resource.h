@@ -41,3 +41,18 @@
 #define IDI_TOTP_ICON                   101
 #define IDI_HOTP_ICON                   102
 
+// QR Code Registration Dialog
+#define IDD_QR_REGISTRATION_DIALOG      400
+#define IDC_QR_CODE_IMAGE              401
+#define IDC_QR_INSTRUCTIONS            402
+#define IDC_QR_SECRET_LABEL            403
+#define IDC_QR_SECRET_TEXT             404
+#define IDC_QR_OTP_INPUT               405
+#define IDC_QR_VERIFY_BUTTON           406
+#define IDC_QR_CANCEL_BUTTON           407
+
+// Standard Windows constants
+#ifndef IDC_STATIC
+#define IDC_STATIC                     -1
+#endif
+

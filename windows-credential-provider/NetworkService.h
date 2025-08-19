@@ -1,0 +1,139 @@
+//
+// NetworkService.h - HTTP client for 2FA server communication
+//
+
+#pragma once
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <winhttp.h>
+#include <string>
+#include <memory>
+#include <vector>
+
+#pragma comment(lib, "winhttp.lib")
+
+// Forward declarations
+struct AuthRequest;
+struct AuthResponse;
+struct MachineRegistrationRequest;
+struct MachineRegistrationResponse;
+
+// Authentication request structure
+struct AuthRequest {
+    std::wstring machine_guid;
+    std::wstring username;
+    std::wstring domain;
+    std::wstring otp_code;
+    std::wstring method_type;
+    std::wstring session_id;
+};
+
+// Authentication response structure
+struct AuthResponse {
+    bool success = false;
+    std::wstring message;
+    bool requires_registration = false;
+    int cache_duration_hours = 0;
+    // For simplicity, we'll handle offline codes as strings for now
+    std::vector<std::wstring> offline_codes;
+};
+
+// TOTP Registration request
+struct TOTPRegistrationRequest {
+    std::wstring username;
+    std::wstring domain;
+};
+
+// TOTP Registration response
+struct TOTPRegistrationResponse {
+    bool success = false;
+    std::wstring message;
+    std::wstring secret;
+    std::wstring qr_code_data;
+    std::wstring qr_code_url;
+};
+
+// TOTP Verification request
+struct TOTPVerificationRequest {
+    std::wstring username;
+    std::wstring domain;
+    std::wstring otp_code;
+};
+
+// Machine registration request
+struct MachineRegistrationRequest {
+    std::wstring machine_guid;
+    std::wstring hostname;
+    std::wstring ip_address;
+    std::wstring os_version;
+    std::wstring credential_provider_version;
+};
+
+// Machine registration response
+struct MachineRegistrationResponse {
+    bool success = false;
+    std::wstring message;
+    std::wstring machine_id;
+};
+
+class NetworkService {
+public:
+    static NetworkService& GetInstance();
+
+    // Initialize the network service
+    bool Initialize();
+
+    // Cleanup resources
+    void Cleanup();
+
+    // Authentication methods
+    bool ValidateOTP(const AuthRequest& request, AuthResponse& response);
+    bool RegisterMachine(const MachineRegistrationRequest& request, MachineRegistrationResponse& response);
+    bool SendHeartbeat(const std::wstring& machineGuid, const std::wstring& status);
+
+    // TOTP Registration methods
+    bool RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRegistrationResponse& response);
+    bool VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegistrationResponse& response);
+    
+    // QR Code helpers
+    HBITMAP CreateQRCodeBitmap(const std::wstring& base64Data);
+
+    // Health check
+    bool CheckServerHealth();
+
+    // Configuration
+    void SetServerEndpoint(const std::wstring& endpoint);
+    void SetTimeout(DWORD timeoutMs);
+
+private:
+    NetworkService() = default;
+    ~NetworkService();
+    NetworkService(const NetworkService&) = delete;
+    NetworkService& operator=(const NetworkService&) = delete;
+
+    // HTTP helper methods
+    bool SendHttpRequest(const std::wstring& path, const std::wstring& jsonData, std::wstring& response);
+    std::wstring CreateJsonFromAuthRequest(const AuthRequest& request);
+    std::wstring CreateJsonFromMachineRequest(const MachineRegistrationRequest& request);
+    bool ParseAuthResponse(const std::wstring& jsonResponse, AuthResponse& response);
+    bool ParseMachineResponse(const std::wstring& jsonResponse, MachineRegistrationResponse& response);
+    bool ParseTOTPResponse(const std::wstring& jsonResponse, TOTPRegistrationResponse& response);
+    
+    // Utility methods
+    std::wstring UrlEncode(const std::wstring& value);
+    std::wstring GetMachineGuid();
+    std::wstring GetHostname();
+    std::wstring GetLocalIPAddress();
+    void LogNetworkRequest(const std::wstring& method, const std::wstring& path, const std::wstring& status);
+
+    // Member variables
+    HINTERNET hSession_ = nullptr;
+    HINTERNET hConnect_ = nullptr;
+    std::wstring serverHost_ = L"localhost";
+    INTERNET_PORT serverPort_ = 8080;
+    std::wstring serverPath_ = L"/api/v1";
+    DWORD timeoutMs_ = 30000; // 30 seconds
+    bool initialized_ = false;
+    bool useHttps_ = false;
+};

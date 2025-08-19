@@ -11,9 +11,9 @@
 
 // Configuration structure matching the README specification
 struct TwoFAConfig {
-    // Server settings (for future HTTPS implementation)
+    // Server settings (pointing to Go backend)
     struct {
-        std::wstring endpoint = L"https://localhost:8443/api/v1";
+        std::wstring endpoint = L"http://192.168.178.126:8080/api/v1";
         DWORD timeout_seconds = 30;
         DWORD retry_attempts = 3;
         bool tls_verify = true;

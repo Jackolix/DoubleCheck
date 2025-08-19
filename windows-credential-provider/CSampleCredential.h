@@ -6,6 +6,7 @@
 
 #include "common.h"
 #include "ConfigService.h"
+#include "NetworkService.h"
 #include <windows.h>
 #include <strsafe.h>
 #include <shlguid.h>
@@ -106,6 +107,7 @@ private:
     bool MarkUserAsRegistered();
     BOOL ShowRegistrationWindow();           // Simplified version
     BOOL ShowRegistrationFallback();        // Keep for testing
+    BOOL ShowTOTPRegistration();             // Network-based TOTP registration
 
     // Post-login helper
     void SetPostLogin2FARequired();         // NEW METHOD
