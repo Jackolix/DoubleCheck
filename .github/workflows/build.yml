@@ -137,7 +137,7 @@ jobs:
 
       - name: Build Credential Provider (x86)
         run: |
-          msbuild windows-credential-provider/SampleV2CredentialProvider.sln /p:Configuration=Release /p:Platform=x86
+          msbuild windows-credential-provider/SampleV2CredentialProvider.sln /p:Configuration=Release /p:Platform=Win32
         shell: cmd
 
       - name: Upload Build Artifacts (x86)
