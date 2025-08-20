@@ -13,7 +13,6 @@ import {
   Form,
   Switch,
   InputNumber,
-  Select,
   message,
   Dropdown,
   type MenuProps
@@ -37,15 +36,6 @@ import apiService from '../../services/api';
 const { Search } = Input;
 const { Text } = Typography;
 
-interface UserFormData {
-  username: string;
-  domain: string;
-  display_name: string;
-  is_enabled: boolean;
-  require_2fa: boolean;
-  max_failed_attempts: number;
-  lockout_duration_minutes: number;
-}
 
 export const UsersList: React.FC = () => {
   const [page, setPage] = useState(1);
@@ -56,7 +46,7 @@ export const UsersList: React.FC = () => {
   const [form] = Form.useForm();
   const queryClient = useQueryClient();
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ['users', page, pageSize, searchTerm],
     queryFn: () => apiService.getUsers(page, pageSize),
     placeholderData: (previousData) => previousData,

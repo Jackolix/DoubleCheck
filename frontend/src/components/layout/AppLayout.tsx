@@ -58,7 +58,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       label: 'Machines',
     },
     {
-      type: 'divider',
+      type: 'divider' as const,
     },
     {
       key: '/settings',

@@ -140,7 +140,7 @@ export const apiService = {
     });
   },
 
-  async getUserById(_id: string): Promise<User> {
+  async getUserById(id: string): Promise<User> {
     // Mock implementation
     const users = generateMockUsers();
     const user = users.find(u => u.id === id);
@@ -154,7 +154,7 @@ export const apiService = {
     return { ...user, ...updates, updated_at: new Date().toISOString() };
   },
 
-  async deleteUser(id: string): Promise<void> {
+  async deleteUser(_id: string): Promise<void> {
     // Mock implementation
     return new Promise((resolve) => {
       setTimeout(() => resolve(), 300);
@@ -176,7 +176,7 @@ export const apiService = {
     });
   },
 
-  async getMachineById(_id: string): Promise<Machine> {
+  async getMachineById(id: string): Promise<Machine> {
     // Mock implementation
     const machines = generateMockMachines();
     const machine = machines.find(m => m.id === id);
@@ -190,7 +190,7 @@ export const apiService = {
     return { ...machine, ...updates, updated_at: new Date().toISOString() };
   },
 
-  async deleteMachine(id: string): Promise<void> {
+  async deleteMachine(_id: string): Promise<void> {
     // Mock implementation
     return new Promise((resolve) => {
       setTimeout(() => resolve(), 300);

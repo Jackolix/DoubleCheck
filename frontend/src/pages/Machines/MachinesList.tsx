@@ -38,12 +38,6 @@ const { Search } = Input;
 const { Text } = Typography;
 const { Option } = Select;
 
-interface MachineFormData {
-  hostname: string;
-  ip_address?: string;
-  os_version?: string;
-  is_enabled: boolean;
-}
 
 export const MachinesList: React.FC = () => {
   const [page, setPage] = useState(1);
@@ -54,7 +48,7 @@ export const MachinesList: React.FC = () => {
   const [form] = Form.useForm();
   const queryClient = useQueryClient();
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ['machines', page, pageSize, searchTerm],
     queryFn: () => apiService.getMachines(page, pageSize),
     placeholderData: (previousData) => previousData,
