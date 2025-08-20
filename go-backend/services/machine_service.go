@@ -1,8 +1,6 @@
 package services
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -71,11 +69,11 @@ func (ms *MachineService) RegisterMachineAutomatic(req MachineRegistrationReques
 	}
 
 	return &MachineRegistrationResponse{
-		Success:          true,
-		ClientSecret:     clientSecret,
-		SecretExpiresAt:  machine.SecretExpiresAt,
-		MachineID:        machine.ID.String(),
-		ServerConfig:     config,
+		Success:         true,
+		ClientSecret:    clientSecret,
+		SecretExpiresAt: machine.SecretExpiresAt,
+		MachineID:       machine.ID.String(),
+		ServerConfig:    config,
 	}, nil
 }
 
@@ -157,12 +155,12 @@ func (ms *MachineService) RegisterMachineWithDeployToken(req DeployTokenRegistra
 	}
 
 	return &MachineRegistrationResponse{
-		Success:               true,
-		ClientSecret:          clientSecret,
-		SecretExpiresAt:       machine.SecretExpiresAt,
-		MachineID:             machine.ID.String(),
-		TokenRemainingUses:    &remainingUses,
-		ServerConfig:          config,
+		Success:            true,
+		ClientSecret:       clientSecret,
+		SecretExpiresAt:    machine.SecretExpiresAt,
+		MachineID:          machine.ID.String(),
+		TokenRemainingUses: &remainingUses,
+		ServerConfig:       config,
 	}, nil
 }
 
@@ -250,13 +248,13 @@ func (ms *MachineService) RegisterMachineWithManualToken(req ManualTokenRegistra
 // ValidateClientSecret validates a machine's client secret
 func (ms *MachineService) ValidateClientSecret(machineGUID, clientSecret string) (*models.Machine, error) {
 	hashedSecret := database.HashPassword(clientSecret)
-	
+
 	var machine models.Machine
 	err := database.DB.Get(&machine, `
 		SELECT * FROM machines 
 		WHERE machine_guid = $1 AND client_secret_hash = $2 AND is_enabled = true
 	`, machineGUID, hashedSecret)
-	
+
 	if err != nil {
 		return nil, err
 	}
@@ -308,10 +306,56 @@ func (ms *MachineService) machineExists(machineGUID string) (bool, error) {
 }
 
 func (ms *MachineService) createMachine(req MachineRegistrationRequest, clientSecret, registrationMethod string) (*models.Machine, error) {
-	return ms.createMachineInTx(database.DB, req, clientSecret, registrationMethod)
+	// Get default organization
+	var orgID uuid.UUID
+	err := database.DB.Get(&orgID, "SELECT id FROM organizations WHERE domain = 'default.local' LIMIT 1")
+	if err != nil {
+		return nil, fmt.Errorf("failed to get default organization: %v", err)
+	}
+
+	// Hash the client secret
+	hashedSecret := database.HashPassword(clientSecret)
+
+	// Calculate expiry (90 days from now)
+	expiresAt := time.Now().Add(90 * 24 * time.Hour)
+
+	machine := &models.Machine{
+		ID:                        uuid.New(),
+		OrganizationID:            &orgID,
+		MachineGUID:               req.MachineGUID,
+		Hostname:                  req.Hostname,
+		IPAddress:                 req.IPAddress,
+		OSVersion:                 req.OSVersion,
+		CredentialProviderVersion: req.CredentialProviderVersion,
+		ClientSecretHash:          &hashedSecret,
+		SecretExpiresAt:           &expiresAt,
+		IsEnabled:                 true,
+		RegistrationMethod:        registrationMethod,
+		Settings:                  "{}",
+		CreatedAt:                 time.Now(),
+		UpdatedAt:                 time.Now(),
+	}
+
+	_, err = database.DB.NamedExec(`
+		INSERT INTO machines (
+			id, organization_id, machine_guid, hostname, ip_address, os_version,
+			credential_provider_version, client_secret_hash, secret_expires_at,
+			is_enabled, registration_method, settings, created_at, updated_at
+		) VALUES (
+			:id, :organization_id, :machine_guid, :hostname, :ip_address, :os_version,
+			:credential_provider_version, :client_secret_hash, :secret_expires_at,
+			:is_enabled, :registration_method, :settings, :created_at, :updated_at
+		)
+	`, machine)
+
+	if err != nil {
+		return nil, fmt.Errorf("failed to insert machine: %v", err)
+	}
+
+	return machine, nil
 }
 
-func (ms *MachineService) createMachineInTx(tx sqlx.Ext, req MachineRegistrationRequest, clientSecret, registrationMethod string) (*models.Machine, error) {
+func (ms *MachineService) createMachineInTx(tx *sqlx.Tx, req MachineRegistrationRequest, clientSecret, registrationMethod string) (*models.Machine, error) {
 	// Get default organization
 	var orgID uuid.UUID
 	err := tx.Get(&orgID, "SELECT id FROM organizations WHERE domain = 'default.local' LIMIT 1")
@@ -421,11 +465,11 @@ func (ms *MachineService) getDefaultConfig() (map[string]interface{}, error) {
 	// Parse the JSON config
 	// For now, return a basic config structure
 	return map[string]interface{}{
-		"2fa_enforcement":           "all_users",
-		"offline_cache_hours":       72,
+		"2fa_enforcement":            "all_users",
+		"offline_cache_hours":        72,
 		"heartbeat_interval_minutes": 15,
-		"max_otp_attempts":          3,
-		"lockout_duration_minutes":  30,
+		"max_otp_attempts":           3,
+		"lockout_duration_minutes":   30,
 	}, nil
 }
 

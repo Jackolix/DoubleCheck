@@ -1,9 +1,6 @@
 package services
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -12,8 +9,6 @@ import (
 	"2fa-backend/models"
 
 	"github.com/google/uuid"
-	"github.com/jmoiron/sqlx"
-	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 	"github.com/skip2/go-qrcode"
 )
@@ -26,21 +21,19 @@ func NewAuthService() *AuthService {
 
 // CheckUserStatus checks if user exists and their 2FA status
 func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*UserStatusResponse, error) {
-	userKey := strings.ToLower(username) + "@" + strings.ToLower(domain)
-	
 	var user models.User
 	err := database.DB.Get(&user, `
 		SELECT * FROM users WHERE username = $1 AND domain = $2
 	`, strings.ToLower(username), strings.ToLower(domain))
-	
+
 	if err != nil {
 		// User doesn't exist
 		return &UserStatusResponse{
-			Success:              true,
-			UserExists:           false,
-			TwoFAEnabled:         false,
-			HasRegisteredMethod:  false,
-			RequireSetup:         true,
+			Success:             true,
+			UserExists:          false,
+			TwoFAEnabled:        false,
+			HasRegisteredMethod: false,
+			RequireSetup:        true,
 			IsLocked:            false,
 		}, nil
 	}
@@ -81,8 +74,8 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 		HasRegisteredMethod: hasRegisteredMethod,
 		AvailableMethods:    availableMethods,
 		RequireSetup:        requireSetup,
-		IsLocked:           isLocked,
-		LockedUntil:        user.LockedUntil,
+		IsLocked:            isLocked,
+		LockedUntil:         user.LockedUntil,
 	}, nil
 }
 
@@ -100,7 +93,7 @@ func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetu
 		SELECT * FROM user_2fa_methods 
 		WHERE user_id = $1 AND method_type = $2 AND is_enabled = true
 	`, user.ID, models.MethodTypeTOTP)
-	
+
 	if err == nil {
 		return &TOTPSetupResponse{
 			Success: false,
@@ -137,9 +130,9 @@ func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetu
 			id, user_id, method_type, name, secret_encrypted, 
 			is_primary, is_enabled, created_at, updated_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-	`, methodID, user.ID, models.MethodTypeTOTP, deviceName, 
+	`, methodID, user.ID, models.MethodTypeTOTP, deviceName,
 		encryptedSecret, true, false, time.Now(), time.Now())
-	
+
 	if err != nil {
 		return nil, fmt.Errorf("failed to create TOTP method: %v", err)
 	}
@@ -151,21 +144,21 @@ func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetu
 	}
 
 	// Encode QR code as base64
-	qrCodeBase64 := fmt.Sprintf("data:image/png;base64,%s", 
+	qrCodeBase64 := fmt.Sprintf("data:image/png;base64,%s",
 		strings.TrimSpace(string(qrCode)))
 
 	// Generate backup codes
 	backupCodes := as.generateBackupCodes()
 
 	return &TOTPSetupResponse{
-		Success:       true,
-		SetupToken:    setupToken,
-		Secret:        key.Secret(),
-		QRCodeURI:     key.String(),
-		QRCodeImage:   qrCodeBase64,
-		BackupCodes:   backupCodes,
-		ExpiresAt:     time.Now().Add(5 * time.Minute),
-		MethodID:      methodID.String(),
+		Success:     true,
+		SetupToken:  setupToken,
+		Secret:      key.Secret(),
+		QRCodeURI:   key.String(),
+		QRCodeImage: qrCodeBase64,
+		BackupCodes: backupCodes,
+		ExpiresAt:   time.Now().Add(5 * time.Minute),
+		MethodID:    methodID.String(),
 	}, nil
 }
 
@@ -173,7 +166,7 @@ func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetu
 func (as *AuthService) VerifyTOTPSetup(setupToken, verificationCode, methodID string) (*VerificationResponse, error) {
 	// For now, we'll skip setup token validation and directly verify the TOTP
 	// In production, validate the setup token properly
-	
+
 	methodUUID, err := uuid.Parse(methodID)
 	if err != nil {
 		return &VerificationResponse{
@@ -188,7 +181,7 @@ func (as *AuthService) VerifyTOTPSetup(setupToken, verificationCode, methodID st
 	err = database.DB.Get(&method, `
 		SELECT * FROM user_2fa_methods WHERE id = $1 AND method_type = $2
 	`, methodUUID, models.MethodTypeTOTP)
-	
+
 	if err != nil {
 		return &VerificationResponse{
 			Success: false,
@@ -214,7 +207,7 @@ func (as *AuthService) VerifyTOTPSetup(setupToken, verificationCode, methodID st
 		SET is_enabled = true, last_used = $1, updated_at = $2 
 		WHERE id = $3
 	`, now, now, methodUUID)
-	
+
 	if err != nil {
 		return nil, fmt.Errorf("failed to enable TOTP method: %v", err)
 	}
@@ -232,7 +225,7 @@ func (as *AuthService) ValidateOTP(req OTPValidationRequest) (*OTPValidationResp
 	err := database.DB.Get(&user, `
 		SELECT * FROM users WHERE username = $1 AND domain = $2
 	`, strings.ToLower(req.Username), strings.ToLower(req.Domain))
-	
+
 	if err != nil {
 		return &OTPValidationResponse{
 			Success: false,
@@ -248,7 +241,7 @@ func (as *AuthService) ValidateOTP(req OTPValidationRequest) (*OTPValidationResp
 			Success:                 false,
 			Error:                   "ACCOUNT_LOCKED",
 			Message:                 "Account temporarily locked due to too many failed attempts.",
-			LockedUntil:            user.LockedUntil,
+			LockedUntil:             user.LockedUntil,
 			LockoutRemainingSeconds: &lockoutRemaining,
 		}, nil
 	}
@@ -258,7 +251,7 @@ func (as *AuthService) ValidateOTP(req OTPValidationRequest) (*OTPValidationResp
 	err = database.DB.Get(&machine, `
 		SELECT * FROM machines WHERE machine_guid = $1
 	`, req.MachineGUID)
-	
+
 	if err != nil {
 		return nil, fmt.Errorf("machine not found: %v", err)
 	}
@@ -270,7 +263,7 @@ func (as *AuthService) ValidateOTP(req OTPValidationRequest) (*OTPValidationResp
 		WHERE user_id = $1 AND method_type = $2 AND is_enabled = true
 		ORDER BY is_primary DESC LIMIT 1
 	`, user.ID, models.MethodTypeTOTP)
-	
+
 	if err != nil {
 		return &OTPValidationResponse{
 			Success: false,
@@ -281,9 +274,9 @@ func (as *AuthService) ValidateOTP(req OTPValidationRequest) (*OTPValidationResp
 
 	// Validate TOTP code
 	valid := totp.Validate(req.OTPCode, *method.SecretEncrypted)
-	
+
 	// Log authentication attempt
-	err = as.logAuthAttempt(user.ID, machine.ID, models.AttemptTypeOTP, 
+	err = as.logAuthAttempt(user.ID, machine.ID, models.AttemptTypeOTP,
 		method.MethodType, valid, req.IPAddress, req.UserAgent, req.SessionID, "")
 	if err != nil {
 		fmt.Printf("Failed to log auth attempt: %v\n", err)
@@ -326,7 +319,7 @@ func (as *AuthService) getOrCreateUser(username, domain string) (*models.User, e
 	err := database.DB.Get(&user, `
 		SELECT * FROM users WHERE username = $1 AND domain = $2
 	`, strings.ToLower(username), strings.ToLower(domain))
-	
+
 	if err == nil {
 		return &user, nil
 	}
@@ -379,7 +372,7 @@ func (as *AuthService) handleFailedOTPAttempt(user models.User) (*OTPValidationR
 		SELECT COUNT(*) FROM auth_attempts 
 		WHERE user_id = $1 AND success = false AND timestamp > $2
 	`, user.ID, time.Now().Add(-time.Duration(user.LockoutDurationMinutes)*time.Minute))
-	
+
 	if err != nil {
 		failedCount = 0
 	}
@@ -392,7 +385,7 @@ func (as *AuthService) handleFailedOTPAttempt(user models.User) (*OTPValidationR
 		_, err := database.DB.Exec(`
 			UPDATE users SET locked_until = $1 WHERE id = $2
 		`, lockUntil, user.ID)
-		
+
 		if err != nil {
 			return nil, fmt.Errorf("failed to lock user account: %v", err)
 		}
@@ -402,7 +395,7 @@ func (as *AuthService) handleFailedOTPAttempt(user models.User) (*OTPValidationR
 			Success:                 false,
 			Error:                   "ACCOUNT_LOCKED",
 			Message:                 "Account temporarily locked due to too many failed attempts.",
-			LockedUntil:            &lockUntil,
+			LockedUntil:             &lockUntil,
 			LockoutRemainingSeconds: &lockoutRemaining,
 		}, nil
 	}
@@ -416,9 +409,9 @@ func (as *AuthService) handleFailedOTPAttempt(user models.User) (*OTPValidationR
 	}, nil
 }
 
-func (as *AuthService) logAuthAttempt(userID, machineID uuid.UUID, attemptType, methodUsed string, 
+func (as *AuthService) logAuthAttempt(userID, machineID uuid.UUID, attemptType, methodUsed string,
 	success bool, ipAddress, userAgent, sessionID *string, failureReason string) error {
-	
+
 	var failureReasonPtr *string
 	if !success && failureReason != "" {
 		failureReasonPtr = &failureReason
@@ -472,26 +465,22 @@ func (as *AuthService) generateOfflineCodes(userID, machineID uuid.UUID) ([]Offl
 
 	// Generate new codes (next 24 hours of valid TOTP codes)
 	codes := make([]OfflineCode, 0, 48) // 30-second intervals for 24 hours
-	
+
 	for i := 0; i < 48; i++ {
 		// Generate hash for a future TOTP code
 		futureTime := time.Now().Add(time.Duration(i*30) * time.Second)
-		codeHash := fmt.Sprintf("offline_%d_%s_%s", 
+		codeHash := fmt.Sprintf("offline_%d_%s_%s",
 			futureTime.Unix(), userID.String(), machineID.String())
-		
-		hasher := sha256.New()
-		hasher.Write([]byte(codeHash))
-		hashBytes := hasher.Sum(nil)
-		finalHash := hex.EncodeToString(hashBytes)
 
+		finalHash := database.HashPassword(codeHash)
 		validUntil := futureTime.Add(72 * time.Hour) // Valid for 72 hours
-		
+
 		// Store in database
 		_, err := database.DB.Exec(`
 			INSERT INTO offline_otp_cache (id, user_id, machine_id, otp_hash, valid_until, created_at)
 			VALUES ($1, $2, $3, $4, $5, $6)
 		`, uuid.New(), userID, machineID, finalHash, validUntil, time.Now())
-		
+
 		if err != nil {
 			return nil, err
 		}
@@ -508,15 +497,15 @@ func (as *AuthService) generateOfflineCodes(userID, machineID uuid.UUID) ([]Offl
 // Request/Response types
 
 type UserStatusResponse struct {
-	Success             bool          `json:"success"`
-	UserID              string        `json:"user_id,omitempty"`
-	UserExists          bool          `json:"user_exists"`
-	TwoFAEnabled        bool          `json:"twofa_enabled"`
-	HasRegisteredMethod bool          `json:"has_registered_method"`
-	AvailableMethods    []MethodInfo  `json:"available_methods,omitempty"`
-	RequireSetup        bool          `json:"require_setup"`
-	IsLocked           bool          `json:"is_locked"`
-	LockedUntil        *time.Time    `json:"locked_until,omitempty"`
+	Success             bool         `json:"success"`
+	UserID              string       `json:"user_id,omitempty"`
+	UserExists          bool         `json:"user_exists"`
+	TwoFAEnabled        bool         `json:"twofa_enabled"`
+	HasRegisteredMethod bool         `json:"has_registered_method"`
+	AvailableMethods    []MethodInfo `json:"available_methods,omitempty"`
+	RequireSetup        bool         `json:"require_setup"`
+	IsLocked            bool         `json:"is_locked"`
+	LockedUntil         *time.Time   `json:"locked_until,omitempty"`
 }
 
 type MethodInfo struct {
@@ -557,16 +546,16 @@ type OTPValidationRequest struct {
 }
 
 type OTPValidationResponse struct {
-	Success                 bool        `json:"success"`
-	Error                   string      `json:"error,omitempty"`
-	Message                 string      `json:"message,omitempty"`
-	UserID                  string      `json:"user_id,omitempty"`
+	Success                 bool          `json:"success"`
+	Error                   string        `json:"error,omitempty"`
+	Message                 string        `json:"message,omitempty"`
+	UserID                  string        `json:"user_id,omitempty"`
 	CacheOfflineCodes       []OfflineCode `json:"cache_offline_codes,omitempty"`
-	CacheDurationHours      int         `json:"cache_duration_hours,omitempty"`
-	RemainingAttempts       *int        `json:"remaining_attempts,omitempty"`
-	LockoutInSeconds        int         `json:"lockout_in_seconds"`
-	LockedUntil            *time.Time   `json:"locked_until,omitempty"`
-	LockoutRemainingSeconds *int        `json:"lockout_remaining_seconds,omitempty"`
+	CacheDurationHours      int           `json:"cache_duration_hours,omitempty"`
+	RemainingAttempts       *int          `json:"remaining_attempts,omitempty"`
+	LockoutInSeconds        int           `json:"lockout_in_seconds"`
+	LockedUntil             *time.Time    `json:"locked_until,omitempty"`
+	LockoutRemainingSeconds *int          `json:"lockout_remaining_seconds,omitempty"`
 }
 
 type OfflineCode struct {
