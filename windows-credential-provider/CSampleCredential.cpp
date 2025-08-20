@@ -1833,7 +1833,7 @@ bool CSampleCredential::InitializeWebSocketService() {
         const auto& configData = config.GetConfig();
         
         // Set server endpoint (convert HTTP to WS)
-        std::wstring wsHost = configData.serverUrl;
+        std::wstring wsHost = configData.server.endpoint;
         if (wsHost.find(L"http://") == 0) {
             wsHost = wsHost.substr(7); // Remove "http://"
         } else if (wsHost.find(L"https://") == 0) {

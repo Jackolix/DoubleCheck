@@ -21,7 +21,9 @@ enum SAMPLE_FIELD_ID
     SFI_PASSWORD = 0,
     SFI_OTP_CODE = 1,
     SFI_SUBMIT_BUTTON = 2,
-    SFI_NUM_FIELDS = 3,
+    SFI_TILEIMAGE = 3,
+    SFI_FAILURE_TEXT = 4,
+    SFI_NUM_FIELDS = 5,
 };
 
 // The first value indicates when the tile is displayed (selected, not selected)
@@ -44,6 +46,8 @@ static const FIELD_STATE_PAIR s_rgFieldStatePairs[] =
     { CPFS_DISPLAY_IN_SELECTED_TILE,   CPFIS_FOCUSED },    // SFI_PASSWORD - initially visible and focused
     { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_OTP_CODE - initially hidden
     { CPFS_DISPLAY_IN_SELECTED_TILE,   CPFIS_NONE    },    // SFI_SUBMIT_BUTTON
+    { CPFS_DISPLAY_IN_SELECTED_TILE,   CPFIS_NONE    },    // SFI_TILEIMAGE
+    { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_FAILURE_TEXT - initially hidden
 };
 
 // Field descriptors for unlock and logon.
@@ -52,4 +56,6 @@ static const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR s_rgCredProvFieldDescriptors[]
     { SFI_PASSWORD,          CPFT_PASSWORD_TEXT, const_cast<LPWSTR>(L"Password")                          },
     { SFI_OTP_CODE,          CPFT_EDIT_TEXT,     const_cast<LPWSTR>(L"Verification Code")                },
     { SFI_SUBMIT_BUTTON,     CPFT_SUBMIT_BUTTON, const_cast<LPWSTR>(L"Submit")                           },
+    { SFI_TILEIMAGE,         CPFT_TILE_IMAGE,    const_cast<LPWSTR>(L"Tile Image")                       },
+    { SFI_FAILURE_TEXT,      CPFT_LARGE_TEXT,    const_cast<LPWSTR>(L"Error Message")                   },
 };

@@ -87,6 +87,10 @@ public:
     // Get registry key path
     std::wstring GetRegistryKeyPath() const;
 
+    // Get machine identification data
+    std::wstring GetMachineGUID() const;
+    std::wstring GetClientSecret() const;
+
     void WriteToLogFile(const std::wstring& message) const;
     void EnsureLogDirectoryExists() const;
     void TestLogging() const;

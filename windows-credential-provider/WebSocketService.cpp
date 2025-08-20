@@ -350,7 +350,7 @@ bool WebSocketService::ReceiveWebSocketMessage(std::wstring& message) {
     );
     
     if (error != NO_ERROR) {
-        if (error != WINHTTP_ERROR_WINHTTP_TIMEOUT) {
+        if (error != ERROR_WINHTTP_TIMEOUT) {
             LogWebSocketEvent(L"WebSocket receive error", std::to_wstring(error));
             return false;
         }
@@ -572,8 +572,13 @@ std::wstring WebSocketService::GetCurrentTimestamp() {
     auto now = std::chrono::system_clock::now();
     auto time_t = std::chrono::system_clock::to_time_t(now);
     
+    struct tm gmTime;
+    if (gmtime_s(&gmTime, &time_t) != 0) {
+        return L""; // Error case
+    }
+    
     std::wostringstream oss;
-    oss << std::put_time(std::gmtime(&time_t), L"%Y-%m-%dT%H:%M:%SZ");
+    oss << std::put_time(&gmTime, L"%Y-%m-%dT%H:%M:%SZ");
     return oss.str();
 }
 

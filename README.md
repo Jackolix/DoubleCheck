@@ -566,8 +566,8 @@ wsService.SetReconnectSettings(5, 30); // 5 retries, 30 seconds delay
 ```
 
 For detailed implementation information, see:
-- [WebSocket Implementation Guide](WEBSOCKET_IMPLEMENTATION.md)
-- [WebSocket Flow Diagrams](WEBSOCKET_FLOW_DIAGRAMS.md)
+- [WebSocket Implementation Guide](docs/WEBSOCKET_IMPLEMENTATION.md)
+- [WebSocket Flow Diagrams](docs/WEBSOCKET_FLOW_DIAGRAMS.md)
 
 ## Database Design
 

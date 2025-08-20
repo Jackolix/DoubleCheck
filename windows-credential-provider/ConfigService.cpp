@@ -53,6 +53,9 @@ bool ConfigService::ReloadConfig() {
 }
 
 bool ConfigService::Is2FARequired(const std::wstring& username, const std::wstring& domain) const {
+    UNREFERENCED_PARAMETER(username);
+    UNREFERENCED_PARAMETER(domain);
+    
     if (!config_.twofa.enabled) {
         return false;
     }
@@ -311,6 +314,16 @@ bool ConfigService::WriteRegistryValue(HKEY hKey, const std::wstring& valueName,
 bool ConfigService::WriteRegistryValue(HKEY hKey, const std::wstring& valueName, bool value) {
     DWORD dwordValue = value ? 1 : 0;
     return WriteRegistryValue(hKey, valueName, dwordValue);
+}
+
+std::wstring ConfigService::GetMachineGUID() const {
+    return config_.machine.guid;
+}
+
+std::wstring ConfigService::GetClientSecret() const {
+    // For this implementation, we'll use a combination of machine GUID and a fixed secret
+    // In production, this should be a proper client secret from registration
+    return config_.machine.guid + L"_client_secret";
 }
 
 
