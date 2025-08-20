@@ -121,12 +121,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v1.1
-
-      - name: Setup Visual Studio components
-        uses: microsoft/setup-dev-env@v1
-        with:
-          vs-version: 2022
+        uses: microsoft/setup-msbuild@v2
 
       - name: Build Credential Provider
         run: |
