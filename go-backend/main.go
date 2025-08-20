@@ -34,11 +34,21 @@ func main() {
 	machineService := services.NewMachineService()
 	authService := services.NewAuthService()
 
+	// Initialize WebSocket hub
+	hub := newHub()
+	SetGlobalHub(hub)
+	go hub.run()
+
 	// Create router
 	r := mux.NewRouter()
 
 	// API routes
 	api := r.PathPrefix("/api/v1").Subrouter()
+
+	// WebSocket endpoints
+	api.HandleFunc("/ws/client", func(w http.ResponseWriter, r *http.Request) {
+		wsClientHandler(hub, w, r)
+	}).Methods("GET")
 
 	// Machine registration endpoints
 	api.HandleFunc("/machines/register/auto", handleMachineRegisterAuto(machineService)).Methods("POST")
@@ -71,6 +81,8 @@ func main() {
 	port := getEnvOrDefault("PORT", "8080")
 	fmt.Printf("Starting Enhanced 2FA Go Backend Server on :%s\n", port)
 	fmt.Println("Available endpoints:")
+	fmt.Println("  WebSocket:")
+	fmt.Println("    GET  /api/v1/ws/client")
 	fmt.Println("  Machine Registration:")
 	fmt.Println("    POST /api/v1/machines/register/auto")
 	fmt.Println("    POST /api/v1/machines/register/deploy-token")
@@ -529,10 +541,11 @@ func loggingMiddleware(next http.Handler) http.Handler {
 func authMiddleware(machineService *services.MachineService) mux.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Skip auth for registration endpoints and health check
+			// Skip auth for registration endpoints, health check, and websocket
 			if strings.Contains(r.URL.Path, "/register") || 
 			   strings.Contains(r.URL.Path, "/health") ||
-			   strings.Contains(r.URL.Path, "/totp/") {
+			   strings.Contains(r.URL.Path, "/totp/") ||
+			   strings.Contains(r.URL.Path, "/ws/") {
 				next.ServeHTTP(w, r)
 				return
 			}

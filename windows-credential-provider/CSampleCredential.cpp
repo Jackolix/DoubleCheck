@@ -13,6 +13,7 @@
 #include "guid.h"
 #include "ConfigService.h"
 #include "NetworkService.h"
+#include "WebSocketService.h"
 #include "resource.h"
 #include <string>
 #include "dll.h"
@@ -37,6 +38,9 @@ CSampleCredential::CSampleCredential() :
 
     // Initialize configuration service
     Initialize2FAConfig();
+
+    // Initialize WebSocket service for real-time communication
+    InitializeWebSocketService();
 
     // Debug: Initial state
     OutputDebugStringW(L"[2FA-DEBUG] CSampleCredential created\n");
@@ -1811,5 +1815,169 @@ void CSampleCredential::LogAuthenticationAttempt(bool success, const std::wstrin
     catch (...) {
         // Swallow exceptions in logging to prevent crashes
         OutputDebugStringW(L"[2FA] Logging failed\n");
+    }
+}
+
+bool CSampleCredential::InitializeWebSocketService() {
+    try {
+        WebSocketService& wsService = WebSocketService::GetInstance();
+        
+        // Initialize the WebSocket service
+        if (!wsService.Initialize()) {
+            ApplicationLogger::GetInstance().LogError(L"Failed to initialize WebSocket service", L"CSampleCredential");
+            return false;
+        }
+
+        // Get configuration from ConfigService
+        ConfigService& config = ConfigService::GetInstance();
+        const auto& configData = config.GetConfig();
+        
+        // Set server endpoint (convert HTTP to WS)
+        std::wstring wsHost = configData.serverUrl;
+        if (wsHost.find(L"http://") == 0) {
+            wsHost = wsHost.substr(7); // Remove "http://"
+        } else if (wsHost.find(L"https://") == 0) {
+            wsHost = wsHost.substr(8); // Remove "https://"
+        }
+        
+        // Extract port if present
+        INTERNET_PORT port = 8080;
+        size_t colonPos = wsHost.find(L':');
+        if (colonPos != std::wstring::npos) {
+            port = _wtoi(wsHost.substr(colonPos + 1).c_str());
+            wsHost = wsHost.substr(0, colonPos);
+        }
+        
+        wsService.SetServerEndpoint(wsHost, port, L"/api/v1/ws/client");
+        wsService.SetAuthentication(config.GetMachineGUID(), config.GetClientSecret());
+        wsService.SetReconnectSettings(5, 30); // 5 retries, 30 seconds delay
+        
+        // Set message handlers using lambda functions
+        wsService.SetPolicyUpdateHandler([this](const PolicyUpdate& policy) {
+            OnPolicyUpdate(policy);
+        });
+        
+        wsService.SetAccountLockHandler([this](const AccountLock& lock) {
+            OnAccountLock(lock);
+        });
+        
+        wsService.SetConfigUpdateHandler([this](const ConfigUpdate& config) {
+            OnConfigUpdate(config);
+        });
+        
+        wsService.SetSecurityEventHandler([this](const SecurityEvent& event) {
+            OnSecurityEvent(event);
+        });
+        
+        // Connect to WebSocket server
+        if (wsService.Connect()) {
+            ApplicationLogger::GetInstance().LogInfo(L"WebSocket service connected successfully", L"CSampleCredential");
+            OutputDebugStringW(L"[2FA-DEBUG] WebSocket connected\n");
+        } else {
+            ApplicationLogger::GetInstance().LogWarning(L"WebSocket connection failed, will retry in background", L"CSampleCredential");
+        }
+        
+        return true;
+    }
+    catch (...) {
+        ApplicationLogger::GetInstance().LogError(L"Exception in WebSocket initialization", L"CSampleCredential");
+        return false;
+    }
+}
+
+void CSampleCredential::OnPolicyUpdate(const PolicyUpdate& policy) {
+    try {
+        ApplicationLogger::GetInstance().LogInfo(
+            L"Received policy update - TOTP required: " + 
+            std::wstring(policy.requireTotp ? L"true" : L"false") +
+            L", Session timeout: " + std::to_wstring(policy.sessionTimeout),
+            L"CSampleCredential"
+        );
+        
+        OutputDebugStringW(L"[2FA-DEBUG] Policy update received via WebSocket\n");
+        
+        // Update local configuration if needed
+        ConfigService& config = ConfigService::GetInstance();
+        // Note: Add policy update methods to ConfigService if needed
+        
+        // Force credential provider to refresh if we're currently displayed
+        if (_pCredProvCredentialEvents) {
+            _pCredProvCredentialEvents->SetFieldString(this, SFI_TILEIMAGE, L"");
+        }
+    }
+    catch (...) {
+        OutputDebugStringW(L"[2FA] Exception in OnPolicyUpdate\n");
+    }
+}
+
+void CSampleCredential::OnAccountLock(const AccountLock& lock) {
+    try {
+        std::wstring lockMessage = L"Account locked for user: " + lock.username + 
+                                  L", Duration: " + std::to_wstring(lock.lockDurationMinutes) + L" minutes";
+        
+        ApplicationLogger::GetInstance().LogWarning(lockMessage, L"CSampleCredential");
+        OutputDebugStringW((L"[2FA-DEBUG] " + lockMessage + L"\n").c_str());
+        
+        // If this affects the current user, update the UI
+        if (_pszQualifiedUserName && lock.username.find(_pszQualifiedUserName) != std::wstring::npos) {
+            // Update the UI to show account is locked
+            if (_pCredProvCredentialEvents) {
+                _pCredProvCredentialEvents->SetFieldString(
+                    this, 
+                    SFI_FAILURE_TEXT, 
+                    (L"Account locked for " + std::to_wstring(lock.lockDurationMinutes) + L" minutes").c_str()
+                );
+                _pCredProvCredentialEvents->SetFieldState(this, SFI_FAILURE_TEXT, CPFS_DISPLAY_IN_SELECTED_TILE);
+            }
+        }
+    }
+    catch (...) {
+        OutputDebugStringW(L"[2FA] Exception in OnAccountLock\n");
+    }
+}
+
+void CSampleCredential::OnConfigUpdate(const ConfigUpdate& config) {
+    try {
+        ApplicationLogger::GetInstance().LogInfo(L"Received configuration update", L"CSampleCredential");
+        OutputDebugStringW(L"[2FA-DEBUG] Configuration update received via WebSocket\n");
+        
+        // Update local configuration
+        ConfigService& configService = ConfigService::GetInstance();
+        
+        if (!config.serverUrl.empty()) {
+            // Note: Add server URL update method to ConfigService if needed
+            OutputDebugStringW((L"[2FA-DEBUG] Server URL update: " + config.serverUrl + L"\n").c_str());
+        }
+        
+        // Apply other configuration changes as needed
+        if (config.cacheDuration > 0) {
+            OutputDebugStringW((L"[2FA-DEBUG] Cache duration update: " + std::to_wstring(config.cacheDuration) + L" hours\n").c_str());
+        }
+    }
+    catch (...) {
+        OutputDebugStringW(L"[2FA] Exception in OnConfigUpdate\n");
+    }
+}
+
+void CSampleCredential::OnSecurityEvent(const SecurityEvent& event) {
+    try {
+        std::wstring eventMessage = L"Security event - Type: " + event.eventType + 
+                                   L", Severity: " + event.severity;
+        
+        if (!event.username.empty()) {
+            eventMessage += L", User: " + event.username;
+        }
+        
+        ApplicationLogger::GetInstance().LogWarning(eventMessage, L"CSampleCredential");
+        OutputDebugStringW((L"[2FA-DEBUG] " + eventMessage + L"\n").c_str());
+        
+        // Handle critical security events
+        if (event.severity == L"critical" || event.severity == L"high") {
+            // Could implement additional security measures here
+            OutputDebugStringW(L"[2FA-DEBUG] Critical security event detected\n");
+        }
+    }
+    catch (...) {
+        OutputDebugStringW(L"[2FA] Exception in OnSecurityEvent\n");
     }
 }

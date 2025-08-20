@@ -7,6 +7,7 @@
 #include "common.h"
 #include "ConfigService.h"
 #include "NetworkService.h"
+#include "WebSocketService.h"
 #include <windows.h>
 #include <strsafe.h>
 #include <shlguid.h>
@@ -118,8 +119,15 @@ private:
 
     // Configuration and logging methods
     bool Initialize2FAConfig();
+    bool InitializeWebSocketService();
     bool Is2FARequiredForUser();
     void LogAuthenticationAttempt(bool success, const std::wstring& reason = L"");
+    
+    // WebSocket message handlers
+    void OnPolicyUpdate(const PolicyUpdate& policy);
+    void OnAccountLock(const AccountLock& lock);
+    void OnConfigUpdate(const ConfigUpdate& config);
+    void OnSecurityEvent(const SecurityEvent& event);
 
     // Member variables
     long                                    _cRef;

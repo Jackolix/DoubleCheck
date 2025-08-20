@@ -4,13 +4,14 @@
 1. [Architecture Overview](#architecture-overview)
 2. [Technology Stack](#technology-stack)
 3. [System Components](#system-components)
-4. [Database Design](#database-design)
-5. [API Design](#api-design)
-6. [Configuration Management](#configuration-management)
-7. [Security Considerations](#security-considerations)
-8. [Deployment Strategy](#deployment-strategy)
-9. [Development Phases](#development-phases)
-10. [Reporting & Analytics](#reporting--analytics)
+4. [WebSocket Real-Time Communication](#websocket-real-time-communication)
+5. [Database Design](#database-design)
+6. [API Design](#api-design)
+7. [Configuration Management](#configuration-management)
+8. [Security Considerations](#security-considerations)
+9. [Deployment Strategy](#deployment-strategy)
+10. [Development Phases](#development-phases)
+11. [Reporting & Analytics](#reporting--analytics)
 
 ## Architecture Overview
 
@@ -443,6 +444,130 @@ logging:
     </build>
 </project>
 ```
+
+## WebSocket Real-Time Communication
+
+The system now includes WebSocket support for real-time communication between the backend server and Windows credential provider clients.
+
+### **Features**
+- **Instant Policy Updates**: Changes to 2FA policies are immediately pushed to all connected clients
+- **Real-Time Account Locks**: Users are notified immediately when accounts are locked across all sessions
+- **Live Configuration Updates**: Server configuration changes applied without client restart
+- **Security Event Broadcasting**: Critical security events are broadcast to all clients instantly
+
+### **Architecture**
+
+```
+┌─────────────────┐    WebSocket     ┌─────────────────┐
+│ Windows Client  │◄────────────────►│  Go Backend     │
+│                 │                  │                 │
+│ ┌─────────────┐ │   Heartbeat      │ ┌─────────────┐ │
+│ │ WebSocket   │ │   Every 30s      │ │    Hub      │ │
+│ │ Service     │ │◄────────────────►│ │ Manager     │ │
+│ └─────────────┘ │                  │ └─────────────┘ │
+│                 │   Policy Update  │                 │
+│ ┌─────────────┐ │   Account Lock   │ ┌─────────────┐ │
+│ │ Credential  │ │   Config Change  │ │ Message     │ │
+│ │ Provider    │ │   Security Event │ │ Router      │ │
+│ └─────────────┘ │◄────────────────►│ └─────────────┘ │
+└─────────────────┘                  └─────────────────┘
+```
+
+### **Connection Management**
+- **Persistent Connections**: WebSocket connections maintained throughout client lifetime
+- **Automatic Reconnection**: Exponential backoff with maximum 5 retry attempts
+- **Authentication**: Uses same Bearer token system as HTTP API
+- **Health Monitoring**: Heartbeat messages every 30 seconds
+
+### **Message Types**
+
+#### **1. Heartbeat (Client → Server)**
+```json
+{
+  "type": "heartbeat",
+  "id": "msg-1234567890-1234",
+  "timestamp": "2024-01-15T10:30:00Z",
+  "data": {
+    "machine_guid": "12345678-1234-5678-9abc-123456789012",
+    "hostname": "CLIENT-PC",
+    "status": "active"
+  }
+}
+```
+
+#### **2. Policy Update (Server → Client)**
+```json
+{
+  "type": "policy_update", 
+  "timestamp": "2024-01-15T10:30:00Z",
+  "data": {
+    "require_totp": true,
+    "session_timeout": 3600,
+    "max_failed_logins": 3
+  }
+}
+```
+
+#### **3. Account Lock (Server → Client)**
+```json
+{
+  "type": "account_lock",
+  "timestamp": "2024-01-15T10:30:00Z", 
+  "data": {
+    "username": "john.doe@company.com",
+    "lock_duration_minutes": 15,
+    "reason": "Too many failed login attempts"
+  }
+}
+```
+
+### **Implementation Details**
+
+#### **Server Side (Go)**
+- **WebSocket Endpoint**: `GET /api/v1/ws/client`
+- **Client Registry**: Hub maintains active connections by machine GUID
+- **Message Broadcasting**: Efficient routing to specific clients or all clients
+- **Integration**: Seamlessly works with existing HTTP authentication system
+
+#### **Client Side (Windows C++)**
+- **WebSocketService Class**: Manages connection lifecycle and message handling
+- **Thread-Safe Operations**: Separate threads for message processing and reconnection
+- **Event Handlers**: Callbacks for different message types (policy, lock, config, security)
+- **UI Integration**: Real-time updates to credential provider interface
+
+### **Security Features**
+- **Same Authentication**: WebSocket uses existing Bearer token + Machine GUID validation
+- **Message Validation**: JSON schema validation on all messages
+- **Connection Encryption**: Supports WSS (WebSocket Secure) for encrypted communication
+- **Audit Trail**: All WebSocket events logged for compliance
+
+### **Performance Benefits**
+- **Eliminates Polling**: Replaces 30-second HTTP polling with real-time push notifications
+- **Reduced Server Load**: Persistent connections reduce overhead compared to frequent HTTP requests
+- **Instant Updates**: Policy changes take effect immediately without waiting for next poll cycle
+- **Efficient Broadcasting**: Single message reaches all affected clients simultaneously
+
+### **Deployment Configuration**
+
+#### **Server Configuration**
+```go
+// Automatic WebSocket endpoint registration
+api.HandleFunc("/ws/client", func(w http.ResponseWriter, r *http.Request) {
+    wsClientHandler(hub, w, r)
+}).Methods("GET")
+```
+
+#### **Client Configuration** 
+```cpp
+// WebSocket service initialization in credential provider
+wsService.SetServerEndpoint(host, port, "/api/v1/ws/client");
+wsService.SetAuthentication(machineGuid, clientSecret); 
+wsService.SetReconnectSettings(5, 30); // 5 retries, 30 seconds delay
+```
+
+For detailed implementation information, see:
+- [WebSocket Implementation Guide](WEBSOCKET_IMPLEMENTATION.md)
+- [WebSocket Flow Diagrams](WEBSOCKET_FLOW_DIAGRAMS.md)
 
 ## Database Design
 
