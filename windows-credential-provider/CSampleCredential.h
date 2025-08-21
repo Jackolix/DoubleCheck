@@ -7,6 +7,8 @@
 #include "common.h"
 #include "ConfigService.h"
 #include "NetworkService.h"
+#include "CredentialUIManager.h"
+#include "CredentialUtilityManager.h"
 #include <windows.h>
 #include <strsafe.h>
 #include <shlguid.h>
@@ -102,27 +104,8 @@ private:
     BOOL ValidateOtpCode(PCWSTR pwzOtpCode);
     HRESULT SwitchToOtpStep();
 
-    // Simplified 2FA Registration methods
-    bool IsUserRegisteredFor2FA();
-    bool MarkUserAsRegistered();
-    BOOL ShowRegistrationWindow();           // Simplified version
-    BOOL ShowRegistrationFallback();        // Keep for testing
-    BOOL ShowTOTPRegistration();             // Network-based TOTP registration
-
     // Post-login helper
-    void SetPostLogin2FARequired();         // NEW METHOD
-
-    // TOTP helper methods
-    std::wstring GenerateTOTPSecret();
-    std::wstring GenerateQRCodeData(const std::wstring& secret, const std::wstring& username);
-
-    // Configuration and logging methods
-    bool Initialize2FAConfig();
-    bool Is2FARequiredForUser();
-    void LogAuthenticationAttempt(bool success, const std::wstring& reason = L"");
-    
-    // Registration methods
-    bool TryAutoRegistration();
+    void SetPostLogin2FARequired();
 
     // Member variables
     long                                    _cRef;
@@ -141,10 +124,6 @@ private:
 
     // Registration state
     bool                                    _fRegistrationShown;
-    std::wstring                            _currentSecret;
-
-    // Configuration state
-    bool                                    _fConfigInitialized;
     
     // Parent window handle for dialogs
     HWND                                    _hwndParent;

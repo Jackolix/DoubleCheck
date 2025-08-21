@@ -13,6 +13,8 @@
 #include "guid.h"
 #include "ConfigService.h"
 #include "NetworkService.h"
+#include "CredentialUIManager.h"
+#include "CredentialUtilityManager.h"
 #include "resource.h"
 #include <string>
 #include "dll.h"
@@ -26,7 +28,6 @@ CSampleCredential::CSampleCredential() :
     _fPasswordValidated(false),
     _fOtpStep(false),
     _fRegistrationShown(false),
-    _fConfigInitialized(false),
     _hwndParent(nullptr)
 {
     DllAddRef();
@@ -36,8 +37,7 @@ CSampleCredential::CSampleCredential() :
     ZeroMemory(_rgFieldStrings, sizeof(_rgFieldStrings));
 
     // Initialize configuration service
-    Initialize2FAConfig();
-
+    CredentialUtilityManager::GetInstance().Initialize2FAConfig();
 
     // Debug: Initial state
     OutputDebugStringW(L"[2FA-DEBUG] CSampleCredential created\n");
@@ -61,434 +61,8 @@ CSampleCredential::~CSampleCredential()
     DllRelease();
 }
 
-// Check if user is registered for 2FA
-bool CSampleCredential::IsUserRegisteredFor2FA()
-{
-    OutputDebugStringW(L"[2FA-DEBUG] Checking if user is registered for 2FA\n");
 
-    if (!_pszQualifiedUserName) {
-        OutputDebugStringW(L"[2FA-DEBUG] No qualified username available\n");
-        return false;
-    }
 
-    // Extract username for the check
-    std::wstring username, domain;
-    std::wstring qualified(_pszQualifiedUserName);
-    size_t pos = qualified.find(L'\\');
-    if (pos != std::wstring::npos) {
-        domain = qualified.substr(0, pos);
-        username = qualified.substr(pos + 1);
-    }
-    else {
-        username = qualified;
-        domain = L"";
-    }
-
-    std::wstring debugMsg = L"[2FA-DEBUG] Checking registration for user: " + username + L"\n";
-    OutputDebugStringW(debugMsg.c_str());
-
-    // Check if user has a registry entry indicating registration
-    HKEY hKey;
-    std::wstring regPath = L"SOFTWARE\\YourCompany\\2FA\\RegisteredUsers";
-    LONG result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, regPath.c_str(), 0, KEY_READ, &hKey);
-
-    if (result == ERROR_SUCCESS) {
-        DWORD dwType;
-        DWORD dwSize = 0;
-
-        // Check if username exists as a value
-        result = RegQueryValueExW(hKey, username.c_str(), NULL, &dwType, NULL, &dwSize);
-        RegCloseKey(hKey);
-
-        bool isRegistered = (result == ERROR_SUCCESS);
-        std::wstring regMsg = L"[2FA-DEBUG] User registration status: " + std::wstring(isRegistered ? L"REGISTERED" : L"NOT REGISTERED") + L"\n";
-        OutputDebugStringW(regMsg.c_str());
-
-        return isRegistered;
-    }
-    else {
-        OutputDebugStringW(L"[2FA-DEBUG] Registry key not found - user not registered\n");
-    }
-
-    return false; // Default to not registered
-}
-
-// Mark user as registered for 2FA
-bool CSampleCredential::MarkUserAsRegistered()
-{
-    OutputDebugStringW(L"[2FA-DEBUG] Marking user as registered\n");
-
-    if (!_pszQualifiedUserName) {
-        OutputDebugStringW(L"[2FA-DEBUG] Cannot mark user as registered - no username\n");
-        return false;
-    }
-
-    // Extract username
-    std::wstring username;
-    std::wstring qualified(_pszQualifiedUserName);
-    size_t pos = qualified.find(L'\\');
-    if (pos != std::wstring::npos) {
-        username = qualified.substr(pos + 1);
-    }
-    else {
-        username = qualified;
-    }
-
-    // Create registry entry to mark user as registered
-    HKEY hKey;
-    std::wstring regPath = L"SOFTWARE\\YourCompany\\2FA\\RegisteredUsers";
-
-    // Create the key if it doesn't exist
-    LONG result = RegCreateKeyExW(HKEY_LOCAL_MACHINE, regPath.c_str(), 0, NULL,
-        REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &hKey, NULL);
-
-    if (result == ERROR_SUCCESS) {
-        // Get current timestamp
-        SYSTEMTIME st;
-        GetLocalTime(&st);
-
-        WCHAR timestamp[64];
-        swprintf_s(timestamp, 64, L"%04d-%02d-%02d %02d:%02d:%02d",
-            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-
-        // Set registry value with timestamp
-        result = RegSetValueExW(hKey, username.c_str(), 0, REG_SZ,
-            (BYTE*)timestamp, (DWORD)((wcslen(timestamp) + 1) * sizeof(WCHAR)));
-
-        RegCloseKey(hKey);
-
-        bool success = (result == ERROR_SUCCESS);
-        std::wstring regMsg = L"[2FA-DEBUG] User registration marking: " + std::wstring(success ? L"SUCCESS" : L"FAILED") + L"\n";
-        OutputDebugStringW(regMsg.c_str());
-
-        return success;
-    }
-    else {
-        OutputDebugStringW(L"[2FA-DEBUG] Failed to create registry key for user registration\n");
-    }
-
-    return false;
-}
-
-// Structure to pass data to dialog procedures
-struct DialogData {
-    std::wstring secret;
-    std::wstring qrCodeData;
-    std::wstring username;
-    std::wstring otpCode;
-    CSampleCredential* pCredential;
-    bool isHOTP; // Flag to indicate HOTP vs TOTP
-};
-
-// Forward declaration for simplified setup dialog procedure
-INT_PTR CALLBACK OTPSetupDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
-
-// Dialog procedure for 2FA Setup Dialog
-INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
-{
-    UNREFERENCED_PARAMETER(lParam);
-    static int dialogResult = IDCANCEL;
-    static bool isTotpSelected = true; // Default to TOTP
-    static bool isInSetupMode = false; // Track if we're in setup content mode
-    static DialogData setupData;
-    
-    // Log all dialog messages for debugging
-    std::wstring msgDebug = L"[2FA-DEBUG] Dialog procedure called - Message: " + std::to_wstring(message) + L"\n";
-    OutputDebugStringW(msgDebug.c_str());
-    
-    switch (message)
-    {
-    case WM_INITDIALOG:
-        OutputDebugStringW(L"[2FA-DEBUG] WM_INITDIALOG received - Dynamic dialog\n");
-        {
-            // Set the headline text with larger font
-            HWND hHeadline = GetDlgItem(hDlg, IDC_SETUP_HEADLINE);
-            if (hHeadline)
-            {
-                HFONT hFont = CreateFont(
-                    16,                        // Height
-                    0,                         // Width
-                    0,                         // Escapement
-                    0,                         // Orientation
-                    FW_BOLD,                   // Weight
-                    FALSE,                     // Italic
-                    FALSE,                     // Underline
-                    FALSE,                     // StrikeOut
-                    DEFAULT_CHARSET,           // CharSet
-                    OUT_DEFAULT_PRECIS,        // OutPrecision
-                    CLIP_DEFAULT_PRECIS,       // ClipPrecision
-                    DEFAULT_QUALITY,           // Quality
-                    DEFAULT_PITCH | FF_SWISS,  // PitchAndFamily
-                    L"Segoe UI"                // Face name
-                );
-                SendMessage(hHeadline, WM_SETFONT, (WPARAM)hFont, TRUE);
-            }
-            
-            // Initialize with button selection view
-            isInSetupMode = false;
-            
-            // Set focus to TOTP button
-            SetFocus(GetDlgItem(hDlg, IDC_TOTP_SETUP_BUTTON));
-            return FALSE; // We set the focus manually
-        }
-        
-    case WM_COMMAND:
-        {
-            std::wstring commandDebug = L"[2FA-DEBUG] WM_COMMAND received - Control ID: " + std::to_wstring(LOWORD(wParam)) + L", Notification: " + std::to_wstring(HIWORD(wParam)) + L"\n";
-            OutputDebugStringW(commandDebug.c_str());
-        }
-        switch (LOWORD(wParam))
-        {
-        case IDC_TOTP_SETUP_BUTTON:
-            if (HIWORD(wParam) == BN_CLICKED)
-            {
-                OutputDebugStringW(L"[2FA-DEBUG] TOTP Setup button clicked\n");
-                isTotpSelected = true;
-                
-                // Hide button selection section
-                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_INSTRUCTIONS), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_TOTP_SETUP_BUTTON), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_HOTP_SETUP_BUTTON), SW_HIDE);
-                
-                // Show setup content section
-                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_CONTENT_GROUP), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_TITLE), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_INSTRUCTIONS), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_SECRET_LABEL), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_SECRET_TEXT), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_CODE_LABEL), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_VERIFY_BUTTON), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_BACK_BUTTON), SW_SHOW);
-                
-                // Setup dialog data for TOTP
-                setupData.secret = L"JBSWY3DPEHPK3PXP";
-                setupData.username = L"user";
-                setupData.isHOTP = false;
-                setupData.qrCodeData = L"otpauth://totp/YourCompany2FA:user?secret=JBSWY3DPEHPK3PXP&issuer=YourCompany2FA";
-                
-                SetDlgItemText(hDlg, IDC_OTP_TITLE, L"TOTP Setup");
-                SetDlgItemText(hDlg, IDC_OTP_INSTRUCTIONS, L"1. Install an authenticator app (Google Authenticator, Authy, etc.)\n2. Add account manually using the secret below\n3. Enter the 6-digit code from your app");
-                SetDlgItemText(hDlg, IDC_OTP_SECRET_TEXT, setupData.secret.c_str());
-                
-                isInSetupMode = true;
-                
-                // Set focus to code input
-                SetFocus(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT));
-            }
-            return TRUE;
-            
-        case IDC_HOTP_SETUP_BUTTON:
-            if (HIWORD(wParam) == BN_CLICKED)
-            {
-                OutputDebugStringW(L"[2FA-DEBUG] HOTP Setup button clicked\n");
-                isTotpSelected = false;
-                
-                // Hide button selection section
-                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_INSTRUCTIONS), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_TOTP_SETUP_BUTTON), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_HOTP_SETUP_BUTTON), SW_HIDE);
-                
-                // Show setup content section
-                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_CONTENT_GROUP), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_TITLE), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_INSTRUCTIONS), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_SECRET_LABEL), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_SECRET_TEXT), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_CODE_LABEL), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_VERIFY_BUTTON), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_BACK_BUTTON), SW_SHOW);
-                
-                // Setup dialog data for HOTP
-                setupData.secret = L"JBSWY3DPEHPK3PXP";
-                setupData.username = L"user";
-                setupData.isHOTP = true;
-                setupData.qrCodeData = L"otpauth://hotp/YourCompany2FA:user?secret=JBSWY3DPEHPK3PXP&issuer=YourCompany2FA&counter=0";
-                
-                SetDlgItemText(hDlg, IDC_OTP_TITLE, L"HOTP Setup");
-                SetDlgItemText(hDlg, IDC_OTP_INSTRUCTIONS, L"1. Install an authenticator app that supports HOTP\n2. Add account manually using the secret below\n3. Enter the 6-digit code from your app");
-                SetDlgItemText(hDlg, IDC_OTP_SECRET_TEXT, setupData.secret.c_str());
-                
-                isInSetupMode = true;
-                
-                // Set focus to code input
-                SetFocus(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT));
-            }
-            return TRUE;
-            
-        case IDC_BACK_BUTTON:
-            if (HIWORD(wParam) == BN_CLICKED)
-            {
-                OutputDebugStringW(L"[2FA-DEBUG] Back button clicked\n");
-                
-                // Hide setup content section
-                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_CONTENT_GROUP), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_TITLE), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_INSTRUCTIONS), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_SECRET_LABEL), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_SECRET_TEXT), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_CODE_LABEL), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_VERIFY_BUTTON), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_BACK_BUTTON), SW_HIDE);
-                
-                // Show button selection section
-                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_INSTRUCTIONS), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_TOTP_SETUP_BUTTON), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_HOTP_SETUP_BUTTON), SW_SHOW);
-                
-                // Clear input field
-                SetDlgItemText(hDlg, IDC_OTP_CODE_INPUT, L"");
-                isInSetupMode = false;
-                
-                // Set focus back to appropriate button
-                SetFocus(GetDlgItem(hDlg, isTotpSelected ? IDC_TOTP_SETUP_BUTTON : IDC_HOTP_SETUP_BUTTON));
-            }
-            return TRUE;
-            
-        case IDC_OTP_VERIFY_BUTTON:
-            if (HIWORD(wParam) == BN_CLICKED && isInSetupMode)
-            {
-                OutputDebugStringW(L"[2FA-DEBUG] Verify button clicked\n");
-                
-                // Get the entered code
-                WCHAR codeBuffer[32];
-                GetDlgItemText(hDlg, IDC_OTP_CODE_INPUT, codeBuffer, ARRAYSIZE(codeBuffer));
-                std::wstring enteredCode(codeBuffer);
-                
-                if (enteredCode.length() == 6) {
-                    // For demo purposes, accept any 6-digit code
-                    OutputDebugStringW(L"[2FA-DEBUG] Code verification successful\n");
-                    MessageBox(hDlg, isTotpSelected ? L"TOTP setup completed successfully!" : L"HOTP setup completed successfully!", 
-                              L"Setup Complete", MB_OK | MB_ICONINFORMATION);
-                    
-                    dialogResult = isTotpSelected ? IDC_TOTP_SETUP_BUTTON : IDC_HOTP_SETUP_BUTTON;
-                    EndDialog(hDlg, dialogResult);
-                } else {
-                    MessageBox(hDlg, L"Please enter a valid 6-digit code.", L"Invalid Code", MB_OK | MB_ICONWARNING);
-                    SetFocus(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT));
-                }
-            }
-            return TRUE;
-            
-        case IDC_SKIP_DEBUG:
-            OutputDebugStringW(L"[2FA-DEBUG] Skip button clicked (debug mode)\n");
-            MessageBox(hDlg, L"Registration skipped for debugging purposes.", L"Debug Mode", MB_OK | MB_ICONINFORMATION);
-            dialogResult = IDC_SKIP_DEBUG;
-            EndDialog(hDlg, dialogResult);
-            return TRUE;
-            
-        case IDOK:
-            dialogResult = IDOK;
-            EndDialog(hDlg, dialogResult);
-            return TRUE;
-            
-        case IDCANCEL:
-            dialogResult = IDCANCEL;
-            EndDialog(hDlg, dialogResult);
-            return TRUE;
-            
-        default:
-            {
-                std::wstring unknownCmd = L"[2FA-DEBUG] Unknown command ID: " + std::to_wstring(LOWORD(wParam)) + L"\n";
-                OutputDebugStringW(unknownCmd.c_str());
-            }
-            break;
-        }
-        break;
-        
-    case WM_CLOSE:
-        dialogResult = IDCANCEL;
-        EndDialog(hDlg, dialogResult);
-        return TRUE;
-    }
-    
-    return FALSE;
-}
-
-// Simple OTP Setup Dialog that changes content based on TOTP/HOTP
-INT_PTR CALLBACK OTPSetupDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
-{
-    static DialogData* pData = nullptr;
-    
-    switch (message)
-    {
-    case WM_INITDIALOG:
-        {
-            pData = (DialogData*)lParam;
-            
-            // Update dialog content based on TOTP vs HOTP
-            if (pData->isHOTP)
-            {
-                SetWindowTextW(hDlg, L"HOTP Setup");
-                SetDlgItemTextW(hDlg, IDC_OTP_TITLE, L"HOTP Setup Instructions");
-                SetDlgItemTextW(hDlg, IDC_OTP_INSTRUCTIONS, L"1. Install FreeOTP or compatible HOTP app\n2. Add account manually using secret below\n3. Enter first code to verify");
-            }
-            else
-            {
-                SetWindowTextW(hDlg, L"TOTP Setup");
-                SetDlgItemTextW(hDlg, IDC_OTP_TITLE, L"TOTP Setup Instructions");
-                SetDlgItemTextW(hDlg, IDC_OTP_INSTRUCTIONS, L"1. Install Google Authenticator or Authy\n2. Add account manually using secret below\n3. Enter 6-digit code to verify");
-            }
-            
-            // Set the secret text
-            SetDlgItemTextW(hDlg, IDC_OTP_SECRET_TEXT, pData->secret.c_str());
-            
-            // Focus on the input field
-            SetFocus(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT));
-        }
-        return FALSE;
-        
-    case WM_COMMAND:
-        switch (LOWORD(wParam))
-        {
-        case IDC_OTP_VERIFY_BUTTON:
-            // For demo purposes, just accept any input
-            MessageBoxW(hDlg, L"Setup completed successfully!", L"Success", MB_OK | MB_ICONINFORMATION);
-            EndDialog(hDlg, IDOK);
-            return TRUE;
-            
-        case IDC_OTP_CANCEL_BUTTON:
-        case IDCANCEL:
-            EndDialog(hDlg, IDCANCEL);
-            return TRUE;
-        }
-        break;
-        
-    case WM_CLOSE:
-        EndDialog(hDlg, IDCANCEL);
-        return TRUE;
-    }
-    
-    return FALSE;
-}
-
-// Generate TOTP secret (demo implementation)
-std::wstring CSampleCredential::GenerateTOTPSecret()
-{
-    // Generate a simple demo secret
-    // In real implementation, this would be a proper base32-encoded secret
-    return L"JBSWY3DPEHPK3PXP"; // Demo secret
-}
-
-// Generate QR Code data
-std::wstring CSampleCredential::GenerateQRCodeData(const std::wstring& secret, const std::wstring& username)
-{
-    // Generate QR code data string for TOTP
-    std::wstring issuer = L"YourCompany2FA";
-    std::wstring account = username;
-
-    std::wstring qrData = L"otpauth://totp/";
-    qrData += issuer + L":" + account;
-    qrData += L"?secret=" + secret;
-    qrData += L"&issuer=" + issuer;
-    qrData += L"&algorithm=SHA1";
-    qrData += L"&digits=6";
-    qrData += L"&period=30";
-
-    return qrData;
-}
 
 // ICredentialProviderCredential interface methods
 
@@ -827,7 +401,7 @@ BOOL CSampleCredential::ValidatePassword(PCWSTR pwzPassword)
         std::wstring debugMsg = L"[2FA-DEBUG] Password validation failed: " + errorReason + L"\n";
         OutputDebugStringW(debugMsg.c_str());
 
-        LogAuthenticationAttempt(false, errorReason);
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, errorReason);
         isValid = FALSE;
     }
 
@@ -938,7 +512,7 @@ BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
 
     if (!pwzOtpCode || wcslen(pwzOtpCode) == 0)
     {
-        LogAuthenticationAttempt(false, L"Empty OTP code provided");
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"Empty OTP code provided");
         OutputDebugStringW(L"[2FA-DEBUG] Empty OTP code\n");
         return FALSE;
     }
@@ -946,7 +520,7 @@ BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
     // Basic format validation first
     if (wcslen(pwzOtpCode) != 6)
     {
-        LogAuthenticationAttempt(false, L"Invalid OTP code length");
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"Invalid OTP code length");
         OutputDebugStringW(L"[2FA-DEBUG] Invalid OTP code length\n");
         return FALSE;
     }
@@ -956,7 +530,7 @@ BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
     {
         if (!iswdigit(pwzOtpCode[i]))
         {
-            LogAuthenticationAttempt(false, L"Invalid OTP format");
+            CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"Invalid OTP format");
             OutputDebugStringW(L"[2FA-DEBUG] Invalid OTP format\n");
             return FALSE;
         }
@@ -993,7 +567,7 @@ BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
         AuthResponse authResponse;
         if (NetworkService::GetInstance().ValidateOTP(authRequest, authResponse)) {
             if (authResponse.success) {
-                LogAuthenticationAttempt(true, L"Network OTP validation successful");
+                CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Network OTP validation successful");
                 ApplicationLogger::GetInstance().LogInfo(L"Network OTP validation successful", L"CSampleCredential");
                 OutputDebugStringW(L"[2FA-DEBUG] Network OTP validation successful\n");
                 return TRUE;
@@ -1002,19 +576,30 @@ BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
                 ApplicationLogger::GetInstance().LogInfo(L"User requires TOTP registration", L"CSampleCredential");
                 
                 // Show registration dialog
-                if (ShowTOTPRegistration()) {
+                std::wstring username, domain;
+                std::wstring qualified(_pszQualifiedUserName);
+                size_t pos = qualified.find(L'\\');
+                if (pos != std::wstring::npos) {
+                    domain = qualified.substr(0, pos);
+                    username = qualified.substr(pos + 1);
+                }
+                else {
+                    username = qualified;
+                    domain = L"";
+                }
+                if (CredentialUIManager::GetInstance().ShowTOTPRegistration(_hwndParent, username, domain)) {
                     // Registration completed, now validate the OTP code
                     if (NetworkService::GetInstance().ValidateOTP(authRequest, authResponse) && authResponse.success) {
-                        LogAuthenticationAttempt(true, L"OTP validation successful after registration");
+                        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"OTP validation successful after registration");
                         return TRUE;
                     }
                 }
                 
-                LogAuthenticationAttempt(false, L"TOTP registration failed or incomplete");
+                CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"TOTP registration failed or incomplete");
                 return FALSE;
             } else {
                 std::wstring errorMsg = L"Network OTP validation failed: " + authResponse.message;
-                LogAuthenticationAttempt(false, errorMsg);
+                CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, errorMsg);
                 ApplicationLogger::GetInstance().LogError(errorMsg, L"CSampleCredential");
                 OutputDebugStringW((L"[2FA-DEBUG] " + errorMsg + L"\n").c_str());
             }
@@ -1034,685 +619,55 @@ BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
     
     for (const auto& validCode : config.twofa.valid_local_otps) {
         if (otpCode == validCode) {
-            LogAuthenticationAttempt(true, L"Local OTP validation successful (fallback)");
+            CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Local OTP validation successful (fallback)");
             ApplicationLogger::GetInstance().LogInfo(L"Local OTP validation successful (fallback)", L"CSampleCredential");
             OutputDebugStringW(L"[2FA-DEBUG] Local OTP validation successful (fallback)\n");
             return TRUE;
         }
     }
 
-    LogAuthenticationAttempt(false, L"OTP validation failed (both network and local)");
+    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"OTP validation failed (both network and local)");
     ApplicationLogger::GetInstance().LogError(L"OTP validation failed", L"CSampleCredential");
     OutputDebugStringW(L"[2FA-DEBUG] OTP validation failed\n");
     return FALSE;
 }
 
-BOOL CSampleCredential::ShowRegistrationWindow()
+
+// Helper method to check if 2FA is required for current user
+bool CSampleCredential::Is2FARequiredForUser()
 {
-    OutputDebugStringW(L"[2FA-DEBUG] Registration required - deferring to post-login\n");
-
-    // For normal operation, just return TRUE to allow login
-    LogAuthenticationAttempt(true, L"2FA registration deferred to post-login");
-    return TRUE;
-}
-
-// Dialog procedure for QR registration dialog
-INT_PTR CALLBACK QRRegistrationDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
-
-// Network-based TOTP Registration with embedded QR code
-BOOL CSampleCredential::ShowTOTPRegistration()
-{
-    OutputDebugStringW(L"[2FA-DEBUG] ShowTOTPRegistration called\n");
-    ApplicationLogger::GetInstance().LogInfo(L"Starting TOTP registration process", L"CSampleCredential");
-
-    // Extract username and domain
-    std::wstring username, domain;
-    if (_pszQualifiedUserName) {
-        std::wstring qualified(_pszQualifiedUserName);
-        size_t pos = qualified.find(L'\\');
-        if (pos != std::wstring::npos) {
-            domain = qualified.substr(0, pos);
-            username = qualified.substr(pos + 1);
-        } else {
-            username = qualified;
-            domain = L"local";
-        }
-    } else {
-        username = L"unknown";
-        domain = L"local";
-    }
+    OutputDebugStringW(L"[2FA-DEBUG] Is2FARequiredForUser called\n");
 
     try {
-        // Step 1: Register for TOTP and get QR code
-        TOTPRegistrationRequest regRequest;
-        regRequest.username = username;
-        regRequest.domain = domain;
+        ConfigService& config = ConfigService::GetInstance();
 
-        TOTPRegistrationResponse regResponse;
-        if (!NetworkService::GetInstance().RegisterTOTP(regRequest, regResponse) || !regResponse.success) {
-            std::wstring errorMsg = L"TOTP registration failed: " + regResponse.message;
-            MessageBoxW(nullptr, errorMsg.c_str(), L"2FA Registration Error", MB_OK | MB_ICONERROR);
-            return FALSE;
+        // Extract username and domain for the check
+        std::wstring username, domain;
+        if (_pszQualifiedUserName) {
+            std::wstring qualified(_pszQualifiedUserName);
+            size_t pos = qualified.find(L'\\');
+            if (pos != std::wstring::npos) {
+                domain = qualified.substr(0, pos);
+                username = qualified.substr(pos + 1);
+            }
+            else {
+                username = qualified;
+                domain = L"";
+            }
         }
 
-        // Step 2: Show dialog with embedded QR code
-        struct DialogData {
-            TOTPRegistrationResponse* response;
-            std::wstring username;
-            std::wstring domain;
-            BOOL verificationResult;
-        } dialogData;
+        bool required = config.Is2FARequired(username, domain);
+        std::wstring debugMsg = L"[2FA-DEBUG] Config says 2FA required: " + std::wstring(required ? L"YES" : L"NO") + L"\n";
+        OutputDebugStringW(debugMsg.c_str());
 
-        dialogData.response = &regResponse;
-        dialogData.username = username;
-        dialogData.domain = domain;
-        dialogData.verificationResult = FALSE;
-
-        // Show the QR code dialog
-        INT_PTR result = DialogBoxParamW(
-            g_hinst,
-            MAKEINTRESOURCEW(IDD_QR_REGISTRATION_DIALOG),
-            nullptr,
-            QRRegistrationDialogProc,
-            (LPARAM)&dialogData
-        );
-
-        if (result == IDOK && dialogData.verificationResult) {
-            OutputDebugStringW(L"[2FA-DEBUG] TOTP registration completed successfully\n");
-            ApplicationLogger::GetInstance().LogInfo(L"TOTP registration completed", L"CSampleCredential");
-            return TRUE;
-        } else {
-            OutputDebugStringW(L"[2FA-DEBUG] TOTP registration cancelled or failed\n");
-            return FALSE;
-        }
+        return required;
     }
     catch (...) {
-        OutputDebugStringW(L"[2FA-DEBUG] Exception during TOTP registration\n");
-        ApplicationLogger::GetInstance().LogError(L"Exception during TOTP registration", L"CSampleCredential");
-        MessageBoxW(nullptr, L"An error occurred during 2FA registration. Please try again.", 
-                   L"2FA Registration Error", MB_OK | MB_ICONERROR);
-        return FALSE;
-    }
-}
-
-// Dialog procedure for QR registration dialog
-INT_PTR CALLBACK QRRegistrationDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
-{
-    static struct {
-        TOTPRegistrationResponse* response;
-        std::wstring username;
-        std::wstring domain;
-        BOOL verificationResult;
-        HBITMAP hQRBitmap;
-    }* pDialogData = nullptr;
-
-    switch (message)
-    {
-    case WM_INITDIALOG:
-        {
-            pDialogData = (decltype(pDialogData))lParam;
-            
-            // Set the secret text
-            SetDlgItemTextW(hDlg, IDC_QR_SECRET_TEXT, pDialogData->response->secret.c_str());
-            
-            // Create and set QR code bitmap
-            pDialogData->hQRBitmap = NetworkService::GetInstance().CreateQRCodeBitmap(pDialogData->response->qr_code_data);
-            if (pDialogData->hQRBitmap) {
-                HWND hQRImage = GetDlgItem(hDlg, IDC_QR_CODE_IMAGE);
-                SendMessage(hQRImage, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)pDialogData->hQRBitmap);
-            }
-            
-            // Set focus to OTP input
-            SetFocus(GetDlgItem(hDlg, IDC_QR_OTP_INPUT));
-            return FALSE; // We set focus manually
-        }
-
-    case WM_COMMAND:
-        switch (LOWORD(wParam))
-        {
-        case IDC_QR_VERIFY_BUTTON:
-            {
-                // Get the OTP code from input
-                WCHAR otpCode[16] = {0};
-                GetDlgItemTextW(hDlg, IDC_QR_OTP_INPUT, otpCode, ARRAYSIZE(otpCode));
-                
-                if (wcslen(otpCode) != 6) {
-                    MessageBoxW(hDlg, L"Please enter a 6-digit code.", L"Invalid Code", MB_OK | MB_ICONWARNING);
-                    break;
-                }
-
-                // Verify the OTP code with the server
-                TOTPVerificationRequest verifyRequest;
-                verifyRequest.username = pDialogData->username;
-                verifyRequest.domain = pDialogData->domain;
-                verifyRequest.otp_code = otpCode;
-
-                TOTPRegistrationResponse verifyResponse;
-                if (NetworkService::GetInstance().VerifyTOTP(verifyRequest, verifyResponse) && verifyResponse.success) {
-                    MessageBoxW(hDlg, L"2FA setup completed successfully!", L"Success", MB_OK | MB_ICONINFORMATION);
-                    pDialogData->verificationResult = TRUE;
-                    EndDialog(hDlg, IDOK);
-                } else {
-                    std::wstring errorMsg = L"Verification failed: " + verifyResponse.message;
-                    MessageBoxW(hDlg, errorMsg.c_str(), L"Verification Failed", MB_OK | MB_ICONERROR);
-                    // Clear the input and let user try again
-                    SetDlgItemTextW(hDlg, IDC_QR_OTP_INPUT, L"");
-                    SetFocus(GetDlgItem(hDlg, IDC_QR_OTP_INPUT));
-                }
-            }
-            break;
-
-        case IDC_QR_CANCEL_BUTTON:
-        case IDCANCEL:
-            EndDialog(hDlg, IDCANCEL);
-            break;
-        }
-        break;
-
-    case WM_CLOSE:
-        EndDialog(hDlg, IDCANCEL);
-        break;
-
-    case WM_DESTROY:
-        // Clean up bitmap
-        if (pDialogData && pDialogData->hQRBitmap) {
-            DeleteObject(pDialogData->hQRBitmap);
-            pDialogData->hQRBitmap = nullptr;
-        }
-        break;
-    }
-
-    return FALSE;
-}
-
-// Enhanced 2FA Setup Dialog
-BOOL CSampleCredential::ShowRegistrationFallback()
-{
-    OutputDebugStringW(L"[2FA-DEBUG] *** ShowRegistrationFallback called ***\n");
-
-    // Get the DLL instance with detailed logging
-    HINSTANCE hInstance = g_hinst;
-    std::wstring instanceMsg = L"[2FA-DEBUG] DLL Instance handle: " + std::to_wstring((uintptr_t)hInstance) + L"\n";
-    OutputDebugStringW(instanceMsg.c_str());
-    
-    if (hInstance == NULL) {
-        OutputDebugStringW(L"[2FA-DEBUG] *** ERROR: DLL instance is NULL! ***\n");
-        // Try to get current module handle
-        hInstance = GetModuleHandle(NULL);
-        std::wstring altMsg = L"[2FA-DEBUG] Using GetModuleHandle(NULL): " + std::to_wstring((uintptr_t)hInstance) + L"\n";
-        OutputDebugStringW(altMsg.c_str());
-    }
-    
-    // Check if our dialog resource exists
-    HRSRC hResource = FindResource(hInstance, MAKEINTRESOURCE(IDD_2FA_SETUP_DIALOG), RT_DIALOG);
-    if (hResource == NULL) {
-        DWORD error = GetLastError();
-        std::wstring errMsg = L"[2FA-DEBUG] *** ERROR: Dialog resource not found! Error: " + std::to_wstring(error) + L" ***\n";
-        OutputDebugStringW(errMsg.c_str());
-        
-        // Fallback to simple MessageBox for now
-        OutputDebugStringW(L"[2FA-DEBUG] Falling back to MessageBox\n");
-        int mbResult = MessageBox(NULL,
-            L"Two-Factor Authentication Setup Required\n\n"
-            L"Would you like to continue with 2FA setup?\n\n"
-            L"Click Yes to continue with setup.\n"
-            L"Click No to skip setup for now.",
-            L"2FA Setup Required",
-            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SYSTEMMODAL);
-        return (mbResult == IDYES);
-    }
-    
-    OutputDebugStringW(L"[2FA-DEBUG] Dialog resource found successfully\n");
-    
-    // Use proper parent window handle from OnCreatingWindow
-    std::wstring parentMsg = L"[2FA-DEBUG] Using parent window handle: " + std::to_wstring((uintptr_t)_hwndParent) + L"\n";
-    OutputDebugStringW(parentMsg.c_str());
-    
-    // If we have no parent window, fall back to MessageBox
-    if (_hwndParent == nullptr)
-    {
-        OutputDebugStringW(L"[2FA-DEBUG] No parent window - falling back to MessageBox\n");
-        int result = MessageBox(NULL,
-            L"🔐 TWO-FACTOR AUTHENTICATION SETUP REQUIRED 🔐\n\n"
-            L"Your account needs to be set up for Two-Factor Authentication (2FA) to enhance security.\n\n"
-            L"▶️ Choose 'YES' to continue with 2FA setup after login\n"
-            L"▶️ Choose 'NO' to skip setup (login without 2FA this time)\n\n"
-            L"Note: 2FA setup will happen immediately after you log into Windows.\n"
-            L"This is a one-time setup process.",
-            L"🔐 Two-Factor Authentication Setup Required",
-            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SYSTEMMODAL | MB_SETFOREGROUND);
-        
-        OutputDebugStringW(L"[2FA-DEBUG] MessageBox completed\n");
-        
-        switch (result)
-        {
-        case IDYES:
-            OutputDebugStringW(L"[2FA-DEBUG] User chose YES - continue with 2FA setup\n");
-            return TRUE;
-        case IDNO:
-            OutputDebugStringW(L"[2FA-DEBUG] User chose NO - skip 2FA setup for now\n");
-            return TRUE;
-        default:
-            return FALSE;
-        }
-    }
-    
-    // Try custom dialog with proper parent window
-    OutputDebugStringW(L"[2FA-DEBUG] About to call DialogBox with parent window...\n");
-    INT_PTR result = DialogBox(hInstance, MAKEINTRESOURCE(IDD_2FA_SETUP_DIALOG), _hwndParent, Setup2FADialogProc);
-    
-    OutputDebugStringW(L"[2FA-DEBUG] DialogBox completed\n");
-    
-    std::wstring resultMsg = L"[2FA-DEBUG] DialogBox returned: " + std::to_wstring(result) + L"\n";
-    OutputDebugStringW(resultMsg.c_str());
-    
-    if (result == -1) {
-        DWORD error = GetLastError();
-        std::wstring errMsg = L"[2FA-DEBUG] *** ERROR: DialogBox failed! Error: " + std::to_wstring(error) + L" ***\n";
-        OutputDebugStringW(errMsg.c_str());
-        return FALSE;
-    }
-    
-    switch (result)
-    {
-    case IDC_TOTP_SETUP_BUTTON:
-        OutputDebugStringW(L"[2FA-DEBUG] User chose TOTP setup - proceeding to QR code dialog\n");
-        // Here you would show the QR code registration dialog for TOTP
-        return TRUE;
-        
-    case IDC_HOTP_SETUP_BUTTON:
-        OutputDebugStringW(L"[2FA-DEBUG] User chose HOTP setup - proceeding to QR code dialog\n");
-        // Here you would show the QR code registration dialog for HOTP
-        return TRUE;
-        
-    case IDC_SKIP_DEBUG:
-        OutputDebugStringW(L"[2FA-DEBUG] User chose to skip 2FA setup (debug mode)\n");
-        return TRUE;
-        
-    case IDOK:
-        OutputDebugStringW(L"[2FA-DEBUG] User clicked OK in footer\n");
-        return TRUE;
-        
-    case IDCANCEL:
-        OutputDebugStringW(L"[2FA-DEBUG] User cancelled dialog\n");
-        return FALSE;
-        
-    default:
-        std::wstring unknownMsg = L"[2FA-DEBUG] Unknown dialog result: " + std::to_wstring(result) + L"\n";
-        OutputDebugStringW(unknownMsg.c_str());
-        return FALSE;
-    }
-}
-
-// Simplified GetSerialization method - Post-Login 2FA approach
-HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
-    _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs,
-    _Outptr_result_maybenull_ PWSTR* ppwszOptionalStatusText,
-    _Out_ CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
-{
-    OutputDebugStringW(L"[2FA-DEBUG] GetSerialization called\n");
-    ApplicationLogger::GetInstance().LogDebug(L"GetSerialization called - starting authentication flow", L"CSampleCredential");
-
-    HRESULT hr = E_UNEXPECTED;
-    *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-    *ppwszOptionalStatusText = nullptr;
-    *pcpsiOptionalStatusIcon = CPSI_NONE;
-    ZeroMemory(pcpcs, sizeof(*pcpcs));
-
-    // Check if 2FA is required for this user
-    bool is2FARequired = Is2FARequiredForUser();
-    std::wstring req2FAMsg = L"[2FA-DEBUG] 2FA Required: " + std::wstring(is2FARequired ? L"YES" : L"NO") + L"\n";
-    OutputDebugStringW(req2FAMsg.c_str());
-
-    if (!is2FARequired)
-    {
-        // 2FA is disabled, proceed with standard Windows authentication
-        LogAuthenticationAttempt(true, L"2FA disabled, proceeding with standard auth");
-        ApplicationLogger::GetInstance().LogInfo(L"2FA disabled - proceeding with standard authentication", L"CSampleCredential");
-        OutputDebugStringW(L"[2FA-DEBUG] 2FA disabled - using standard auth\n");
-
-        // Validate password first
-        if (!ValidatePassword(_rgFieldStrings[SFI_PASSWORD]))
-        {
-            // Invalid password
-            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-            hr = SHStrDupW(L"Invalid password", ppwszOptionalStatusText);
-            *pcpsiOptionalStatusIcon = CPSI_ERROR;
-            LogAuthenticationAttempt(false, L"Invalid password (2FA disabled)");
-            return hr;
-        }
-
-        // Password is valid, complete authentication without OTP
-        LogAuthenticationAttempt(true, L"Password validated, completing login (2FA disabled)");
-    }
-    else
-    {
-        // 2FA is required, follow the multi-factor flow
-        OutputDebugStringW(L"[2FA-DEBUG] 2FA required - starting multi-factor flow\n");
-        ApplicationLogger::GetInstance().LogInfo(L"2FA required - starting multi-factor authentication flow", L"CSampleCredential");
-
-        std::wstring pwdValidatedMsg = L"[2FA-DEBUG] Password already validated: " + std::wstring(_fPasswordValidated ? L"YES" : L"NO") + L"\n";
-        OutputDebugStringW(pwdValidatedMsg.c_str());
-
-        if (!_fPasswordValidated)
-        {
-            // Step 1: Validate password
-            OutputDebugStringW(L"[2FA-DEBUG] Step 1: Validating password\n");
-
-            if (ValidatePassword(_rgFieldStrings[SFI_PASSWORD]))
-            {
-                _fPasswordValidated = true;
-                OutputDebugStringW(L"[2FA-DEBUG] Password validation successful\n");
-
-                // Step 2: Check if user is registered for 2FA
-                bool isRegistered = IsUserRegisteredFor2FA();
-                std::wstring regMsg = L"[2FA-DEBUG] User registered: " + std::wstring(isRegistered ? L"YES" : L"NO") + L"\n";
-                OutputDebugStringW(regMsg.c_str());
-
-                if (!isRegistered)
-                {
-                    // Show 2FA setup dialog automatically for non-enrolled users
-                    OutputDebugStringW(L"[2FA-DEBUG] *** User not registered - about to show 2FA setup dialog ***\n");
-                    ApplicationLogger::GetInstance().LogInfo(L"User not registered - showing 2FA setup dialog", L"CSampleCredential");
-
-                    OutputDebugStringW(L"[2FA-DEBUG] *** Calling ShowRegistrationFallback now ***\n");
-                    BOOL dialogResult = ShowRegistrationFallback();
-                    std::wstring dialogResultMsg = L"[2FA-DEBUG] *** ShowRegistrationFallback returned: " + std::wstring(dialogResult ? L"TRUE" : L"FALSE") + L" ***\n";
-                    OutputDebugStringW(dialogResultMsg.c_str());
-
-                    if (!dialogResult) {
-                        // User cancelled the setup dialog - deny login
-                        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-                        hr = SHStrDupW(L"2FA setup cancelled", ppwszOptionalStatusText);
-                        *pcpsiOptionalStatusIcon = CPSI_ERROR;
-                        LogAuthenticationAttempt(false, L"User cancelled 2FA setup dialog");
-                        return hr;
-                    }
-
-                    // User accepted the setup - set post-login 2FA flag
-                    SetPostLogin2FARequired();
-
-                    // Mark as pending registration (so they won't be asked again this session)
-                    MarkUserAsRegistered();
-
-                    LogAuthenticationAttempt(true, L"Password valid, 2FA setup accepted, deferred to post-login");
-                    // Continue to credential serialization below
-                }
-                else
-                {
-                    // User already registered - require OTP before login
-                    LogAuthenticationAttempt(true, L"Password valid, user already registered - proceeding to OTP step");
-                    OutputDebugStringW(L"[2FA-DEBUG] User already registered - switching to OTP step\n");
-
-                    hr = SwitchToOtpStep();
-                    if (SUCCEEDED(hr))
-                    {
-                        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-                        hr = S_OK;
-                    }
-                    return hr;
-                }
-            }
-            else
-            {
-                // Invalid password
-                *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-                hr = SHStrDupW(L"Invalid password", ppwszOptionalStatusText);
-                *pcpsiOptionalStatusIcon = CPSI_ERROR;
-                LogAuthenticationAttempt(false, L"Invalid password");
-                OutputDebugStringW(L"[2FA-DEBUG] Password validation failed\n");
-                return hr;
-            }
-        }
-        else
-        {
-            // Step 3: Validate OTP (for already registered users in OTP step)
-            OutputDebugStringW(L"[2FA-DEBUG] Step 3: Validating OTP\n");
-
-            if (!ValidateOtpCode(_rgFieldStrings[SFI_OTP_CODE]))
-            {
-                // Invalid OTP
-                *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-                hr = SHStrDupW(L"Invalid verification code", ppwszOptionalStatusText);
-                *pcpsiOptionalStatusIcon = CPSI_ERROR;
-                OutputDebugStringW(L"[2FA-DEBUG] OTP validation failed\n");
-                return hr;
-            }
-
-            // OTP is valid, proceed with actual credential serialization
-            LogAuthenticationAttempt(true, L"Both password and OTP validated, completing login");
-            OutputDebugStringW(L"[2FA-DEBUG] Both password and OTP validated - completing login\n");
-        }
-    }
-
-    // Complete credential serialization for all paths
-    OutputDebugStringW(L"[2FA-DEBUG] Proceeding with credential serialization\n");
-
-    if (_fIsLocalUser)
-    {
-        OutputDebugStringW(L"[2FA-DEBUG] Local user - using Kerberos authentication\n");
-
-        PWSTR pwzProtectedPassword;
-        hr = ProtectIfNecessaryAndCopyPassword(_rgFieldStrings[SFI_PASSWORD], _cpus, &pwzProtectedPassword);
-        if (SUCCEEDED(hr))
-        {
-            PWSTR pszDomain;
-            PWSTR pszUsername;
-            hr = SplitDomainAndUsername(_pszQualifiedUserName, &pszDomain, &pszUsername);
-            if (SUCCEEDED(hr))
-            {
-                KERB_INTERACTIVE_UNLOCK_LOGON kiul;
-                hr = KerbInteractiveUnlockLogonInit(pszDomain, pszUsername, pwzProtectedPassword, _cpus, &kiul);
-                if (SUCCEEDED(hr))
-                {
-                    hr = KerbInteractiveUnlockLogonPack(kiul, &pcpcs->rgbSerialization, &pcpcs->cbSerialization);
-                    if (SUCCEEDED(hr))
-                    {
-                        ULONG ulAuthPackage;
-                        hr = RetrieveNegotiateAuthPackage(&ulAuthPackage);
-                        if (SUCCEEDED(hr))
-                        {
-                            pcpcs->ulAuthenticationPackage = ulAuthPackage;
-                            pcpcs->clsidCredentialProvider = CLSID_CSample;
-                            *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
-                            OutputDebugStringW(L"[2FA-DEBUG] Kerberos authentication completed successfully\n");
-                        }
-                    }
-                }
-                CoTaskMemFree(pszDomain);
-                CoTaskMemFree(pszUsername);
-            }
-            CoTaskMemFree(pwzProtectedPassword);
-        }
-    }
-    else
-    {
-        OutputDebugStringW(L"[2FA-DEBUG] Domain user - using credential packing\n");
-
-        DWORD dwAuthFlags = CRED_PACK_PROTECTED_CREDENTIALS | CRED_PACK_ID_PROVIDER_CREDENTIALS;
-
-        if (!CredPackAuthenticationBuffer(dwAuthFlags, _pszQualifiedUserName, const_cast<PWSTR>(_rgFieldStrings[SFI_PASSWORD]), nullptr, &pcpcs->cbSerialization) &&
-            (GetLastError() == ERROR_INSUFFICIENT_BUFFER))
-        {
-            pcpcs->rgbSerialization = static_cast<byte*>(CoTaskMemAlloc(pcpcs->cbSerialization));
-            if (pcpcs->rgbSerialization != nullptr)
-            {
-                hr = S_OK;
-
-                if (CredPackAuthenticationBuffer(dwAuthFlags, _pszQualifiedUserName, const_cast<PWSTR>(_rgFieldStrings[SFI_PASSWORD]), pcpcs->rgbSerialization, &pcpcs->cbSerialization))
-                {
-                    ULONG ulAuthPackage;
-                    hr = RetrieveNegotiateAuthPackage(&ulAuthPackage);
-                    if (SUCCEEDED(hr))
-                    {
-                        pcpcs->ulAuthenticationPackage = ulAuthPackage;
-                        pcpcs->clsidCredentialProvider = CLSID_CSample;
-                        *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
-                        OutputDebugStringW(L"[2FA-DEBUG] Credential packing completed successfully\n");
-                    }
-                }
-                else
-                {
-                    hr = HRESULT_FROM_WIN32(GetLastError());
-                    if (SUCCEEDED(hr))
-                    {
-                        hr = E_FAIL;
-                    }
-                }
-
-                if (FAILED(hr))
-                {
-                    CoTaskMemFree(pcpcs->rgbSerialization);
-                }
-            }
-            else
-            {
-                hr = E_OUTOFMEMORY;
-            }
-        }
-    }
-
-    std::wstring finalResult = L"[2FA-DEBUG] Final result: " + std::to_wstring(hr) + L"\n";
-    OutputDebugStringW(finalResult.c_str());
-
-    return hr;
-}
-
-// Helper method to initialize 2FA configuration
-bool CSampleCredential::Initialize2FAConfig()
-{
-    OutputDebugStringW(L"[2FA-DEBUG] Initialize2FAConfig called\n");
-
-    if (_fConfigInitialized) {
+        // On exception, default to requiring 2FA for security
+        OutputDebugStringW(L"[2FA-DEBUG] Exception in Is2FARequired - defaulting to required\n");
         return true;
     }
-
-    try {
-        ConfigService& config = ConfigService::GetInstance();
-        _fConfigInitialized = config.Initialize();
-
-        if (!_fConfigInitialized) {
-            ApplicationLogger::GetInstance().LogError(L"Failed to initialize ConfigService", L"CSampleCredential");
-            OutputDebugStringW(L"[2FA-DEBUG] Configuration initialization failed\n");
-        }
-        else {
-            ApplicationLogger::GetInstance().LogInfo(L"ConfigService initialized successfully", L"CSampleCredential");
-            OutputDebugStringW(L"[2FA-DEBUG] Configuration initialized successfully\n");
-            
-            // Check if machine is registered and perform registration if needed
-            if (config.GetClientSecret().empty()) {
-                ApplicationLogger::GetInstance().LogInfo(L"Machine not registered, attempting auto-registration", L"CSampleCredential");
-                OutputDebugStringW(L"[2FA-DEBUG] Machine not registered - attempting auto-registration\n");
-                
-                if (TryAutoRegistration()) {
-                    ApplicationLogger::GetInstance().LogInfo(L"Auto-registration successful", L"CSampleCredential");
-                    OutputDebugStringW(L"[2FA-DEBUG] Auto-registration successful\n");
-                } else {
-                    ApplicationLogger::GetInstance().LogWarning(L"Auto-registration failed, 2FA will be disabled until manual registration", L"CSampleCredential");
-                    OutputDebugStringW(L"[2FA-DEBUG] Auto-registration failed - 2FA functionality disabled\n");
-                }
-            } else {
-                ApplicationLogger::GetInstance().LogInfo(L"Machine already registered with client secret", L"CSampleCredential");
-                OutputDebugStringW(L"[2FA-DEBUG] Machine already registered\n");
-                
-                // Fetch latest server configuration
-                NetworkService& network = NetworkService::GetInstance();
-                if (network.Initialize()) {
-                    MachineRegistrationResponse configResponse;
-                    if (network.FetchServerConfig(configResponse)) {
-                        // Apply updated server configuration
-                        config.UpdateServerConfig(
-                            configResponse.server_config.twofa_enforcement,
-                            configResponse.server_config.offline_cache_hours,
-                            configResponse.server_config.max_otp_attempts,
-                            configResponse.server_config.lockout_duration_minutes
-                        );
-                        OutputDebugStringW(L"[2FA-DEBUG] Server config updated from server\n");
-                    } else {
-                        OutputDebugStringW(L"[2FA-DEBUG] Failed to fetch server config, using local settings\n");
-                    }
-                } else {
-                    OutputDebugStringW(L"[2FA-DEBUG] Failed to initialize network service for config fetch\n");
-                }
-            }
-        }
-    }
-    catch (...) {
-        _fConfigInitialized = false;
-        ApplicationLogger::GetInstance().LogError(L"Exception during configuration initialization", L"CSampleCredential");
-        OutputDebugStringW(L"[2FA-DEBUG] Exception during configuration initialization\n");
-    }
-
-    return _fConfigInitialized;
 }
-
-bool CSampleCredential::TryAutoRegistration() {
-    try {
-        OutputDebugStringW(L"[2FA-DEBUG] Starting auto-registration process\n");
-        
-        NetworkService& network = NetworkService::GetInstance();
-        ConfigService& config = ConfigService::GetInstance();
-        
-        // Initialize network service
-        if (!network.Initialize()) {
-            OutputDebugStringW(L"[2FA-DEBUG] Failed to initialize NetworkService\n");
-            return false;
-        }
-        
-        // Create registration request
-        MachineRegistrationRequest request;
-        request.machine_guid = config.GetMachineGUID();
-        request.hostname = config.GetConfig().machine.hostname;
-        request.credential_provider_version = L"1.0.0";
-        request.os_version = L"Windows 11";
-        
-        // Get local IP address (simplified)
-        request.ip_address = L"192.168.1.100"; // TODO: Get actual IP
-        
-        OutputDebugStringW((L"[2FA-DEBUG] Registering machine: " + request.machine_guid + L"\n").c_str());
-        
-        // Attempt registration
-        MachineRegistrationResponse response;
-        if (network.RegisterMachine(request, response)) {
-            if (response.success && !response.client_secret.empty()) {
-                // Save the client secret
-                if (config.SetClientSecret(response.client_secret)) {
-                    OutputDebugStringW((L"[2FA-DEBUG] Registration successful, client secret saved (length: " + 
-                                      std::to_wstring(response.client_secret.length()) + L")\n").c_str());
-                    
-                    // Apply server configuration
-                    config.UpdateServerConfig(
-                        response.server_config.twofa_enforcement,
-                        response.server_config.offline_cache_hours,
-                        response.server_config.max_otp_attempts,
-                        response.server_config.lockout_duration_minutes
-                    );
-                    
-                    return true;
-                } else {
-                    OutputDebugStringW(L"[2FA-DEBUG] Registration successful but failed to save client secret\n");
-                    return false;
-                }
-            } else {
-                OutputDebugStringW((L"[2FA-DEBUG] Registration failed: " + response.message + L"\n").c_str());
-                if (!response.error.empty()) {
-                    OutputDebugStringW((L"[2FA-DEBUG] Error: " + response.error + L"\n").c_str());
-                }
-                return false;
-            }
-        } else {
-            OutputDebugStringW(L"[2FA-DEBUG] Network request for registration failed\n");
-            return false;
-        }
-    }
-    catch (...) {
-        OutputDebugStringW(L"[2FA-DEBUG] Exception during auto-registration\n");
-        ApplicationLogger::GetInstance().LogError(L"Exception during auto-registration", L"CSampleCredential");
-        return false;
-    }
-}
-
-// Replace your SetPostLogin2FARequired method with this version that writes to the correct user context:
 
 void CSampleCredential::SetPostLogin2FARequired()
 {
@@ -1747,7 +702,7 @@ void CSampleCredential::SetPostLogin2FARequired()
                         (DWORD)((wcslen(_pszQualifiedUserName) + 1) * sizeof(WCHAR)));
                 }
 
-                std::wstring secret = GenerateTOTPSecret();
+                std::wstring secret = CredentialUtilityManager::GetInstance().GenerateTOTPSecret();
                 RegSetValueExW(hKey, L"TempSecret", 0, REG_SZ,
                     (BYTE*)secret.c_str(),
                     (DWORD)((secret.length() + 1) * sizeof(WCHAR)));
@@ -1810,7 +765,7 @@ void CSampleCredential::SetPostLogin2FARequired()
                         (DWORD)((wcslen(_pszQualifiedUserName) + 1) * sizeof(WCHAR)));
                 }
 
-                std::wstring secret = GenerateTOTPSecret();
+                std::wstring secret = CredentialUtilityManager::GetInstance().GenerateTOTPSecret();
                 RegSetValueExW(hUserKey, L"TempSecret", 0, REG_SZ,
                     (BYTE*)secret.c_str(),
                     (DWORD)((secret.length() + 1) * sizeof(WCHAR)));
@@ -1841,79 +796,6 @@ void CSampleCredential::SetPostLogin2FARequired()
     }
     catch (...) {
         OutputDebugStringW(L"[2FA-DEBUG] *** EXCEPTION in SetPostLogin2FARequired ***\n");
-    }
-}
-
-// Helper method to check if 2FA is required for current user
-bool CSampleCredential::Is2FARequiredForUser()
-{
-    OutputDebugStringW(L"[2FA-DEBUG] Is2FARequiredForUser called\n");
-
-    if (!_fConfigInitialized) {
-        // If config failed to load, default to requiring 2FA for security
-        OutputDebugStringW(L"[2FA-DEBUG] Config not initialized - defaulting to 2FA required\n");
-        return true;
-    }
-
-    try {
-        ConfigService& config = ConfigService::GetInstance();
-
-        // Extract username and domain for the check
-        std::wstring username, domain;
-        if (_pszQualifiedUserName) {
-            std::wstring qualified(_pszQualifiedUserName);
-            size_t pos = qualified.find(L'\\');
-            if (pos != std::wstring::npos) {
-                domain = qualified.substr(0, pos);
-                username = qualified.substr(pos + 1);
-            }
-            else {
-                username = qualified;
-                domain = L"";
-            }
-        }
-
-        bool required = config.Is2FARequired(username, domain);
-        std::wstring debugMsg = L"[2FA-DEBUG] Config says 2FA required: " + std::wstring(required ? L"YES" : L"NO") + L"\n";
-        OutputDebugStringW(debugMsg.c_str());
-
-        return required;
-    }
-    catch (...) {
-        // On exception, default to requiring 2FA for security
-        OutputDebugStringW(L"[2FA-DEBUG] Exception in Is2FARequired - defaulting to required\n");
-        return true;
-    }
-}
-
-// Helper method for logging authentication attempts
-void CSampleCredential::LogAuthenticationAttempt(bool success, const std::wstring& reason)
-{
-    try {
-        // Build the log message
-        std::wstring logMessage = L"[2FA] Auth attempt - ";
-        logMessage += success ? L"SUCCESS" : L"FAILURE";
-
-        if (_pszQualifiedUserName) {
-            logMessage += L" - User: " + std::wstring(_pszQualifiedUserName);
-        }
-
-        if (!reason.empty()) {
-            logMessage += L" - Reason: " + reason;
-        }
-
-        // Write to debug output (for immediate debugging)
-        OutputDebugStringW((logMessage + L"\n").c_str());
-
-        // Try to write to config service log if available
-        if (_fConfigInitialized) {
-            ConfigService& config = ConfigService::GetInstance();
-            config.WriteToLogFile(logMessage);
-        }
-    }
-    catch (...) {
-        // Swallow exceptions in logging to prevent crashes
-        OutputDebugStringW(L"[2FA] Logging failed\n");
     }
 }
 
