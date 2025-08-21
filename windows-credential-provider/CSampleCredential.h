@@ -106,6 +106,9 @@ private:
 
     // Post-login helper
     void SetPostLogin2FARequired();
+    
+    // Helper method to check if 2FA is required for current user
+    bool Is2FARequiredForUser();
 
     // Member variables
     long                                    _cRef;

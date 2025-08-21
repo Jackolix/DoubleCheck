@@ -458,7 +458,6 @@ HRESULT CSampleCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     _fPasswordValidated = false;
     _fOtpStep = false;
     _fRegistrationShown = false;
-    _currentSecret.clear();
 
     GUID guidProvider;
     pcpUser->GetProviderID(&guidProvider);
@@ -632,6 +631,239 @@ BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
     return FALSE;
 }
 
+// GetSerialization method - handles credential serialization with 2FA flow
+HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+    _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs,
+    _Outptr_result_maybenull_ PWSTR* ppwszOptionalStatusText,
+    _Out_ CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
+{
+    OutputDebugStringW(L"[2FA-DEBUG] GetSerialization called\n");
+    ApplicationLogger::GetInstance().LogDebug(L"GetSerialization called - starting authentication flow", L"CSampleCredential");
+
+    HRESULT hr = E_UNEXPECTED;
+    *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+    *ppwszOptionalStatusText = nullptr;
+    *pcpsiOptionalStatusIcon = CPSI_NONE;
+    ZeroMemory(pcpcs, sizeof(*pcpcs));
+
+    // Check if 2FA is required for this user
+    bool is2FARequired = Is2FARequiredForUser();
+    std::wstring req2FAMsg = L"[2FA-DEBUG] 2FA Required: " + std::wstring(is2FARequired ? L"YES" : L"NO") + L"\n";
+    OutputDebugStringW(req2FAMsg.c_str());
+
+    if (!is2FARequired)
+    {
+        // 2FA is disabled, proceed with standard Windows authentication
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"2FA disabled, proceeding with standard auth");
+        ApplicationLogger::GetInstance().LogInfo(L"2FA disabled - proceeding with standard authentication", L"CSampleCredential");
+        OutputDebugStringW(L"[2FA-DEBUG] 2FA disabled - using standard auth\n");
+
+        // Validate password first
+        if (!ValidatePassword(_rgFieldStrings[SFI_PASSWORD]))
+        {
+            // Invalid password
+            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+            hr = SHStrDupW(L"Invalid password", ppwszOptionalStatusText);
+            *pcpsiOptionalStatusIcon = CPSI_ERROR;
+            CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"Invalid password (2FA disabled)");
+            return hr;
+        }
+
+        // Password is valid, complete authentication without OTP
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Password validated, completing login (2FA disabled)");
+    }
+    else
+    {
+        // 2FA is required, follow the multi-factor flow
+        OutputDebugStringW(L"[2FA-DEBUG] 2FA required - starting multi-factor flow\n");
+        ApplicationLogger::GetInstance().LogInfo(L"2FA required - starting multi-factor authentication flow", L"CSampleCredential");
+
+        std::wstring pwdValidatedMsg = L"[2FA-DEBUG] Password already validated: " + std::wstring(_fPasswordValidated ? L"YES" : L"NO") + L"\n";
+        OutputDebugStringW(pwdValidatedMsg.c_str());
+
+        if (!_fPasswordValidated)
+        {
+            // Step 1: Validate password
+            OutputDebugStringW(L"[2FA-DEBUG] Step 1: Validating password\n");
+
+            if (ValidatePassword(_rgFieldStrings[SFI_PASSWORD]))
+            {
+                _fPasswordValidated = true;
+                OutputDebugStringW(L"[2FA-DEBUG] Password validation successful\n");
+
+                // Step 2: Check if user is registered for 2FA
+                bool isRegistered = CredentialUtilityManager::GetInstance().IsUserRegisteredFor2FA(_pszQualifiedUserName ? _pszQualifiedUserName : L"");
+                std::wstring regMsg = L"[2FA-DEBUG] User registered: " + std::wstring(isRegistered ? L"YES" : L"NO") + L"\n";
+                OutputDebugStringW(regMsg.c_str());
+
+                if (!isRegistered)
+                {
+                    // Show 2FA setup dialog automatically for non-enrolled users
+                    OutputDebugStringW(L"[2FA-DEBUG] *** User not registered - about to show 2FA setup dialog ***\n");
+                    ApplicationLogger::GetInstance().LogInfo(L"User not registered - showing 2FA setup dialog", L"CSampleCredential");
+
+                    OutputDebugStringW(L"[2FA-DEBUG] *** Calling ShowRegistrationFallback now ***\n");
+                    BOOL dialogResult = CredentialUIManager::GetInstance().ShowRegistrationFallback(_hwndParent, _pszQualifiedUserName ? _pszQualifiedUserName : L"");
+                    std::wstring dialogResultMsg = L"[2FA-DEBUG] *** ShowRegistrationFallback returned: " + std::wstring(dialogResult ? L"TRUE" : L"FALSE") + L" ***\n";
+                    OutputDebugStringW(dialogResultMsg.c_str());
+
+                    if (!dialogResult) {
+                        // User cancelled the setup dialog - deny login
+                        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+                        hr = SHStrDupW(L"2FA setup cancelled", ppwszOptionalStatusText);
+                        *pcpsiOptionalStatusIcon = CPSI_ERROR;
+                        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"User cancelled 2FA setup dialog");
+                        return hr;
+                    }
+
+                    // User accepted the setup - set post-login 2FA flag
+                    SetPostLogin2FARequired();
+
+                    // Mark as pending registration (so they won't be asked again this session)
+                    CredentialUtilityManager::GetInstance().MarkUserAsRegistered(_pszQualifiedUserName ? _pszQualifiedUserName : L"");
+
+                    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Password valid, 2FA setup accepted, deferred to post-login");
+                    // Continue to credential serialization below
+                }
+                else
+                {
+                    // User already registered - require OTP before login
+                    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Password valid, user already registered - proceeding to OTP step");
+                    OutputDebugStringW(L"[2FA-DEBUG] User already registered - switching to OTP step\n");
+
+                    hr = SwitchToOtpStep();
+                    if (SUCCEEDED(hr))
+                    {
+                        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+                        hr = S_OK;
+                    }
+                    return hr;
+                }
+            }
+            else
+            {
+                // Invalid password
+                *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+                hr = SHStrDupW(L"Invalid password", ppwszOptionalStatusText);
+                *pcpsiOptionalStatusIcon = CPSI_ERROR;
+                CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"Invalid password");
+                OutputDebugStringW(L"[2FA-DEBUG] Password validation failed\n");
+                return hr;
+            }
+        }
+        else
+        {
+            // Step 3: Validate OTP (for already registered users in OTP step)
+            OutputDebugStringW(L"[2FA-DEBUG] Step 3: Validating OTP\n");
+
+            if (!ValidateOtpCode(_rgFieldStrings[SFI_OTP_CODE]))
+            {
+                // Invalid OTP
+                *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+                hr = SHStrDupW(L"Invalid verification code", ppwszOptionalStatusText);
+                *pcpsiOptionalStatusIcon = CPSI_ERROR;
+                OutputDebugStringW(L"[2FA-DEBUG] OTP validation failed\n");
+                return hr;
+            }
+
+            // OTP is valid, proceed with actual credential serialization
+            CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Both password and OTP validated, completing login");
+            OutputDebugStringW(L"[2FA-DEBUG] Both password and OTP validated - completing login\n");
+        }
+    }
+
+    // Complete credential serialization for all paths
+    OutputDebugStringW(L"[2FA-DEBUG] Proceeding with credential serialization\n");
+
+    if (_fIsLocalUser)
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] Local user - using Kerberos authentication\n");
+
+        PWSTR pwzProtectedPassword;
+        hr = ProtectIfNecessaryAndCopyPassword(_rgFieldStrings[SFI_PASSWORD], _cpus, &pwzProtectedPassword);
+        if (SUCCEEDED(hr))
+        {
+            PWSTR pszDomain;
+            PWSTR pszUsername;
+            hr = SplitDomainAndUsername(_pszQualifiedUserName, &pszDomain, &pszUsername);
+            if (SUCCEEDED(hr))
+            {
+                KERB_INTERACTIVE_UNLOCK_LOGON kiul;
+                hr = KerbInteractiveUnlockLogonInit(pszDomain, pszUsername, pwzProtectedPassword, _cpus, &kiul);
+                if (SUCCEEDED(hr))
+                {
+                    hr = KerbInteractiveUnlockLogonPack(kiul, &pcpcs->rgbSerialization, &pcpcs->cbSerialization);
+                    if (SUCCEEDED(hr))
+                    {
+                        ULONG ulAuthPackage;
+                        hr = RetrieveNegotiateAuthPackage(&ulAuthPackage);
+                        if (SUCCEEDED(hr))
+                        {
+                            pcpcs->ulAuthenticationPackage = ulAuthPackage;
+                            pcpcs->clsidCredentialProvider = CLSID_CSample;
+                            *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
+                            OutputDebugStringW(L"[2FA-DEBUG] Kerberos authentication completed successfully\n");
+                        }
+                    }
+                }
+                CoTaskMemFree(pszDomain);
+                CoTaskMemFree(pszUsername);
+            }
+            CoTaskMemFree(pwzProtectedPassword);
+        }
+    }
+    else
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] Domain user - using credential packing\n");
+
+        DWORD dwAuthFlags = CRED_PACK_PROTECTED_CREDENTIALS | CRED_PACK_ID_PROVIDER_CREDENTIALS;
+
+        if (!CredPackAuthenticationBuffer(dwAuthFlags, _pszQualifiedUserName, const_cast<PWSTR>(_rgFieldStrings[SFI_PASSWORD]), nullptr, &pcpcs->cbSerialization) &&
+            (GetLastError() == ERROR_INSUFFICIENT_BUFFER))
+        {
+            pcpcs->rgbSerialization = static_cast<byte*>(CoTaskMemAlloc(pcpcs->cbSerialization));
+            if (pcpcs->rgbSerialization != nullptr)
+            {
+                hr = S_OK;
+
+                if (CredPackAuthenticationBuffer(dwAuthFlags, _pszQualifiedUserName, const_cast<PWSTR>(_rgFieldStrings[SFI_PASSWORD]), pcpcs->rgbSerialization, &pcpcs->cbSerialization))
+                {
+                    ULONG ulAuthPackage;
+                    hr = RetrieveNegotiateAuthPackage(&ulAuthPackage);
+                    if (SUCCEEDED(hr))
+                    {
+                        pcpcs->ulAuthenticationPackage = ulAuthPackage;
+                        pcpcs->clsidCredentialProvider = CLSID_CSample;
+                        *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
+                        OutputDebugStringW(L"[2FA-DEBUG] Credential packing completed successfully\n");
+                    }
+                }
+                else
+                {
+                    hr = HRESULT_FROM_WIN32(GetLastError());
+                    if (SUCCEEDED(hr))
+                    {
+                        hr = E_FAIL;
+                    }
+                }
+
+                if (FAILED(hr))
+                {
+                    CoTaskMemFree(pcpcs->rgbSerialization);
+                }
+            }
+            else
+            {
+                hr = E_OUTOFMEMORY;
+            }
+        }
+    }
+
+    std::wstring finalResult = L"[2FA-DEBUG] Final result: " + std::to_wstring(hr) + L"\n";
+    OutputDebugStringW(finalResult.c_str());
+
+    return hr;
+}
 
 // Helper method to check if 2FA is required for current user
 bool CSampleCredential::Is2FARequiredForUser()
