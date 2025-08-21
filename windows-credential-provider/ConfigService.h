@@ -38,6 +38,12 @@ struct TwoFAConfig {
         DWORD max_cached_codes = 50;
     } offline;
 
+    // Security settings
+    struct {
+        DWORD max_failed_attempts = 3;
+        DWORD lockout_duration_minutes = 30;
+    } security;
+
     // Logging configuration
     struct {
         std::wstring level = L"info"; // "debug", "info", "warn", "error"

@@ -125,6 +125,10 @@ bool ConfigService::LoadFromRegistry() {
     ReadRegistryValue(hKey, L"MachineClientSecret", config_.machine.client_secret, L"");
     ReadRegistryValue(hKey, L"MachineHeartbeatIntervalMinutes", config_.machine.heartbeat_interval_minutes, 15);
 
+    // Load security settings
+    ReadRegistryValue(hKey, L"SecurityMaxFailedAttempts", config_.security.max_failed_attempts, 3);
+    ReadRegistryValue(hKey, L"SecurityLockoutDurationMinutes", config_.security.lockout_duration_minutes, 30);
+
     RegCloseKey(hKey);
     return true;
 }
@@ -172,6 +176,10 @@ bool ConfigService::SaveToRegistry() {
     WriteRegistryValue(hKey, L"MachineHostname", config_.machine.hostname);
     WriteRegistryValue(hKey, L"MachineClientSecret", config_.machine.client_secret);
     WriteRegistryValue(hKey, L"MachineHeartbeatIntervalMinutes", config_.machine.heartbeat_interval_minutes);
+
+    // Save security settings
+    WriteRegistryValue(hKey, L"SecurityMaxFailedAttempts", config_.security.max_failed_attempts);
+    WriteRegistryValue(hKey, L"SecurityLockoutDurationMinutes", config_.security.lockout_duration_minutes);
 
     RegCloseKey(hKey);
     return true;
@@ -371,7 +379,7 @@ void ConfigService::UpdateServerConfig(const std::wstring& enforcement, int cach
         
         // Update cache settings  
         if (cacheHours > 0) {
-            config_.cache.duration_hours = cacheHours;
+            config_.offline.cache_duration_hours = cacheHours;
         }
         
         // Update security settings
