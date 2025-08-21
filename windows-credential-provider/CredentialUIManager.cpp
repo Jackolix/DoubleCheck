@@ -342,7 +342,7 @@ INT_PTR CALLBACK CredentialUIManager::Setup2FADialogProc(HWND hDlg, UINT message
             }
             break;
 
-        case IDC_SKIP_BUTTON:
+        case IDC_SKIP_DEBUG:
             if (HIWORD(wParam) == BN_CLICKED)
             {
                 OutputDebugStringW(L"[2FA-DEBUG] Skip button clicked\n");
@@ -475,7 +475,7 @@ INT_PTR CALLBACK CredentialUIManager::QRRegistrationDialogProc(HWND hDlg, UINT m
     case WM_COMMAND:
         switch (LOWORD(wParam))
         {
-        case IDC_VERIFY_BUTTON:
+        case IDC_QR_VERIFY_BUTTON:
             if (HIWORD(wParam) == BN_CLICKED)
             {
                 pDialogData = (decltype(pDialogData))GetWindowLongPtr(hDlg, DWLP_USER);
@@ -492,7 +492,7 @@ INT_PTR CALLBACK CredentialUIManager::QRRegistrationDialogProc(HWND hDlg, UINT m
                 TOTPVerificationRequest verifyRequest;
                 verifyRequest.username = pDialogData->username;
                 verifyRequest.domain = pDialogData->domain;
-                verifyRequest.totp_code = szCode;
+                verifyRequest.otp_code = szCode;
 
                 TOTPRegistrationResponse verifyResponse;
                 if (NetworkService::GetInstance().VerifyTOTP(verifyRequest, verifyResponse) && verifyResponse.success) {

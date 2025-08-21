@@ -164,11 +164,8 @@ bool CredentialUtilityManager::Initialize2FAConfig()
     try {
         ConfigService& config = ConfigService::GetInstance();
         
-        // Check if 2FA is enabled
-        if (!config.Is2FAEnabled()) {
-            OutputDebugStringW(L"[2FA-DEBUG] 2FA is disabled in configuration\n");
-            return false;
-        }
+        // 2FA configuration loaded successfully
+        OutputDebugStringW(L"[2FA-DEBUG] 2FA configuration loaded successfully\n");
         
         OutputDebugStringW(L"[2FA-DEBUG] 2FA configuration initialized successfully\n");
         return true;
@@ -186,7 +183,7 @@ bool CredentialUtilityManager::Is2FARequiredForUser(const std::wstring& qualifie
     }
     
     ConfigService& config = ConfigService::GetInstance();
-    return config.Is2FAEnabled();
+    return config.Is2FARequired(qualifiedUsername, L"");
 }
 
 bool CredentialUtilityManager::TryAutoRegistration(const std::wstring& qualifiedUsername)
@@ -208,14 +205,15 @@ bool CredentialUtilityManager::TryAutoRegistration(const std::wstring& qualified
         if (config.GetClientSecret().empty()) {
             OutputDebugStringW(L"[2FA-DEBUG] No client secret - attempting auto-registration\n");
             
-            ClientRegistrationRequest request;
-            request.username = username;
-            request.domain = domain;
-            request.machine_name = L"DESKTOP-TEST";
+            MachineRegistrationRequest request;
+            request.hostname = L"DESKTOP-TEST";
             request.os_version = L"Windows 11";
+            request.ip_address = L"192.168.1.100";
+            request.credential_provider_version = L"1.0.0";
+            request.machine_guid = config.GetMachineGUID();
             
-            ClientRegistrationResponse response;
-            if (NetworkService::GetInstance().RegisterClient(request, response) && response.success) {
+            MachineRegistrationResponse response;
+            if (NetworkService::GetInstance().RegisterMachine(request, response) && response.success) {
                 OutputDebugStringW(L"[2FA-DEBUG] Auto-registration successful\n");
                 
                 if (config.SetClientSecret(response.client_secret)) {
