@@ -122,6 +122,7 @@ bool ConfigService::LoadFromRegistry() {
     // Load machine settings
     ReadRegistryValue(hKey, L"MachineGuid", config_.machine.guid, L"");
     ReadRegistryValue(hKey, L"MachineHostname", config_.machine.hostname, L"");
+    ReadRegistryValue(hKey, L"MachineClientSecret", config_.machine.client_secret, L"");
     ReadRegistryValue(hKey, L"MachineHeartbeatIntervalMinutes", config_.machine.heartbeat_interval_minutes, 15);
 
     RegCloseKey(hKey);
@@ -169,6 +170,7 @@ bool ConfigService::SaveToRegistry() {
     // Save machine settings
     WriteRegistryValue(hKey, L"MachineGuid", config_.machine.guid);
     WriteRegistryValue(hKey, L"MachineHostname", config_.machine.hostname);
+    WriteRegistryValue(hKey, L"MachineClientSecret", config_.machine.client_secret);
     WriteRegistryValue(hKey, L"MachineHeartbeatIntervalMinutes", config_.machine.heartbeat_interval_minutes);
 
     RegCloseKey(hKey);
@@ -332,18 +334,71 @@ std::wstring ConfigService::GetMachineGUID() const {
 }
 
 std::wstring ConfigService::GetClientSecret() const {
-    // For now, return empty to indicate machine is not registered
-    // In a real implementation, this would read from secure storage
-    // after successful machine registration via the backend API
-    
-    // TODO: Temporary hardcoded secret for testing WebSocket connection
-    // This should be replaced with proper SecretStorage integration
-    std::wstring machineGuid = GetMachineGUID();
-    if (machineGuid == L"test-machine-123") {
-        return L"cs_d70b99a8a5a720f952f9881328117992704b8d97d70489045858c03146e6d6ae";
+    return config_.machine.client_secret;
+}
+
+bool ConfigService::SetClientSecret(const std::wstring& clientSecret) {
+    try {
+        config_.machine.client_secret = clientSecret;
+        
+        // Save the updated configuration to registry
+        if (SaveToRegistry()) {
+            ApplicationLogger::GetInstance().LogInfo(L"Client secret saved successfully", L"ConfigService");
+            OutputDebugStringW(L"[2FA-DEBUG] Client secret saved to registry\n");
+            return true;
+        } else {
+            ApplicationLogger::GetInstance().LogError(L"Failed to save client secret to registry", L"ConfigService");
+            OutputDebugStringW(L"[2FA-DEBUG] Failed to save client secret to registry\n");
+            return false;
+        }
     }
-    
-    return L"";
+    catch (...) {
+        ApplicationLogger::GetInstance().LogError(L"Exception while saving client secret", L"ConfigService");
+        OutputDebugStringW(L"[2FA-DEBUG] Exception while saving client secret\n");
+        return false;
+    }
+}
+
+void ConfigService::UpdateServerConfig(const std::wstring& enforcement, int cacheHours, int maxAttempts, int lockoutMinutes) {
+    try {
+        // Update 2FA enforcement
+        if (enforcement == L"all_users") {
+            config_.twofa.enabled = true;
+        } else if (enforcement == L"disabled") {
+            config_.twofa.enabled = false;
+        }
+        // Note: Could add more enforcement modes like "specific_users", "groups", etc.
+        
+        // Update cache settings  
+        if (cacheHours > 0) {
+            config_.cache.duration_hours = cacheHours;
+        }
+        
+        // Update security settings
+        if (maxAttempts > 0) {
+            config_.security.max_failed_attempts = maxAttempts;
+        }
+        if (lockoutMinutes > 0) {
+            config_.security.lockout_duration_minutes = lockoutMinutes;
+        }
+        
+        // Save updated config to registry
+        SaveToRegistry();
+        
+        ApplicationLogger::GetInstance().LogInfo(
+            L"Server config updated - enforcement: " + enforcement + 
+            L", cache: " + std::to_wstring(cacheHours) + L"h" +
+            L", max_attempts: " + std::to_wstring(maxAttempts) +
+            L", lockout: " + std::to_wstring(lockoutMinutes) + L"min",
+            L"ConfigService"
+        );
+        
+        OutputDebugStringW(L"[2FA-DEBUG] Server config applied to local settings\n");
+    }
+    catch (...) {
+        ApplicationLogger::GetInstance().LogError(L"Exception while updating server config", L"ConfigService");
+        OutputDebugStringW(L"[2FA-DEBUG] Exception while updating server config\n");
+    }
 }
 
 

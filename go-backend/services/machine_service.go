@@ -504,6 +504,11 @@ func (ms *MachineService) getDefaultConfig() (map[string]interface{}, error) {
 	}, nil
 }
 
+// GetDefaultConfig is a public wrapper for getDefaultConfig
+func (ms *MachineService) GetDefaultConfig() (map[string]interface{}, error) {
+	return ms.getDefaultConfig()
+}
+
 func (ms *MachineService) logRegistrationAttempt(machineID uuid.UUID, attemptType string, success bool, ipAddress *string, method string) error {
 	attempt := models.AuthAttempt{
 		ID:          uuid.New(),

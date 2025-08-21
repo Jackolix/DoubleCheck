@@ -35,10 +35,6 @@ func main() {
 	machineService := services.NewMachineService()
 	authService := services.NewAuthService()
 
-	// Initialize WebSocket hub
-	hub := newHub()
-	SetGlobalHub(hub)
-	go hub.run()
 
 	// Create router
 	r := mux.NewRouter()
@@ -46,16 +42,13 @@ func main() {
 	// API routes
 	api := r.PathPrefix("/api/v1").Subrouter()
 
-	// WebSocket endpoints
-	api.HandleFunc("/ws/client", func(w http.ResponseWriter, r *http.Request) {
-		wsClientHandler(hub, w, r)
-	}).Methods("GET")
 
 	// Machine registration endpoints
 	api.HandleFunc("/machines/register/auto", handleMachineRegisterAuto(machineService)).Methods("POST")
 	api.HandleFunc("/machines/register/deploy-token", handleMachineRegisterDeployToken(machineService)).Methods("POST")
 	api.HandleFunc("/machines/register/manual-token", handleMachineRegisterManualToken(machineService)).Methods("POST")
 	api.HandleFunc("/machines/heartbeat", handleMachineHeartbeat(machineService)).Methods("POST")
+	api.HandleFunc("/machines/config", handleMachineConfig(machineService)).Methods("POST")
 
 	// Authentication endpoints
 	api.HandleFunc("/auth/user/status", handleUserStatus(authService)).Methods("POST")
@@ -85,13 +78,12 @@ func main() {
 	port := getEnvOrDefault("PORT", "8080")
 	fmt.Printf("Starting Enhanced 2FA Go Backend Server on :%s\n", port)
 	fmt.Println("Available endpoints:")
-	fmt.Println("  WebSocket:")
-	fmt.Println("    GET  /api/v1/ws/client")
 	fmt.Println("  Machine Registration:")
 	fmt.Println("    POST /api/v1/machines/register/auto")
 	fmt.Println("    POST /api/v1/machines/register/deploy-token")
 	fmt.Println("    POST /api/v1/machines/register/manual-token")
 	fmt.Println("    POST /api/v1/machines/heartbeat")
+	fmt.Println("    POST /api/v1/machines/config")
 	fmt.Println("  Authentication:")
 	fmt.Println("    POST /api/v1/auth/user/status")
 	fmt.Println("    POST /api/v1/auth/user/setup-totp")
@@ -482,6 +474,31 @@ func handleLegacyTOTPVerify(authService *services.AuthService) http.HandlerFunc 
 	}
 }
 
+func handleMachineConfig(machineService *services.MachineService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		machine := r.Context().Value("machine").(*models.Machine)
+
+		log.Printf("Config request from machine %s (%s)", machine.Hostname, machine.MachineGUID)
+
+		// Get default configuration (same as registration)
+		config, err := machineService.GetDefaultConfig()
+		if err != nil {
+			log.Printf("Error getting default config: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		response := map[string]interface{}{
+			"success":       true,
+			"server_config": config,
+			"server_time":   time.Now().UTC().Format(time.RFC3339),
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
 func handleHealth(w http.ResponseWriter, r *http.Request) {
 	// Check database health
 	if err := database.CheckDatabaseHealth(); err != nil {
@@ -547,12 +564,11 @@ func loggingMiddleware(next http.Handler) http.Handler {
 func authMiddleware(machineService *services.MachineService) mux.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Skip auth for registration endpoints, health check, debug, and websocket
+			// Skip auth for registration endpoints, health check, debug
 			if strings.Contains(r.URL.Path, "/register") || 
 			   strings.Contains(r.URL.Path, "/health") ||
 			   strings.Contains(r.URL.Path, "/debug/") ||
-			   strings.Contains(r.URL.Path, "/totp/") ||
-			   strings.Contains(r.URL.Path, "/ws/") {
+			   strings.Contains(r.URL.Path, "/totp/") {
 				next.ServeHTTP(w, r)
 				return
 			}

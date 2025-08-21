@@ -156,7 +156,7 @@ bool NetworkService::RegisterMachine(const MachineRegistrationRequest& request, 
     std::wstring jsonRequest = CreateJsonFromMachineRequest(request);
     std::wstring jsonResponse;
     
-    std::wstring path = serverPath_ + L"/auth/machine/register";
+    std::wstring path = serverPath_ + L"/machines/register/auto";
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
         return ParseMachineResponse(jsonResponse, response);
     } else {
@@ -177,7 +177,7 @@ bool NetworkService::SendHeartbeat(const std::wstring& machineGuid, const std::w
                               L"\",\"status\":\"" + status + L"\"}";
     std::wstring jsonResponse;
     
-    std::wstring path = serverPath_ + L"/auth/machine/heartbeat";
+    std::wstring path = serverPath_ + L"/machines/heartbeat";
     return SendHttpRequest(path, jsonRequest, jsonResponse);
 }
 
@@ -267,6 +267,32 @@ bool NetworkService::CheckServerHealth() {
 
     WinHttpCloseHandle(hRequest);
     return success;
+}
+
+bool NetworkService::FetchServerConfig(MachineRegistrationResponse& config) {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::FetchServerConfig\n");
+    
+    if (!initialized_ && !Initialize()) {
+        return false;
+    }
+
+    std::wstring jsonResponse;
+    std::wstring path = serverPath_ + L"/machines/config";
+    
+    // Send empty POST request (machine auth handled by middleware)
+    if (SendHttpRequest(path, L"{}", jsonResponse)) {
+        // Parse as if it's a registration response (same config format)
+        MachineRegistrationResponse tempResponse;
+        if (ParseMachineResponse(jsonResponse, tempResponse)) {
+            // Copy the server config
+            config.server_config = tempResponse.server_config;
+            OutputDebugStringW(L"[2FA-DEBUG] Server config fetched successfully\n");
+            return true;
+        }
+    }
+    
+    OutputDebugStringW(L"[2FA-DEBUG] Failed to fetch server config\n");
+    return false;
 }
 
 bool NetworkService::SendHttpRequest(const std::wstring& path, const std::wstring& jsonData, std::wstring& response) {
@@ -406,10 +432,59 @@ bool NetworkService::ParseMachineResponse(const std::wstring& jsonResponse, Mach
     if (jsonResponse.find(L"\"success\":true") != std::wstring::npos) {
         response.success = true;
         response.message = L"Machine registered successfully";
+        
+        // Extract client_secret
+        size_t secretStart = jsonResponse.find(L"\"client_secret\":\"");
+        if (secretStart != std::wstring::npos) {
+            secretStart += 17; // Length of "client_secret":""
+            size_t secretEnd = jsonResponse.find(L"\"", secretStart);
+            if (secretEnd != std::wstring::npos) {
+                response.client_secret = jsonResponse.substr(secretStart, secretEnd - secretStart);
+                OutputDebugStringW((L"[2FA-DEBUG] Extracted client secret (length: " + std::to_wstring(response.client_secret.length()) + L")\n").c_str());
+            }
+        }
+        
+        // Extract machine_id
+        size_t idStart = jsonResponse.find(L"\"machine_id\":\"");
+        if (idStart != std::wstring::npos) {
+            idStart += 14; // Length of "machine_id":""
+            size_t idEnd = jsonResponse.find(L"\"", idStart);
+            if (idEnd != std::wstring::npos) {
+                response.machine_id = jsonResponse.substr(idStart, idEnd - idStart);
+            }
+        }
+        
+        // Extract server_config if present
+        size_t configStart = jsonResponse.find(L"\"server_config\":");
+        if (configStart != std::wstring::npos) {
+            ParseServerConfig(jsonResponse, configStart, response);
+        }
+        
         return true;
     } else {
         response.success = false;
         response.message = L"Machine registration failed";
+        
+        // Extract error if present
+        size_t errorStart = jsonResponse.find(L"\"error\":\"");
+        if (errorStart != std::wstring::npos) {
+            errorStart += 9; // Length of "error":""
+            size_t errorEnd = jsonResponse.find(L"\"", errorStart);
+            if (errorEnd != std::wstring::npos) {
+                response.error = jsonResponse.substr(errorStart, errorEnd - errorStart);
+            }
+        }
+        
+        // Extract message if present
+        size_t messageStart = jsonResponse.find(L"\"message\":\"");
+        if (messageStart != std::wstring::npos) {
+            messageStart += 11; // Length of "message":""
+            size_t messageEnd = jsonResponse.find(L"\"", messageStart);
+            if (messageEnd != std::wstring::npos) {
+                response.message = jsonResponse.substr(messageStart, messageEnd - messageStart);
+            }
+        }
+        
         return false;
     }
 }
@@ -469,6 +544,61 @@ bool NetworkService::ParseTOTPResponse(const std::wstring& jsonResponse, TOTPReg
         }
         return false;
     }
+}
+
+void NetworkService::ParseServerConfig(const std::wstring& jsonResponse, size_t configStart, MachineRegistrationResponse& response) {
+    OutputDebugStringW(L"[2FA-DEBUG] Parsing server config from registration response\n");
+    
+    // Simple JSON parsing for server_config object
+    size_t configObjectStart = jsonResponse.find(L"{", configStart);
+    if (configObjectStart == std::wstring::npos) return;
+    
+    // Extract 2fa_enforcement
+    size_t enforcementStart = jsonResponse.find(L"\"2fa_enforcement\":\"", configObjectStart);
+    if (enforcementStart != std::wstring::npos) {
+        enforcementStart += 19; // Length of "2fa_enforcement":""
+        size_t enforcementEnd = jsonResponse.find(L"\"", enforcementStart);
+        if (enforcementEnd != std::wstring::npos) {
+            response.server_config.twofa_enforcement = jsonResponse.substr(enforcementStart, enforcementEnd - enforcementStart);
+        }
+    }
+    
+    // Extract offline_cache_hours
+    size_t cacheStart = jsonResponse.find(L"\"offline_cache_hours\":", configObjectStart);
+    if (cacheStart != std::wstring::npos) {
+        cacheStart += 22; // Length of "offline_cache_hours":
+        size_t cacheEnd = jsonResponse.find_first_of(L",}", cacheStart);
+        if (cacheEnd != std::wstring::npos) {
+            std::wstring cacheStr = jsonResponse.substr(cacheStart, cacheEnd - cacheStart);
+            response.server_config.offline_cache_hours = _wtoi(cacheStr.c_str());
+        }
+    }
+    
+    // Extract max_otp_attempts
+    size_t attemptsStart = jsonResponse.find(L"\"max_otp_attempts\":", configObjectStart);
+    if (attemptsStart != std::wstring::npos) {
+        attemptsStart += 19; // Length of "max_otp_attempts":
+        size_t attemptsEnd = jsonResponse.find_first_of(L",}", attemptsStart);
+        if (attemptsEnd != std::wstring::npos) {
+            std::wstring attemptsStr = jsonResponse.substr(attemptsStart, attemptsEnd - attemptsStart);
+            response.server_config.max_otp_attempts = _wtoi(attemptsStr.c_str());
+        }
+    }
+    
+    // Extract lockout_duration_minutes
+    size_t lockoutStart = jsonResponse.find(L"\"lockout_duration_minutes\":", configObjectStart);
+    if (lockoutStart != std::wstring::npos) {
+        lockoutStart += 27; // Length of "lockout_duration_minutes":
+        size_t lockoutEnd = jsonResponse.find_first_of(L",}", lockoutStart);
+        if (lockoutEnd != std::wstring::npos) {
+            std::wstring lockoutStr = jsonResponse.substr(lockoutStart, lockoutEnd - lockoutStart);
+            response.server_config.lockout_duration_minutes = _wtoi(lockoutStr.c_str());
+        }
+    }
+    
+    OutputDebugStringW((L"[2FA-DEBUG] Server config parsed - enforcement: " + response.server_config.twofa_enforcement + 
+                       L", cache_hours: " + std::to_wstring(response.server_config.offline_cache_hours) + 
+                       L", max_attempts: " + std::to_wstring(response.server_config.max_otp_attempts) + L"\n").c_str());
 }
 
 std::wstring NetworkService::GetMachineGuid() {

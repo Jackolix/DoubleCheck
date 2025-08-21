@@ -58,6 +58,7 @@ struct TwoFAConfig {
     struct {
         std::wstring guid = L"";
         std::wstring hostname = L"";
+        std::wstring client_secret = L"";
         DWORD heartbeat_interval_minutes = 15;
     } machine;
 };
@@ -90,6 +91,10 @@ public:
     // Get machine identification data
     std::wstring GetMachineGUID() const;
     std::wstring GetClientSecret() const;
+    
+    // Set machine identification data
+    bool SetClientSecret(const std::wstring& clientSecret);
+    void UpdateServerConfig(const std::wstring& enforcement, int cacheHours, int maxAttempts, int lockoutMinutes);
 
     void WriteToLogFile(const std::wstring& message) const;
     void EnsureLogDirectoryExists() const;

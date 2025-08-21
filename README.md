@@ -4,7 +4,7 @@
 1. [Architecture Overview](#architecture-overview)
 2. [Technology Stack](#technology-stack)
 3. [System Components](#system-components)
-4. [WebSocket Real-Time Communication](#websocket-real-time-communication)
+4. [REST API Communication](#rest-api-communication)
 5. [Database Design](#database-design)
 6. [API Design](#api-design)
 7. [Configuration Management](#configuration-management)
@@ -445,129 +445,100 @@ logging:
 </project>
 ```
 
-## WebSocket Real-Time Communication
+## REST API Communication
 
-The system now includes WebSocket support for real-time communication between the backend server and Windows credential provider clients.
+The system uses a simple and efficient REST API for communication between the Windows credential provider and the Go backend server.
 
 ### **Features**
-- **Instant Policy Updates**: Changes to 2FA policies are immediately pushed to all connected clients
-- **Real-Time Account Locks**: Users are notified immediately when accounts are locked across all sessions
-- **Live Configuration Updates**: Server configuration changes applied without client restart
-- **Security Event Broadcasting**: Critical security events are broadcast to all clients instantly
+- **Simple HTTP Requests**: Standard POST/GET requests for all operations
+- **Stateless**: No persistent connections - perfect for credential providers that only run during login
+- **Reliable**: Built-in HTTP error handling and timeouts
+- **Fast**: Quick request/response for authentication operations
 
 ### **Architecture**
 
 ```
-┌─────────────────┐    WebSocket     ┌─────────────────┐
+┌─────────────────┐    HTTP/HTTPS    ┌─────────────────┐
 │ Windows Client  │◄────────────────►│  Go Backend     │
 │                 │                  │                 │
-│ ┌─────────────┐ │   Heartbeat      │ ┌─────────────┐ │
-│ │ WebSocket   │ │   Every 30s      │ │    Hub      │ │
-│ │ Service     │ │◄────────────────►│ │ Manager     │ │
+│ ┌─────────────┐ │   POST Request   │ ┌─────────────┐ │
+│ │ Network     │ │   JSON Payload   │ │ HTTP        │ │
+│ │ Service     │ │◄────────────────►│ │ Handlers    │ │
 │ └─────────────┘ │                  │ └─────────────┘ │
-│                 │   Policy Update  │                 │
-│ ┌─────────────┐ │   Account Lock   │ ┌─────────────┐ │
-│ │ Credential  │ │   Config Change  │ │ Message     │ │
-│ │ Provider    │ │   Security Event │ │ Router      │ │
-│ └─────────────┘ │◄────────────────►│ └─────────────┘ │
+│                 │   JSON Response  │                 │
+│ ┌─────────────┐ │                  │ ┌─────────────┐ │
+│ │ Credential  │ │                  │ │ Auth        │ │
+│ │ Provider    │ │                  │ │ Service     │ │
+│ └─────────────┘ │                  │ └─────────────┘ │
 └─────────────────┘                  └─────────────────┘
 ```
 
-### **Connection Management**
-- **Persistent Connections**: WebSocket connections maintained throughout client lifetime
-- **Automatic Reconnection**: Exponential backoff with maximum 5 retry attempts
-- **Authentication**: Uses same Bearer token system as HTTP API
-- **Health Monitoring**: Heartbeat messages every 30 seconds
+### **Key Endpoints**
 
-### **Message Types**
+#### **Authentication**
+- `POST /api/v1/auth/validate` - Validate user credentials and OTP
+- `POST /api/v1/auth/user/status` - Check if user needs 2FA setup
+- `POST /api/v1/auth/user/setup-totp` - Setup TOTP for user
+- `POST /api/v1/auth/user/verify-totp-setup` - Verify TOTP setup
 
-#### **1. Heartbeat (Client → Server)**
+#### **Machine Management**  
+- `POST /api/v1/machines/register/auto` - Register new machine
+- `POST /api/v1/machines/heartbeat` - Send machine status
+- `GET /api/v1/health` - Server health check
+
+### **Example Request/Response**
+
+#### **Authentication Request**
 ```json
+POST /api/v1/auth/validate
 {
-  "type": "heartbeat",
-  "id": "msg-1234567890-1234",
-  "timestamp": "2024-01-15T10:30:00Z",
-  "data": {
-    "machine_guid": "12345678-1234-5678-9abc-123456789012",
-    "hostname": "CLIENT-PC",
-    "status": "active"
-  }
+  "machine_guid": "12345678-1234-5678-9abc-123456789012",
+  "username": "john.doe",
+  "domain": "COMPANY",
+  "otp_code": "123456",
+  "method_type": "totp",
+  "session_id": "session-123"
 }
 ```
 
-#### **2. Policy Update (Server → Client)**
+#### **Authentication Response**
 ```json
 {
-  "type": "policy_update", 
-  "timestamp": "2024-01-15T10:30:00Z",
-  "data": {
-    "require_totp": true,
-    "session_timeout": 3600,
-    "max_failed_logins": 3
-  }
+  "success": true,
+  "message": "Authentication successful",
+  "cache_duration_hours": 24,
+  "requires_registration": false
 }
 ```
 
-#### **3. Account Lock (Server → Client)**
-```json
-{
-  "type": "account_lock",
-  "timestamp": "2024-01-15T10:30:00Z", 
-  "data": {
-    "username": "john.doe@company.com",
-    "lock_duration_minutes": 15,
-    "reason": "Too many failed login attempts"
-  }
-}
-```
+### **Client Implementation**
 
-### **Implementation Details**
+The Windows credential provider uses the `NetworkService` class to handle all HTTP communication:
 
-#### **Server Side (Go)**
-- **WebSocket Endpoint**: `GET /api/v1/ws/client`
-- **Client Registry**: Hub maintains active connections by machine GUID
-- **Message Broadcasting**: Efficient routing to specific clients or all clients
-- **Integration**: Seamlessly works with existing HTTP authentication system
-
-#### **Client Side (Windows C++)**
-- **WebSocketService Class**: Manages connection lifecycle and message handling
-- **Thread-Safe Operations**: Separate threads for message processing and reconnection
-- **Event Handlers**: Callbacks for different message types (policy, lock, config, security)
-- **UI Integration**: Real-time updates to credential provider interface
-
-### **Security Features**
-- **Same Authentication**: WebSocket uses existing Bearer token + Machine GUID validation
-- **Message Validation**: JSON schema validation on all messages
-- **Connection Encryption**: Supports WSS (WebSocket Secure) for encrypted communication
-- **Audit Trail**: All WebSocket events logged for compliance
-
-### **Performance Benefits**
-- **Eliminates Polling**: Replaces 30-second HTTP polling with real-time push notifications
-- **Reduced Server Load**: Persistent connections reduce overhead compared to frequent HTTP requests
-- **Instant Updates**: Policy changes take effect immediately without waiting for next poll cycle
-- **Efficient Broadcasting**: Single message reaches all affected clients simultaneously
-
-### **Deployment Configuration**
-
-#### **Server Configuration**
-```go
-// Automatic WebSocket endpoint registration
-api.HandleFunc("/ws/client", func(w http.ResponseWriter, r *http.Request) {
-    wsClientHandler(hub, w, r)
-}).Methods("GET")
-```
-
-#### **Client Configuration** 
 ```cpp
-// WebSocket service initialization in credential provider
-wsService.SetServerEndpoint(host, port, "/api/v1/ws/client");
-wsService.SetAuthentication(machineGuid, clientSecret); 
-wsService.SetReconnectSettings(5, 30); // 5 retries, 30 seconds delay
+// Example usage in credential provider
+NetworkService& network = NetworkService::GetInstance();
+
+AuthRequest request;
+request.machine_guid = machineGuid;
+request.username = username;
+request.otp_code = otpCode;
+
+AuthResponse response;
+if (network.ValidateOTP(request, response)) {
+    if (response.success) {
+        // Authentication successful
+    }
+}
 ```
 
-For detailed implementation information, see:
-- [WebSocket Implementation Guide](docs/WEBSOCKET_IMPLEMENTATION.md)
-- [WebSocket Flow Diagrams](docs/WEBSOCKET_FLOW_DIAGRAMS.md)
+### **Benefits of REST API Approach**
+
+- **Simplicity**: No connection management, heartbeats, or reconnection logic
+- **Reliability**: HTTP has built-in error handling and retry mechanisms  
+- **Performance**: Faster for short-lived operations like credential validation
+- **Compatibility**: Works with any HTTP client/proxy setup
+- **Debugging**: Easy to test with standard HTTP tools like curl or Postman
 
 ## Database Design
 

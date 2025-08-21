@@ -75,6 +75,17 @@ struct MachineRegistrationResponse {
     bool success = false;
     std::wstring message;
     std::wstring machine_id;
+    std::wstring client_secret;
+    std::wstring error;
+    
+    // Server configuration
+    struct {
+        std::wstring twofa_enforcement = L"all_users";
+        int offline_cache_hours = 72;
+        int heartbeat_interval_minutes = 15;
+        int max_otp_attempts = 3;
+        int lockout_duration_minutes = 30;
+    } server_config;
 };
 
 class NetworkService {
@@ -101,6 +112,9 @@ public:
 
     // Health check
     bool CheckServerHealth();
+    
+    // Configuration management
+    bool FetchServerConfig(MachineRegistrationResponse& config);
 
     // Configuration
     void SetServerEndpoint(const std::wstring& endpoint);
@@ -119,6 +133,7 @@ private:
     bool ParseAuthResponse(const std::wstring& jsonResponse, AuthResponse& response);
     bool ParseMachineResponse(const std::wstring& jsonResponse, MachineRegistrationResponse& response);
     bool ParseTOTPResponse(const std::wstring& jsonResponse, TOTPRegistrationResponse& response);
+    void ParseServerConfig(const std::wstring& jsonResponse, size_t configStart, MachineRegistrationResponse& response);
     
     // Utility methods
     std::wstring UrlEncode(const std::wstring& value);
