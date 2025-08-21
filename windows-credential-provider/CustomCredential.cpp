@@ -1,5 +1,5 @@
 //
-// CSampleCredential.cpp (Enhanced Debug Version)
+// CustomCredential.cpp (Enhanced Debug Version)
 //
 
 #ifndef WIN32_NO_STATUS
@@ -7,7 +7,7 @@
 #define WIN32_NO_STATUS
 #endif
 #include <unknwn.h>
-#include "CSampleCredential.h"
+#include "CustomCredential.h"
 #include "ApplicationLogger.h"
 #include "common.h"
 #include "guid.h"
@@ -19,7 +19,7 @@
 #include <string>
 #include "dll.h"
 
-CSampleCredential::CSampleCredential() :
+CustomCredential::CustomCredential() :
     _cRef(1),
     _pCredProvCredentialEvents(nullptr),
     _pszUserSid(nullptr),
@@ -40,11 +40,11 @@ CSampleCredential::CSampleCredential() :
     CredentialUtilityManager::GetInstance().Initialize2FAConfig();
 
     // Debug: Initial state
-    OutputDebugStringW(L"[2FA-DEBUG] CSampleCredential created\n");
-    ApplicationLogger::GetInstance().LogDebug(L"CSampleCredential instance created", L"CSampleCredential");
+    OutputDebugStringW(L"[2FA-DEBUG] CustomCredential created\n");
+    ApplicationLogger::GetInstance().LogDebug(L"CustomCredential instance created", L"CustomCredential");
 }
 
-CSampleCredential::~CSampleCredential()
+CustomCredential::~CustomCredential()
 {
     if (_rgFieldStrings[SFI_PASSWORD])
     {
@@ -66,7 +66,7 @@ CSampleCredential::~CSampleCredential()
 
 // ICredentialProviderCredential interface methods
 
-HRESULT CSampleCredential::Advise(_In_ ICredentialProviderCredentialEvents* pcpce)
+HRESULT CustomCredential::Advise(_In_ ICredentialProviderCredentialEvents* pcpce)
 {
     if (_pCredProvCredentialEvents)
     {
@@ -104,7 +104,7 @@ HRESULT CSampleCredential::Advise(_In_ ICredentialProviderCredentialEvents* pcpc
     return S_OK;
 }
 
-HRESULT CSampleCredential::UnAdvise()
+HRESULT CustomCredential::UnAdvise()
 {
     if (_pCredProvCredentialEvents)
     {
@@ -114,13 +114,13 @@ HRESULT CSampleCredential::UnAdvise()
     return S_OK;
 }
 
-HRESULT CSampleCredential::SetSelected(_Out_ BOOL* pbAutoLogon)
+HRESULT CustomCredential::SetSelected(_Out_ BOOL* pbAutoLogon)
 {
     *pbAutoLogon = FALSE;
     return S_OK;
 }
 
-HRESULT CSampleCredential::SetDeselected()
+HRESULT CustomCredential::SetDeselected()
 {
     HRESULT hr = S_OK;
     if (_rgFieldStrings[SFI_PASSWORD])
@@ -131,7 +131,7 @@ HRESULT CSampleCredential::SetDeselected()
     return hr;
 }
 
-HRESULT CSampleCredential::GetFieldState(DWORD dwFieldID,
+HRESULT CustomCredential::GetFieldState(DWORD dwFieldID,
     _Out_ CREDENTIAL_PROVIDER_FIELD_STATE* pcpfs,
     _Out_ CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE* pcpfis)
 {
@@ -149,7 +149,7 @@ HRESULT CSampleCredential::GetFieldState(DWORD dwFieldID,
     return hr;
 }
 
-HRESULT CSampleCredential::GetStringValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ PWSTR* ppwsz)
+HRESULT CustomCredential::GetStringValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ PWSTR* ppwsz)
 {
     HRESULT hr;
     *ppwsz = nullptr;
@@ -169,7 +169,7 @@ HRESULT CSampleCredential::GetStringValue(DWORD dwFieldID, _Outptr_result_nullon
     return hr;
 }
 
-HRESULT CSampleCredential::GetBitmapValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ HBITMAP* phbmp)
+HRESULT CustomCredential::GetBitmapValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ HBITMAP* phbmp)
 {
     UNREFERENCED_PARAMETER(dwFieldID);
 
@@ -179,7 +179,7 @@ HRESULT CSampleCredential::GetBitmapValue(DWORD dwFieldID, _Outptr_result_nullon
     return E_INVALIDARG;
 }
 
-HRESULT CSampleCredential::GetCheckboxValue(DWORD dwFieldID, _Out_ BOOL* pbChecked, _Outptr_result_nullonfailure_ PWSTR* ppwszLabel)
+HRESULT CustomCredential::GetCheckboxValue(DWORD dwFieldID, _Out_ BOOL* pbChecked, _Outptr_result_nullonfailure_ PWSTR* ppwszLabel)
 {
     UNREFERENCED_PARAMETER(dwFieldID);
     UNREFERENCED_PARAMETER(pbChecked);
@@ -189,7 +189,7 @@ HRESULT CSampleCredential::GetCheckboxValue(DWORD dwFieldID, _Out_ BOOL* pbCheck
     return E_INVALIDARG;
 }
 
-HRESULT CSampleCredential::GetComboBoxValueCount(DWORD dwFieldID, _Out_ DWORD* pcItems, _Deref_out_range_(< , *pcItems) _Out_ DWORD* pdwSelectedItem)
+HRESULT CustomCredential::GetComboBoxValueCount(DWORD dwFieldID, _Out_ DWORD* pcItems, _Deref_out_range_(< , *pcItems) _Out_ DWORD* pdwSelectedItem)
 {
     UNREFERENCED_PARAMETER(dwFieldID);
     UNREFERENCED_PARAMETER(pcItems);
@@ -199,7 +199,7 @@ HRESULT CSampleCredential::GetComboBoxValueCount(DWORD dwFieldID, _Out_ DWORD* p
     return E_INVALIDARG;
 }
 
-HRESULT CSampleCredential::GetComboBoxValueAt(DWORD dwFieldID, DWORD dwItem, _Outptr_result_nullonfailure_ PWSTR* ppwszItem)
+HRESULT CustomCredential::GetComboBoxValueAt(DWORD dwFieldID, DWORD dwItem, _Outptr_result_nullonfailure_ PWSTR* ppwszItem)
 {
     UNREFERENCED_PARAMETER(dwFieldID);
     UNREFERENCED_PARAMETER(dwItem);
@@ -209,7 +209,7 @@ HRESULT CSampleCredential::GetComboBoxValueAt(DWORD dwFieldID, DWORD dwItem, _Ou
     return E_INVALIDARG;
 }
 
-HRESULT CSampleCredential::GetSubmitButtonValue(DWORD dwFieldID, _Out_ DWORD* pdwAdjacentTo)
+HRESULT CustomCredential::GetSubmitButtonValue(DWORD dwFieldID, _Out_ DWORD* pdwAdjacentTo)
 {
     HRESULT hr;
 
@@ -234,7 +234,7 @@ HRESULT CSampleCredential::GetSubmitButtonValue(DWORD dwFieldID, _Out_ DWORD* pd
     return hr;
 }
 
-HRESULT CSampleCredential::SetStringValue(DWORD dwFieldID, _In_ PCWSTR pwz)
+HRESULT CustomCredential::SetStringValue(DWORD dwFieldID, _In_ PCWSTR pwz)
 {
     HRESULT hr;
 
@@ -255,7 +255,7 @@ HRESULT CSampleCredential::SetStringValue(DWORD dwFieldID, _In_ PCWSTR pwz)
     return hr;
 }
 
-HRESULT CSampleCredential::SetCheckboxValue(DWORD dwFieldID, BOOL bChecked)
+HRESULT CustomCredential::SetCheckboxValue(DWORD dwFieldID, BOOL bChecked)
 {
     UNREFERENCED_PARAMETER(dwFieldID);
     UNREFERENCED_PARAMETER(bChecked);
@@ -264,7 +264,7 @@ HRESULT CSampleCredential::SetCheckboxValue(DWORD dwFieldID, BOOL bChecked)
     return E_INVALIDARG;
 }
 
-HRESULT CSampleCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSelectedItem)
+HRESULT CustomCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSelectedItem)
 {
     UNREFERENCED_PARAMETER(dwFieldID);
     UNREFERENCED_PARAMETER(dwSelectedItem);
@@ -273,7 +273,7 @@ HRESULT CSampleCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSel
     return E_INVALIDARG;
 }
 
-HRESULT CSampleCredential::CommandLinkClicked(DWORD dwFieldID)
+HRESULT CustomCredential::CommandLinkClicked(DWORD dwFieldID)
 {
     UNREFERENCED_PARAMETER(dwFieldID);
 
@@ -281,7 +281,7 @@ HRESULT CSampleCredential::CommandLinkClicked(DWORD dwFieldID)
     return E_INVALIDARG;
 }
 
-HRESULT CSampleCredential::ReportResult(NTSTATUS ntsStatus,
+HRESULT CustomCredential::ReportResult(NTSTATUS ntsStatus,
     NTSTATUS ntsSubstatus,
     _Outptr_result_maybenull_ PWSTR* ppwszOptionalStatusText,
     _Out_ CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
@@ -296,7 +296,7 @@ HRESULT CSampleCredential::ReportResult(NTSTATUS ntsStatus,
 }
 
 // ICredentialProviderCredential2
-HRESULT CSampleCredential::GetUserSid(_Outptr_result_nullonfailure_ PWSTR* ppszSid)
+HRESULT CustomCredential::GetUserSid(_Outptr_result_nullonfailure_ PWSTR* ppszSid)
 {
     *ppszSid = nullptr;
     HRESULT hr = E_UNEXPECTED;
@@ -309,7 +309,7 @@ HRESULT CSampleCredential::GetUserSid(_Outptr_result_nullonfailure_ PWSTR* ppszS
 }
 
 // ICredentialProviderCredentialWithFieldOptions
-HRESULT CSampleCredential::GetFieldOptions(DWORD dwFieldID,
+HRESULT CustomCredential::GetFieldOptions(DWORD dwFieldID,
     _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_FIELD_OPTIONS* pcpcfo)
 {
     *pcpcfo = CPCFO_NONE;
@@ -323,15 +323,15 @@ HRESULT CSampleCredential::GetFieldOptions(DWORD dwFieldID,
 }
 
 // Helper function to validate password against Windows credentials
-BOOL CSampleCredential::ValidatePassword(PCWSTR pwzPassword)
+BOOL CustomCredential::ValidatePassword(PCWSTR pwzPassword)
 {
     OutputDebugStringW(L"[2FA-DEBUG] ValidatePassword called\n");
-    ApplicationLogger::GetInstance().LogDebug(L"Password validation started", L"CSampleCredential");
+    ApplicationLogger::GetInstance().LogDebug(L"Password validation started", L"CustomCredential");
 
     if (!pwzPassword || wcslen(pwzPassword) == 0)
     {
         OutputDebugStringW(L"[2FA-DEBUG] Empty password provided\n");
-        ApplicationLogger::GetInstance().LogWarning(L"Empty password provided", L"CSampleCredential");
+        ApplicationLogger::GetInstance().LogWarning(L"Empty password provided", L"CustomCredential");
         return FALSE;
     }
 
@@ -374,7 +374,7 @@ BOOL CSampleCredential::ValidatePassword(PCWSTR pwzPassword)
         isValid = TRUE;
         CloseHandle(hToken);
         OutputDebugStringW(L"[2FA-DEBUG] Password validation successful\n");
-        ApplicationLogger::GetInstance().LogInfo(L"Password validation successful", L"CSampleCredential");
+        ApplicationLogger::GetInstance().LogInfo(L"Password validation successful", L"CustomCredential");
     }
     else
     {
@@ -414,7 +414,7 @@ BOOL CSampleCredential::ValidatePassword(PCWSTR pwzPassword)
 }
 
 // Switch from password step to OTP step
-HRESULT CSampleCredential::SwitchToOtpStep()
+HRESULT CustomCredential::SwitchToOtpStep()
 {
     OutputDebugStringW(L"[2FA-DEBUG] SwitchToOtpStep called\n");
 
@@ -446,7 +446,7 @@ HRESULT CSampleCredential::SwitchToOtpStep()
 }
 
 // Initializes one credential with the field information passed in.
-HRESULT CSampleCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
+HRESULT CustomCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     _In_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR const* rgcpfd,
     _In_ FIELD_STATE_PAIR const* rgfsp,
     _In_ ICredentialProviderUser* pcpUser)
@@ -504,10 +504,10 @@ HRESULT CSampleCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
 }
 
 // Updated OTP validation using configuration
-BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
+BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
 {
     OutputDebugStringW(L"[2FA-DEBUG] ValidateOtpCode called\n");
-    ApplicationLogger::GetInstance().LogDebug(L"OTP validation started", L"CSampleCredential");
+    ApplicationLogger::GetInstance().LogDebug(L"OTP validation started", L"CustomCredential");
 
     if (!pwzOtpCode || wcslen(pwzOtpCode) == 0)
     {
@@ -541,7 +541,7 @@ BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
         
         // Prepare authentication request
         AuthRequest authRequest;
-        authRequest.machine_guid = L"test-machine-123"; // TODO: Get actual machine GUID
+        authRequest.machine_guid = ConfigService::GetInstance().GetMachineGUID();
         authRequest.otp_code = pwzOtpCode;
         authRequest.method_type = L"totp";
         authRequest.session_id = L"test-session-" + std::to_wstring(GetTickCount64());
@@ -567,12 +567,12 @@ BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
         if (NetworkService::GetInstance().ValidateOTP(authRequest, authResponse)) {
             if (authResponse.success) {
                 CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Network OTP validation successful");
-                ApplicationLogger::GetInstance().LogInfo(L"Network OTP validation successful", L"CSampleCredential");
+                ApplicationLogger::GetInstance().LogInfo(L"Network OTP validation successful", L"CustomCredential");
                 OutputDebugStringW(L"[2FA-DEBUG] Network OTP validation successful\n");
                 return TRUE;
             } else if (authResponse.requires_registration) {
                 OutputDebugStringW(L"[2FA-DEBUG] User requires TOTP registration\n");
-                ApplicationLogger::GetInstance().LogInfo(L"User requires TOTP registration", L"CSampleCredential");
+                ApplicationLogger::GetInstance().LogInfo(L"User requires TOTP registration", L"CustomCredential");
                 
                 // Show registration dialog
                 std::wstring username, domain;
@@ -599,17 +599,17 @@ BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
             } else {
                 std::wstring errorMsg = L"Network OTP validation failed: " + authResponse.message;
                 CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, errorMsg);
-                ApplicationLogger::GetInstance().LogError(errorMsg, L"CSampleCredential");
+                ApplicationLogger::GetInstance().LogError(errorMsg, L"CustomCredential");
                 OutputDebugStringW((L"[2FA-DEBUG] " + errorMsg + L"\n").c_str());
             }
         } else {
             OutputDebugStringW(L"[2FA-DEBUG] Network request failed, falling back to local validation\n");
-            ApplicationLogger::GetInstance().LogWarning(L"Network validation failed, using local fallback", L"CSampleCredential");
+            ApplicationLogger::GetInstance().LogWarning(L"Network validation failed, using local fallback", L"CustomCredential");
         }
     }
     catch (...) {
         OutputDebugStringW(L"[2FA-DEBUG] Exception during network validation, falling back to local\n");
-        ApplicationLogger::GetInstance().LogError(L"Exception during network validation", L"CSampleCredential");
+        ApplicationLogger::GetInstance().LogError(L"Exception during network validation", L"CustomCredential");
     }
 
     // Fallback to local validation using ConfigService
@@ -619,26 +619,26 @@ BOOL CSampleCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
     for (const auto& validCode : config.twofa.valid_local_otps) {
         if (otpCode == validCode) {
             CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Local OTP validation successful (fallback)");
-            ApplicationLogger::GetInstance().LogInfo(L"Local OTP validation successful (fallback)", L"CSampleCredential");
+            ApplicationLogger::GetInstance().LogInfo(L"Local OTP validation successful (fallback)", L"CustomCredential");
             OutputDebugStringW(L"[2FA-DEBUG] Local OTP validation successful (fallback)\n");
             return TRUE;
         }
     }
 
     CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"OTP validation failed (both network and local)");
-    ApplicationLogger::GetInstance().LogError(L"OTP validation failed", L"CSampleCredential");
+    ApplicationLogger::GetInstance().LogError(L"OTP validation failed", L"CustomCredential");
     OutputDebugStringW(L"[2FA-DEBUG] OTP validation failed\n");
     return FALSE;
 }
 
 // GetSerialization method - handles credential serialization with 2FA flow
-HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
     _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs,
     _Outptr_result_maybenull_ PWSTR* ppwszOptionalStatusText,
     _Out_ CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
 {
     OutputDebugStringW(L"[2FA-DEBUG] GetSerialization called\n");
-    ApplicationLogger::GetInstance().LogDebug(L"GetSerialization called - starting authentication flow", L"CSampleCredential");
+    ApplicationLogger::GetInstance().LogDebug(L"GetSerialization called - starting authentication flow", L"CustomCredential");
 
     HRESULT hr = E_UNEXPECTED;
     *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
@@ -655,7 +655,7 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
     {
         // 2FA is disabled, proceed with standard Windows authentication
         CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"2FA disabled, proceeding with standard auth");
-        ApplicationLogger::GetInstance().LogInfo(L"2FA disabled - proceeding with standard authentication", L"CSampleCredential");
+        ApplicationLogger::GetInstance().LogInfo(L"2FA disabled - proceeding with standard authentication", L"CustomCredential");
         OutputDebugStringW(L"[2FA-DEBUG] 2FA disabled - using standard auth\n");
 
         // Validate password first
@@ -676,7 +676,7 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
     {
         // 2FA is required, follow the multi-factor flow
         OutputDebugStringW(L"[2FA-DEBUG] 2FA required - starting multi-factor flow\n");
-        ApplicationLogger::GetInstance().LogInfo(L"2FA required - starting multi-factor authentication flow", L"CSampleCredential");
+        ApplicationLogger::GetInstance().LogInfo(L"2FA required - starting multi-factor authentication flow", L"CustomCredential");
 
         std::wstring pwdValidatedMsg = L"[2FA-DEBUG] Password already validated: " + std::wstring(_fPasswordValidated ? L"YES" : L"NO") + L"\n";
         OutputDebugStringW(pwdValidatedMsg.c_str());
@@ -691,8 +691,58 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
                 _fPasswordValidated = true;
                 OutputDebugStringW(L"[2FA-DEBUG] Password validation successful\n");
 
-                // Step 2: Check if user is registered for 2FA
-                bool isRegistered = CredentialUtilityManager::GetInstance().IsUserRegisteredFor2FA(_pszQualifiedUserName ? _pszQualifiedUserName : L"");
+                // Step 2: Check if user has 2FA methods configured - use server response if available
+                bool hasServerInfo = false;
+                bool isRegistered = false;
+                
+                // Try to get server information first
+                ConfigService& config = ConfigService::GetInstance();
+                NetworkService& networkService = NetworkService::GetInstance();
+                
+                if (networkService.Initialize()) {
+                    // Extract username and domain
+                    std::wstring username, domain;
+                    if (_pszQualifiedUserName) {
+                        std::wstring qualified(_pszQualifiedUserName);
+                        size_t pos = qualified.find(L'\\');
+                        if (pos != std::wstring::npos) {
+                            domain = qualified.substr(0, pos);
+                            username = qualified.substr(pos + 1);
+                        } else {
+                            username = qualified;
+                            domain = L"";
+                        }
+                    }
+                    
+                    UserStatusRequest request;
+                    request.machine_guid = config.GetMachineGUID();
+                    request.username = username;
+                    request.domain = domain;
+                    
+                    UserStatusResponse response;
+                    if (networkService.CheckUserStatus(request, response) && response.success) {
+                        hasServerInfo = true;
+                        isRegistered = response.user_exists && response.has_2fa_methods;
+                        OutputDebugStringW(L"[2FA-DEBUG] Using server data for registration status\n");
+                        
+                        // Handle special case: user doesn't exist and enforcement is "all_users"
+                        if (!response.user_exists && response.enforcement_mode == L"all_users") {
+                            OutputDebugStringW(L"[2FA-DEBUG] User not found in system and enforcement=all_users - DENYING LOGIN\n");
+                            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+                            hr = SHStrDupW(L"User not registered for 2FA and registration is required", ppwszOptionalStatusText);
+                            *pcpsiOptionalStatusIcon = CPSI_ERROR;
+                            CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"User not found in 2FA system (enforcement=all_users)");
+                            return hr;
+                        }
+                    }
+                }
+                
+                // Fall back to local check if server info not available
+                if (!hasServerInfo) {
+                    isRegistered = CredentialUtilityManager::GetInstance().IsUserRegisteredFor2FA(_pszQualifiedUserName ? _pszQualifiedUserName : L"");
+                    OutputDebugStringW(L"[2FA-DEBUG] Using local registry for registration status\n");
+                }
+                
                 std::wstring regMsg = L"[2FA-DEBUG] User registered: " + std::wstring(isRegistered ? L"YES" : L"NO") + L"\n";
                 OutputDebugStringW(regMsg.c_str());
 
@@ -700,7 +750,7 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
                 {
                     // Show 2FA setup dialog automatically for non-enrolled users
                     OutputDebugStringW(L"[2FA-DEBUG] *** User not registered - about to show 2FA setup dialog ***\n");
-                    ApplicationLogger::GetInstance().LogInfo(L"User not registered - showing 2FA setup dialog", L"CSampleCredential");
+                    ApplicationLogger::GetInstance().LogInfo(L"User not registered - showing 2FA setup dialog", L"CustomCredential");
 
                     OutputDebugStringW(L"[2FA-DEBUG] *** Calling ShowRegistrationFallback now ***\n");
                     BOOL dialogResult = CredentialUIManager::GetInstance().ShowRegistrationFallback(_hwndParent, _pszQualifiedUserName ? _pszQualifiedUserName : L"");
@@ -800,7 +850,7 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
                         if (SUCCEEDED(hr))
                         {
                             pcpcs->ulAuthenticationPackage = ulAuthPackage;
-                            pcpcs->clsidCredentialProvider = CLSID_CSample;
+                            pcpcs->clsidCredentialProvider = CLSID_Custom;
                             *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
                             OutputDebugStringW(L"[2FA-DEBUG] Kerberos authentication completed successfully\n");
                         }
@@ -833,7 +883,7 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
                     if (SUCCEEDED(hr))
                     {
                         pcpcs->ulAuthenticationPackage = ulAuthPackage;
-                        pcpcs->clsidCredentialProvider = CLSID_CSample;
+                        pcpcs->clsidCredentialProvider = CLSID_Custom;
                         *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
                         OutputDebugStringW(L"[2FA-DEBUG] Credential packing completed successfully\n");
                     }
@@ -866,13 +916,11 @@ HRESULT CSampleCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
 }
 
 // Helper method to check if 2FA is required for current user
-bool CSampleCredential::Is2FARequiredForUser()
+bool CustomCredential::Is2FARequiredForUser()
 {
-    OutputDebugStringW(L"[2FA-DEBUG] Is2FARequiredForUser called\n");
+    OutputDebugStringW(L"[2FA-DEBUG] Is2FARequiredForUser called - checking with backend server\n");
 
     try {
-        ConfigService& config = ConfigService::GetInstance();
-
         // Extract username and domain for the check
         std::wstring username, domain;
         if (_pszQualifiedUserName) {
@@ -888,20 +936,102 @@ bool CSampleCredential::Is2FARequiredForUser()
             }
         }
 
-        bool required = config.Is2FARequired(username, domain);
-        std::wstring debugMsg = L"[2FA-DEBUG] Config says 2FA required: " + std::wstring(required ? L"YES" : L"NO") + L"\n";
-        OutputDebugStringW(debugMsg.c_str());
+        // First check local config to see if 2FA is globally disabled
+        ConfigService& config = ConfigService::GetInstance();
+        if (!config.Is2FARequired(username, domain)) {
+            OutputDebugStringW(L"[2FA-DEBUG] 2FA globally disabled in local config\n");
+            return false;
+        }
 
-        return required;
+        // Check with server for user-specific 2FA status
+        NetworkService& networkService = NetworkService::GetInstance();
+        if (!networkService.Initialize()) {
+            OutputDebugStringW(L"[2FA-DEBUG] Failed to initialize network service - falling back to local config\n");
+            ApplicationLogger::GetInstance().LogWarning(L"Network service failed - using local config", L"CustomCredential");
+            return true; // Default to requiring 2FA if we can't check
+        }
+
+        // Prepare user status request
+        UserStatusRequest request;
+        request.machine_guid = config.GetMachineGUID();
+        request.username = username;
+        request.domain = domain;
+
+        UserStatusResponse response;
+        bool requestSuccess = networkService.CheckUserStatus(request, response);
+
+        if (!requestSuccess) {
+            OutputDebugStringW(L"[2FA-DEBUG] User status check failed - checking server connectivity\n");
+            
+            // Check if server is completely unreachable
+            if (!networkService.CheckServerHealth()) {
+                const auto& configData = config.GetConfig();
+                if (!configData.offline.enabled) {
+                    OutputDebugStringW(L"[2FA-DEBUG] Server unreachable and offline mode disabled - DISABLING 2FA\n");
+                    ApplicationLogger::GetInstance().LogWarning(L"2FA disabled due to server unavailability", L"CustomCredential");
+                    return false;
+                } else {
+                    OutputDebugStringW(L"[2FA-DEBUG] Server unreachable but offline mode enabled - ENABLING 2FA\n");
+                    return true;
+                }
+            } else {
+                OutputDebugStringW(L"[2FA-DEBUG] Server healthy but user status check failed - ENABLING 2FA as fallback\n");
+                return true;
+            }
+        }
+
+        // Process server response
+        if (response.success) {
+            std::wstring userExistsMsg = L"[2FA-DEBUG] User exists: " + std::wstring(response.user_exists ? L"YES" : L"NO") + L"\n";
+            OutputDebugStringW(userExistsMsg.c_str());
+
+            std::wstring requires2FAMsg = L"[2FA-DEBUG] Server says requires 2FA: " + std::wstring(response.requires_2fa ? L"YES" : L"NO") + L"\n";
+            OutputDebugStringW(requires2FAMsg.c_str());
+
+            std::wstring enforcementMsg = L"[2FA-DEBUG] Enforcement mode: " + response.enforcement_mode + L"\n";
+            OutputDebugStringW(enforcementMsg.c_str());
+
+            // Handle different scenarios based on server response
+            if (!response.user_exists) {
+                // User doesn't exist in the 2FA system
+                OutputDebugStringW(L"[2FA-DEBUG] User not found in 2FA system\n");
+                
+                if (response.enforcement_mode == L"all_users") {
+                    OutputDebugStringW(L"[2FA-DEBUG] Enforcement=all_users, user not found - DENYING LOGIN\n");
+                    ApplicationLogger::GetInstance().LogWarning(L"Login denied: user not found and enforcement=all_users", L"CustomCredential");
+                    // We'll handle this denial in the calling function by returning true and letting validation fail
+                    return true;
+                } else if (response.enforcement_mode == L"registered_only") {
+                    OutputDebugStringW(L"[2FA-DEBUG] Enforcement=registered_only, user not found - ALLOWING LOGIN WITHOUT 2FA\n");
+                    ApplicationLogger::GetInstance().LogInfo(L"Login allowed without 2FA: user not registered and enforcement=registered_only", L"CustomCredential");
+                    return false;
+                } else {
+                    // Disabled or unknown mode
+                    OutputDebugStringW(L"[2FA-DEBUG] Enforcement=disabled/unknown, user not found - ALLOWING LOGIN WITHOUT 2FA\n");
+                    return false;
+                }
+            } else {
+                // User exists - return server's decision
+                ApplicationLogger::GetInstance().LogInfo(L"2FA requirement determined by server", L"CustomCredential");
+                return response.requires_2fa;
+            }
+        } else {
+            OutputDebugStringW((L"[2FA-DEBUG] Server returned error: " + response.error + L"\n").c_str());
+            ApplicationLogger::GetInstance().LogError(L"Server error during user status check: " + response.error, L"CustomCredential");
+            
+            // Default to requiring 2FA on server errors to be safe
+            return true;
+        }
     }
     catch (...) {
         // On exception, default to requiring 2FA for security
         OutputDebugStringW(L"[2FA-DEBUG] Exception in Is2FARequired - defaulting to required\n");
+        ApplicationLogger::GetInstance().LogError(L"Exception in Is2FARequiredForUser", L"CustomCredential");
         return true;
     }
 }
 
-void CSampleCredential::SetPostLogin2FARequired()
+void CustomCredential::SetPostLogin2FARequired()
 {
     OutputDebugStringW(L"[2FA-DEBUG] *** SetPostLogin2FARequired called ***\n");
 

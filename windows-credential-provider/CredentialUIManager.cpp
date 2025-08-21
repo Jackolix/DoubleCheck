@@ -24,9 +24,19 @@ BOOL CredentialUIManager::ShowRegistrationFallback(HWND hwndParent, const std::w
 {
     OutputDebugStringW(L"[2FA-DEBUG] *** ShowRegistrationFallback called ***\n");
     
-    HINSTANCE hInstance = GetModuleHandle(NULL);
+    // Get the DLL's module handle where our resources are located
+    HINSTANCE hInstance = g_hinst;
+    std::wstring instanceDebug = L"[2FA-DEBUG] g_hinst handle: " + std::to_wstring((uintptr_t)hInstance) + L"\n";
+    OutputDebugStringW(instanceDebug.c_str());
+    
     if (!hInstance) {
-        hInstance = g_hinst;
+        OutputDebugStringW(L"[2FA-DEBUG] g_hinst is NULL, trying alternative methods\n");
+        // Fallback: try to get our DLL handle
+        hInstance = GetModuleHandle(L"SampleV2CredentialProvider.dll");
+        if (!hInstance) {
+            OutputDebugStringW(L"[2FA-DEBUG] Could not get DLL module handle by name\n");
+            hInstance = GetModuleHandle(NULL); // Last resort
+        }
     }
 
     // Check if dialog resource exists
@@ -36,16 +46,17 @@ BOOL CredentialUIManager::ShowRegistrationFallback(HWND hwndParent, const std::w
         std::wstring errMsg = L"[2FA-DEBUG] *** ERROR: Dialog resource not found! Error: " + std::to_wstring(error) + L" ***\n";
         OutputDebugStringW(errMsg.c_str());
 
-        // Fallback to simple MessageBox for now
-        OutputDebugStringW(L"[2FA-DEBUG] Falling back to MessageBox\n");
+        // Fallback to simple MessageBox if dialog resource still not found
+        OutputDebugStringW(L"[2FA-DEBUG] Dialog resource still missing - falling back to MessageBox\n");
         int mbResult = MessageBox(NULL,
             L"Two-Factor Authentication (2FA) is required for your account.\n\n"
             L"You'll need to set up 2FA using an authenticator app after logging in.\n"
             L"This is a one-time setup process.\n\n"
             L"Click OK to continue with setup, or Cancel to skip for now.",
             L"2FA Setup Required",
-            MB_OKCANCEL | MB_ICONINFORMATION);
+            MB_OKCANCEL | MB_ICONINFORMATION | MB_TOPMOST);
 
+        OutputDebugStringW(L"[2FA-DEBUG] MessageBox result received\n");
         return (mbResult == IDOK);
     }
 
@@ -61,10 +72,9 @@ BOOL CredentialUIManager::ShowRegistrationFallback(HWND hwndParent, const std::w
             L"This is a one-time setup process to secure your account.\n\n"
             L"Click OK to continue, or Cancel to skip for now.",
             L"2FA Setup Required",
-            MB_OKCANCEL | MB_ICONINFORMATION | MB_SYSTEMMODAL);
+            MB_OKCANCEL | MB_ICONINFORMATION | MB_SYSTEMMODAL | MB_TOPMOST);
 
         OutputDebugStringW(L"[2FA-DEBUG] MessageBox completed\n");
-
         return (result == IDOK);
     }
 
@@ -95,6 +105,10 @@ BOOL CredentialUIManager::ShowRegistrationFallback(HWND hwndParent, const std::w
     case IDC_HOTP_SETUP_BUTTON:
         OutputDebugStringW(L"[2FA-DEBUG] User chose HOTP setup - proceeding to QR code dialog\n");
         // Here you would show the QR code registration dialog for HOTP
+        return TRUE;
+
+    case IDC_SKIP_DEBUG:
+        OutputDebugStringW(L"[2FA-DEBUG] User skipped 2FA setup - allowing login to continue\n");
         return TRUE;
 
     case IDCANCEL:
@@ -171,11 +185,12 @@ BOOL CredentialUIManager::ShowTOTPRegistration(HWND hwndParent, const std::wstri
 // Dialog procedure for 2FA Setup Dialog
 INT_PTR CALLBACK CredentialUIManager::Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 {
-    UNREFERENCED_PARAMETER(lParam);
-    static int dialogResult = IDCANCEL;
-    static bool isTotpSelected = true; // Default to TOTP
-    static bool isInSetupMode = false; // Track if we're in setup content mode
-    static DialogData setupData;
+    // Use window properties to store dialog state instead of static variables
+    // This ensures each dialog instance has its own state
+    const LPCWSTR PROP_DIALOG_RESULT = L"DialogResult";
+    const LPCWSTR PROP_TOTP_SELECTED = L"TotpSelected"; 
+    const LPCWSTR PROP_SETUP_MODE = L"SetupMode";
+    const LPCWSTR PROP_SECRET = L"Secret";
     
     // Log all dialog messages for debugging
     std::wstring msgDebug = L"[2FA-DEBUG] Dialog procedure called - Message: " + std::to_wstring(message) + L"\n";
@@ -186,6 +201,11 @@ INT_PTR CALLBACK CredentialUIManager::Setup2FADialogProc(HWND hDlg, UINT message
     case WM_INITDIALOG:
         {
             OutputDebugStringW(L"[2FA-DEBUG] WM_INITDIALOG received\n");
+
+            // Initialize dialog state using window properties
+            SetProp(hDlg, PROP_DIALOG_RESULT, (HANDLE)IDCANCEL);
+            SetProp(hDlg, PROP_TOTP_SELECTED, (HANDLE)TRUE);  // Default to TOTP
+            SetProp(hDlg, PROP_SETUP_MODE, (HANDLE)FALSE);    // Not in setup mode initially
 
             // Set dialog title and initial text
             SetWindowText(hDlg, L"Two-Factor Authentication Setup");
@@ -222,8 +242,11 @@ INT_PTR CALLBACK CredentialUIManager::Setup2FADialogProc(HWND hDlg, UINT message
             if (HIWORD(wParam) == BN_CLICKED)
             {
                 OutputDebugStringW(L"[2FA-DEBUG] TOTP Setup button clicked\n");
-                isTotpSelected = true;
-                isInSetupMode = true;
+                
+                // Update dialog state
+                SetProp(hDlg, PROP_TOTP_SELECTED, (HANDLE)TRUE);
+                SetProp(hDlg, PROP_SETUP_MODE, (HANDLE)TRUE);
+                SetProp(hDlg, PROP_SECRET, (HANDLE)L"JBSWY3DPEHPK3PXP"); // Demo secret
                 
                 // Hide initial buttons and show setup content
                 ShowWindow(GetDlgItem(hDlg, IDC_SETUP_INSTRUCTIONS), SW_HIDE);
@@ -241,15 +264,10 @@ INT_PTR CALLBACK CredentialUIManager::Setup2FADialogProc(HWND hDlg, UINT message
                 ShowWindow(GetDlgItem(hDlg, IDC_OTP_VERIFY_BUTTON), SW_SHOW);
                 ShowWindow(GetDlgItem(hDlg, IDC_BACK_BUTTON), SW_SHOW);
 
-                // Setup dialog data for TOTP
-                setupData.secret = L"JBSWY3DPEHPK3PXP"; // Demo secret
-                setupData.username = L"testuser";
-                setupData.isHOTP = false;
-
                 // Update dialog content for TOTP
                 SetDlgItemText(hDlg, IDC_OTP_TITLE, L"TOTP Setup");
                 SetDlgItemText(hDlg, IDC_OTP_INSTRUCTIONS, L"1. Install Google Authenticator, Authy, or similar TOTP app\n2. Add account manually using the secret below\n3. Enter the 6-digit code from your app");
-                SetDlgItemText(hDlg, IDC_OTP_SECRET_TEXT, setupData.secret.c_str());
+                SetDlgItemText(hDlg, IDC_OTP_SECRET_TEXT, L"JBSWY3DPEHPK3PXP");
 
                 SetFocus(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT));
             }
@@ -259,8 +277,11 @@ INT_PTR CALLBACK CredentialUIManager::Setup2FADialogProc(HWND hDlg, UINT message
             if (HIWORD(wParam) == BN_CLICKED)
             {
                 OutputDebugStringW(L"[2FA-DEBUG] HOTP Setup button clicked\n");
-                isTotpSelected = false;
-                isInSetupMode = true;
+                
+                // Update dialog state
+                SetProp(hDlg, PROP_TOTP_SELECTED, (HANDLE)FALSE);
+                SetProp(hDlg, PROP_SETUP_MODE, (HANDLE)TRUE);
+                SetProp(hDlg, PROP_SECRET, (HANDLE)L"JBSWY3DPEHPK3PXP"); // Demo secret
                 
                 // Hide initial buttons and show setup content
                 ShowWindow(GetDlgItem(hDlg, IDC_SETUP_INSTRUCTIONS), SW_HIDE);
@@ -278,15 +299,10 @@ INT_PTR CALLBACK CredentialUIManager::Setup2FADialogProc(HWND hDlg, UINT message
                 ShowWindow(GetDlgItem(hDlg, IDC_OTP_VERIFY_BUTTON), SW_SHOW);
                 ShowWindow(GetDlgItem(hDlg, IDC_BACK_BUTTON), SW_SHOW);
 
-                // Setup dialog data for HOTP
-                setupData.secret = L"JBSWY3DPEHPK3PXP"; // Demo secret
-                setupData.username = L"testuser";
-                setupData.isHOTP = true;
-
                 // Update dialog content for HOTP
                 SetDlgItemText(hDlg, IDC_OTP_TITLE, L"HOTP Setup");
                 SetDlgItemText(hDlg, IDC_OTP_INSTRUCTIONS, L"1. Install an authenticator app that supports HOTP\n2. Add account manually using the secret below\n3. Enter the 6-digit code from your app");
-                SetDlgItemText(hDlg, IDC_OTP_SECRET_TEXT, setupData.secret.c_str());
+                SetDlgItemText(hDlg, IDC_OTP_SECRET_TEXT, L"JBSWY3DPEHPK3PXP");
 
                 SetFocus(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT));
             }
@@ -296,7 +312,9 @@ INT_PTR CALLBACK CredentialUIManager::Setup2FADialogProc(HWND hDlg, UINT message
             if (HIWORD(wParam) == BN_CLICKED)
             {
                 OutputDebugStringW(L"[2FA-DEBUG] Back button clicked\n");
-                isInSetupMode = false;
+                
+                // Update dialog state
+                SetProp(hDlg, PROP_SETUP_MODE, (HANDLE)FALSE);
                 
                 // Hide setup content
                 ShowWindow(GetDlgItem(hDlg, IDC_SETUP_CONTENT_GROUP), SW_HIDE);
@@ -317,7 +335,8 @@ INT_PTR CALLBACK CredentialUIManager::Setup2FADialogProc(HWND hDlg, UINT message
                 // Clear input field
                 SetDlgItemText(hDlg, IDC_OTP_CODE_INPUT, L"");
                 
-                // Set focus back to preferred button
+                // Get current state and set focus back to preferred button
+                BOOL isTotpSelected = (BOOL)(uintptr_t)GetProp(hDlg, PROP_TOTP_SELECTED);
                 SetFocus(GetDlgItem(hDlg, isTotpSelected ? IDC_TOTP_SETUP_BUTTON : IDC_HOTP_SETUP_BUTTON));
             }
             break;
@@ -329,12 +348,16 @@ INT_PTR CALLBACK CredentialUIManager::Setup2FADialogProc(HWND hDlg, UINT message
                 GetDlgItemText(hDlg, IDC_OTP_CODE_INPUT, szCode, ARRAYSIZE(szCode));
                 
                 if (wcslen(szCode) == 6) {
+                    // Get current state
+                    BOOL isTotpSelected = (BOOL)(uintptr_t)GetProp(hDlg, PROP_TOTP_SELECTED);
+                    
                     // Simulate verification (in real implementation, verify against server)
                     OutputDebugStringW(L"[2FA-DEBUG] Code entered for verification\n");
                     MessageBox(hDlg, isTotpSelected ? L"TOTP setup completed successfully!" : L"HOTP setup completed successfully!", 
                               L"Setup Complete", MB_OK | MB_ICONINFORMATION);
                     
-                    dialogResult = isTotpSelected ? IDC_TOTP_SETUP_BUTTON : IDC_HOTP_SETUP_BUTTON;
+                    int dialogResult = isTotpSelected ? IDC_TOTP_SETUP_BUTTON : IDC_HOTP_SETUP_BUTTON;
+                    SetProp(hDlg, PROP_DIALOG_RESULT, (HANDLE)dialogResult);
                     EndDialog(hDlg, dialogResult);
                 } else {
                     MessageBox(hDlg, L"Please enter a valid 6-digit code.", L"Invalid Code", MB_OK | MB_ICONWARNING);
@@ -347,29 +370,37 @@ INT_PTR CALLBACK CredentialUIManager::Setup2FADialogProc(HWND hDlg, UINT message
             {
                 OutputDebugStringW(L"[2FA-DEBUG] Skip button clicked\n");
                 MessageBox(hDlg, L"Registration skipped for debugging purposes.", L"Debug Mode", MB_OK | MB_ICONINFORMATION);
-                dialogResult = IDCANCEL;
+                SetProp(hDlg, PROP_DIALOG_RESULT, (HANDLE)IDC_SKIP_DEBUG);
+                EndDialog(hDlg, IDC_SKIP_DEBUG);
             }
-            EndDialog(hDlg, dialogResult);
             break;
 
         case IDOK:
             OutputDebugStringW(L"[2FA-DEBUG] IDOK received\n");
-            dialogResult = IDOK;
-            EndDialog(hDlg, dialogResult);
+            SetProp(hDlg, PROP_DIALOG_RESULT, (HANDLE)IDOK);
+            EndDialog(hDlg, IDOK);
             break;
 
         case IDCANCEL:
             OutputDebugStringW(L"[2FA-DEBUG] IDCANCEL received\n");
-            dialogResult = IDCANCEL;
-            EndDialog(hDlg, dialogResult);
+            SetProp(hDlg, PROP_DIALOG_RESULT, (HANDLE)IDCANCEL);
+            EndDialog(hDlg, IDCANCEL);
             break;
         }
         break;
 
     case WM_CLOSE:
         OutputDebugStringW(L"[2FA-DEBUG] WM_CLOSE received\n");
-        dialogResult = IDCANCEL;
-        EndDialog(hDlg, dialogResult);
+        SetProp(hDlg, PROP_DIALOG_RESULT, (HANDLE)IDCANCEL);
+        EndDialog(hDlg, IDCANCEL);
+        break;
+
+    case WM_DESTROY:
+        // Clean up window properties
+        RemoveProp(hDlg, PROP_DIALOG_RESULT);
+        RemoveProp(hDlg, PROP_TOTP_SELECTED);
+        RemoveProp(hDlg, PROP_SETUP_MODE);
+        RemoveProp(hDlg, PROP_SECRET);
         break;
 
     default:

@@ -61,6 +61,32 @@ struct TOTPVerificationRequest {
     std::wstring otp_code;
 };
 
+// User status request
+struct UserStatusRequest {
+    std::wstring machine_guid;
+    std::wstring username;
+    std::wstring domain;
+};
+
+// User status response
+struct UserStatusResponse {
+    bool success = false;
+    std::wstring message;
+    std::wstring error;
+    
+    // User existence and 2FA status
+    bool user_exists = false;
+    bool requires_2fa = false;
+    bool has_2fa_methods = false;
+    
+    // Available 2FA methods
+    std::vector<std::wstring> available_methods; // "totp", "yubikey", etc.
+    
+    // Enforcement configuration
+    std::wstring enforcement_mode = L"all_users"; // "all_users", "registered_only", "disabled"
+    bool allow_fallback = true;
+};
+
 // Machine registration request
 struct MachineRegistrationRequest {
     std::wstring machine_guid;
@@ -102,6 +128,9 @@ public:
     bool ValidateOTP(const AuthRequest& request, AuthResponse& response);
     bool RegisterMachine(const MachineRegistrationRequest& request, MachineRegistrationResponse& response);
     bool SendHeartbeat(const std::wstring& machineGuid, const std::wstring& status);
+    
+    // User status check
+    bool CheckUserStatus(const UserStatusRequest& request, UserStatusResponse& response);
 
     // TOTP Registration methods
     bool RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRegistrationResponse& response);
@@ -130,9 +159,11 @@ private:
     bool SendHttpRequest(const std::wstring& path, const std::wstring& jsonData, std::wstring& response);
     std::wstring CreateJsonFromAuthRequest(const AuthRequest& request);
     std::wstring CreateJsonFromMachineRequest(const MachineRegistrationRequest& request);
+    std::wstring CreateJsonFromUserStatusRequest(const UserStatusRequest& request);
     bool ParseAuthResponse(const std::wstring& jsonResponse, AuthResponse& response);
     bool ParseMachineResponse(const std::wstring& jsonResponse, MachineRegistrationResponse& response);
     bool ParseTOTPResponse(const std::wstring& jsonResponse, TOTPRegistrationResponse& response);
+    bool ParseUserStatusResponse(const std::wstring& jsonResponse, UserStatusResponse& response);
     void ParseServerConfig(const std::wstring& jsonResponse, size_t configStart, MachineRegistrationResponse& response);
     
     // Utility methods

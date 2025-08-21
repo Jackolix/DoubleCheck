@@ -6,6 +6,7 @@
 #include "ApplicationLogger.h"
 #include <shlobj.h>
 #include <comutil.h>
+#include <objbase.h>
 #include <iomanip>
 #include <algorithm>
 #include <sstream>
@@ -36,10 +37,24 @@ bool ConfigService::Initialize() {
     ApplicationLogger& appLogger = ApplicationLogger::GetInstance();
     appLogger.Initialize();
     
-    // TODO: Temporary override for testing WebSocket connection
-    // Force the test machine GUID and client secret regardless of registry
-    config_.machine.guid = L"test-machine-123";
-    appLogger.LogInfo(L"Forced machine GUID to test-machine-123 for WebSocket testing", L"ConfigService");
+    // Generate a unique machine GUID if none exists or if it's the old hardcoded one
+    if (config_.machine.guid.empty() || config_.machine.guid == L"test-machine-123") {
+        // Generate a unique GUID using Windows API
+        GUID guid;
+        if (CoCreateGuid(&guid) == S_OK) {
+            WCHAR guidString[64];
+            swprintf_s(guidString, 64, L"%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+                guid.Data1, guid.Data2, guid.Data3,
+                guid.Data4[0], guid.Data4[1], guid.Data4[2], guid.Data4[3],
+                guid.Data4[4], guid.Data4[5], guid.Data4[6], guid.Data4[7]);
+            config_.machine.guid = guidString;
+        } else {
+            // Fallback to timestamp-based ID
+            config_.machine.guid = L"machine-" + std::to_wstring(GetTickCount64());
+        }
+        appLogger.LogInfo(L"Generated new unique machine GUID", L"ConfigService");
+        SaveToRegistry(); // Save the new GUID
+    }
     
     appLogger.LogInfo(L"ConfigService initialized successfully", L"ConfigService");
     
@@ -189,18 +204,16 @@ void ConfigService::CreateDefaultConfig() {
     // Initialize with default values (already set in struct definition)
     config_ = TwoFAConfig();
 
-    // Generate a machine GUID
-    // TODO: Temporary hardcoded GUID for testing WebSocket connection
-    // In production, this should generate a unique GUID per machine
-    config_.machine.guid = L"test-machine-123";
-    
-    // Original code for generating unique GUID:
-    // GUID guid;
-    // if (SUCCEEDED(CoCreateGuid(&guid))) {
-    //     WCHAR guidStr[40];
-    //     StringFromGUID2(guid, guidStr, 40);
-    //     config_.machine.guid = guidStr;
-    // }
+    // Generate a unique machine GUID
+    GUID guid;
+    if (SUCCEEDED(CoCreateGuid(&guid))) {
+        WCHAR guidStr[40];
+        StringFromGUID2(guid, guidStr, 40);
+        config_.machine.guid = guidStr;
+    } else {
+        // Fallback to timestamp-based ID
+        config_.machine.guid = L"machine-" + std::to_wstring(GetTickCount64());
+    }
 
     // Get hostname
     WCHAR hostname[MAX_COMPUTERNAME_LENGTH + 1];

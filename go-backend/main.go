@@ -35,13 +35,11 @@ func main() {
 	machineService := services.NewMachineService()
 	authService := services.NewAuthService()
 
-
 	// Create router
 	r := mux.NewRouter()
 
 	// API routes
 	api := r.PathPrefix("/api/v1").Subrouter()
-
 
 	// Machine registration endpoints
 	api.HandleFunc("/machines/register/auto", handleMachineRegisterAuto(machineService)).Methods("POST")
@@ -56,14 +54,9 @@ func main() {
 	api.HandleFunc("/auth/user/verify-totp-setup", handleVerifyTOTPSetup(authService)).Methods("POST")
 	api.HandleFunc("/auth/validate-otp", handleValidateOTP(authService)).Methods("POST")
 
-	// Legacy endpoints (for backward compatibility)
-	api.HandleFunc("/auth/validate", handleLegacyAuthValidate(authService)).Methods("POST")
-	api.HandleFunc("/totp/register", handleLegacyTOTPRegister(authService)).Methods("POST")
-	api.HandleFunc("/totp/verify", handleLegacyTOTPVerify(authService)).Methods("POST")
-
 	// Health check
 	api.HandleFunc("/health", handleHealth).Methods("GET")
-	
+
 	// Debug endpoint to show registered machines
 	api.HandleFunc("/debug/machines", handleDebugMachines(machineService)).Methods("GET")
 
@@ -89,10 +82,6 @@ func main() {
 	fmt.Println("    POST /api/v1/auth/user/setup-totp")
 	fmt.Println("    POST /api/v1/auth/user/verify-totp-setup")
 	fmt.Println("    POST /api/v1/auth/validate-otp")
-	fmt.Println("  Legacy:")
-	fmt.Println("    POST /api/v1/auth/validate")
-	fmt.Println("    POST /api/v1/totp/register")
-	fmt.Println("    POST /api/v1/totp/verify")
 	fmt.Println("  Health:")
 	fmt.Println("    GET  /api/v1/health")
 	fmt.Println("  Debug:")
@@ -198,9 +187,9 @@ func handleMachineHeartbeat(machineService *services.MachineService) http.Handle
 		machine := r.Context().Value("machine").(*models.Machine)
 
 		var req struct {
-			Status        string `json:"status"`
-			LastAuthCount int    `json:"last_auth_count"`
-			CacheSize     int    `json:"cache_size"`
+			Status        string   `json:"status"`
+			LastAuthCount int      `json:"last_auth_count"`
+			CacheSize     int      `json:"cache_size"`
 			Errors        []string `json:"errors"`
 		}
 
@@ -217,9 +206,9 @@ func handleMachineHeartbeat(machineService *services.MachineService) http.Handle
 		}
 
 		response := map[string]interface{}{
-			"success":                    true,
-			"config_updated":             false,
-			"server_time":                time.Now().UTC().Format(time.RFC3339),
+			"success":                   true,
+			"config_updated":            false,
+			"server_time":               time.Now().UTC().Format(time.RFC3339),
 			"next_heartbeat_in_minutes": 15,
 		}
 
@@ -337,7 +326,7 @@ func handleValidateOTP(authService *services.AuthService) http.HandlerFunc {
 		userAgent := r.Header.Get("User-Agent")
 		req.UserAgent = &userAgent
 
-		log.Printf("OTP validation for %s@%s from machine %s with code %s", 
+		log.Printf("OTP validation for %s@%s from machine %s with code %s",
 			req.Username, req.Domain, req.MachineGUID, req.OTPCode)
 
 		response, err := authService.ValidateOTP(req)
@@ -514,11 +503,11 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := map[string]interface{}{
-		"status":     "healthy",
-		"timestamp":  time.Now().UTC().Format(time.RFC3339),
-		"service":    "Enhanced 2FA Authentication Backend",
-		"version":    "3.0.0",
-		"features":   []string{"Machine Registration", "TOTP", "PostgreSQL", "Offline Caching"},
+		"status":    "healthy",
+		"timestamp": time.Now().UTC().Format(time.RFC3339),
+		"service":   "Enhanced 2FA Authentication Backend",
+		"version":   "3.0.0",
+		"features":  []string{"Machine Registration", "TOTP", "PostgreSQL", "Offline Caching"},
 		"components": map[string]string{
 			"database": "healthy",
 		},
@@ -565,10 +554,10 @@ func authMiddleware(machineService *services.MachineService) mux.MiddlewareFunc 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Skip auth for registration endpoints, health check, debug
-			if strings.Contains(r.URL.Path, "/register") || 
-			   strings.Contains(r.URL.Path, "/health") ||
-			   strings.Contains(r.URL.Path, "/debug/") ||
-			   strings.Contains(r.URL.Path, "/totp/") {
+			if strings.Contains(r.URL.Path, "/register") ||
+				strings.Contains(r.URL.Path, "/health") ||
+				strings.Contains(r.URL.Path, "/debug/") ||
+				strings.Contains(r.URL.Path, "/totp/") {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -588,7 +577,7 @@ func authMiddleware(machineService *services.MachineService) mux.MiddlewareFunc 
 			}
 
 			clientSecret := parts[1]
-			
+
 			// Get machine GUID from header
 			machineGUID := r.Header.Get("X-Machine-GUID")
 			if machineGUID == "" {
@@ -658,41 +647,41 @@ func startCleanupRoutine() {
 func handleDebugMachines(machineService *services.MachineService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		log.Printf("Debug endpoint accessed from %s", r.RemoteAddr)
-		
+
 		// Get all machines from database for debugging
 		type DebugMachine struct {
-			MachineGUID     string    `db:"machine_guid" json:"machine_guid"`
-			Hostname        string    `db:"hostname" json:"hostname"`
-			IsEnabled       bool      `db:"is_enabled" json:"is_enabled"`
-			CreatedAt       time.Time `db:"created_at" json:"created_at"`
+			MachineGUID     string     `db:"machine_guid" json:"machine_guid"`
+			Hostname        string     `db:"hostname" json:"hostname"`
+			IsEnabled       bool       `db:"is_enabled" json:"is_enabled"`
+			CreatedAt       time.Time  `db:"created_at" json:"created_at"`
 			LastSeen        *time.Time `db:"last_seen" json:"last_seen"`
 			SecretExpiresAt *time.Time `db:"secret_expires_at" json:"secret_expires_at"`
 		}
-		
+
 		var machines []DebugMachine
 		err := database.DB.Select(&machines, `
 			SELECT machine_guid, hostname, is_enabled, created_at, last_seen, secret_expires_at 
 			FROM machines 
 			ORDER BY created_at DESC
 		`)
-		
+
 		if err != nil {
 			log.Printf("Debug endpoint error: %v", err)
 			http.Error(w, "Database error", http.StatusInternalServerError)
 			return
 		}
-		
+
 		log.Printf("Debug: Found %d registered machines", len(machines))
 		for _, m := range machines {
-			log.Printf("Debug: Machine %s (%s) - Enabled: %t, LastSeen: %v", 
+			log.Printf("Debug: Machine %s (%s) - Enabled: %t, LastSeen: %v",
 				m.MachineGUID, m.Hostname, m.IsEnabled, m.LastSeen)
 		}
-		
+
 		response := map[string]interface{}{
 			"total_machines": len(machines),
 			"machines":       machines,
 		}
-		
+
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(response)
 	}

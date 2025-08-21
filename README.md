@@ -160,8 +160,8 @@ src/main/java/com/yourcompany/twofa/
 ```cpp
 // Enhanced credential provider structure
 ├── Core/
-│   ├── CSampleCredential.cpp    # Main credential logic
-│   ├── CSampleProvider.cpp      # Provider implementation
+│   ├── CustomCredential.cpp    # Main credential logic
+│   ├── CustomProvider.cpp      # Provider implementation
 │   └── NetworkClient.cpp        # HTTP client for server communication
 ├── Services/
 │   ├── ConfigService.cpp        # Local configuration management

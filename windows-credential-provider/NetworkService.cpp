@@ -134,7 +134,7 @@ bool NetworkService::ValidateOTP(const AuthRequest& request, AuthResponse& respo
     std::wstring jsonRequest = CreateJsonFromAuthRequest(request);
     std::wstring jsonResponse;
     
-    std::wstring path = serverPath_ + L"/auth/validate";
+    std::wstring path = serverPath_ + L"/auth/validate-otp";
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
         return ParseAuthResponse(jsonResponse, response);
     } else {
@@ -181,6 +181,32 @@ bool NetworkService::SendHeartbeat(const std::wstring& machineGuid, const std::w
     return SendHttpRequest(path, jsonRequest, jsonResponse);
 }
 
+bool NetworkService::CheckUserStatus(const UserStatusRequest& request, UserStatusResponse& response) {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::CheckUserStatus\n");
+    
+    if (!initialized_ && !Initialize()) {
+        response.success = false;
+        response.error = L"Network service not initialized";
+        return false;
+    }
+
+    std::wstring jsonRequest = CreateJsonFromUserStatusRequest(request);
+    std::wstring jsonResponse;
+    
+    std::wstring path = serverPath_ + L"/auth/user/status";
+    
+    std::wstring debugMsg = L"[2FA-DEBUG] Checking user status for: " + request.username + L"@" + request.domain + L"\n";
+    OutputDebugStringW(debugMsg.c_str());
+    
+    if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
+        return ParseUserStatusResponse(jsonResponse, response);
+    } else {
+        response.success = false;
+        response.error = L"Network request failed";
+        return false;
+    }
+}
+
 bool NetworkService::RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRegistrationResponse& response) {
     OutputDebugStringW(L"[2FA-DEBUG] NetworkService::RegisterTOTP\n");
     
@@ -194,7 +220,7 @@ bool NetworkService::RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRe
                               L"\",\"domain\":\"" + request.domain + L"\"}";
     std::wstring jsonResponse;
     
-    std::wstring path = serverPath_ + L"/totp/register";
+    std::wstring path = serverPath_ + L"/auth/user/setup-totp";
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
         return ParseTOTPResponse(jsonResponse, response);
     } else {
@@ -218,7 +244,7 @@ bool NetworkService::VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegi
                               L"\",\"otp_code\":\"" + request.otp_code + L"\"}";
     std::wstring jsonResponse;
     
-    std::wstring path = serverPath_ + L"/totp/verify";
+    std::wstring path = serverPath_ + L"/auth/user/verify-totp-setup";
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
         return ParseTOTPResponse(jsonResponse, response);
     } else {
@@ -313,8 +339,29 @@ bool NetworkService::SendHttpRequest(const std::wstring& path, const std::wstrin
         return false;
     }
 
-    // Set content type header
+    // Set content type header and authentication headers
     std::wstring headers = L"Content-Type: application/json\r\n";
+    
+    // Add authentication headers if available
+    ConfigService& config = ConfigService::GetInstance();
+    std::wstring clientSecret = config.GetClientSecret();
+    std::wstring machineGUID = config.GetMachineGUID();
+    
+    if (!clientSecret.empty()) {
+        headers += L"Authorization: Bearer " + clientSecret + L"\r\n";
+        std::wstring authDebugMsg = L"[2FA-DEBUG] Adding Authorization header with secret length: " + std::to_wstring(clientSecret.length()) + L"\n";
+        OutputDebugStringW(authDebugMsg.c_str());
+    } else {
+        OutputDebugStringW(L"[2FA-DEBUG] No client secret available - skipping Authorization header\n");
+    }
+    
+    if (!machineGUID.empty()) {
+        headers += L"X-Machine-GUID: " + machineGUID + L"\r\n";
+        std::wstring guidDebugMsg = L"[2FA-DEBUG] Adding X-Machine-GUID header: " + machineGUID + L"\n";
+        OutputDebugStringW(guidDebugMsg.c_str());
+    } else {
+        OutputDebugStringW(L"[2FA-DEBUG] No machine GUID available - skipping X-Machine-GUID header\n");
+    }
     
     // Convert JSON data to UTF-8
     int utf8Length = WideCharToMultiByte(CP_UTF8, 0, jsonData.c_str(), -1, nullptr, 0, nullptr, nullptr);
@@ -387,6 +434,16 @@ std::wstring NetworkService::CreateJsonFromMachineRequest(const MachineRegistrat
          << L"\"ip_address\":\"" << request.ip_address << L"\","
          << L"\"os_version\":\"" << request.os_version << L"\","
          << L"\"credential_provider_version\":\"" << request.credential_provider_version << L"\""
+         << L"}";
+    return json.str();
+}
+
+std::wstring NetworkService::CreateJsonFromUserStatusRequest(const UserStatusRequest& request) {
+    std::wostringstream json;
+    json << L"{"
+         << L"\"machine_guid\":\"" << request.machine_guid << L"\","
+         << L"\"username\":\"" << request.username << L"\","
+         << L"\"domain\":\"" << request.domain << L"\""
          << L"}";
     return json.str();
 }
@@ -541,6 +598,91 @@ bool NetworkService::ParseTOTPResponse(const std::wstring& jsonResponse, TOTPReg
             }
         } else {
             response.message = L"TOTP operation failed";
+        }
+        return false;
+    }
+}
+
+bool NetworkService::ParseUserStatusResponse(const std::wstring& jsonResponse, UserStatusResponse& response) {
+    OutputDebugStringW((L"[2FA-DEBUG] Parsing user status response: " + jsonResponse + L"\n").c_str());
+    
+    if (jsonResponse.find(L"\"success\":true") != std::wstring::npos) {
+        response.success = true;
+        
+        // Extract message
+        size_t messageStart = jsonResponse.find(L"\"message\":\"");
+        if (messageStart != std::wstring::npos) {
+            messageStart += 11; // Length of "\"message\":\""
+            size_t messageEnd = jsonResponse.find(L"\"", messageStart);
+            if (messageEnd != std::wstring::npos) {
+                response.message = jsonResponse.substr(messageStart, messageEnd - messageStart);
+            }
+        }
+        
+        // Extract user_exists
+        if (jsonResponse.find(L"\"user_exists\":true") != std::wstring::npos) {
+            response.user_exists = true;
+        } else if (jsonResponse.find(L"\"user_exists\":false") != std::wstring::npos) {
+            response.user_exists = false;
+        }
+        
+        // Extract requires_2fa
+        if (jsonResponse.find(L"\"requires_2fa\":true") != std::wstring::npos) {
+            response.requires_2fa = true;
+        } else if (jsonResponse.find(L"\"requires_2fa\":false") != std::wstring::npos) {
+            response.requires_2fa = false;
+        }
+        
+        // Extract has_2fa_methods
+        if (jsonResponse.find(L"\"has_2fa_methods\":true") != std::wstring::npos) {
+            response.has_2fa_methods = true;
+        } else if (jsonResponse.find(L"\"has_2fa_methods\":false") != std::wstring::npos) {
+            response.has_2fa_methods = false;
+        }
+        
+        // Extract enforcement_mode
+        size_t enforcementStart = jsonResponse.find(L"\"enforcement_mode\":\"");
+        if (enforcementStart != std::wstring::npos) {
+            enforcementStart += 20; // Length of "\"enforcement_mode\":\""
+            size_t enforcementEnd = jsonResponse.find(L"\"", enforcementStart);
+            if (enforcementEnd != std::wstring::npos) {
+                response.enforcement_mode = jsonResponse.substr(enforcementStart, enforcementEnd - enforcementStart);
+            }
+        }
+        
+        // Extract allow_fallback
+        if (jsonResponse.find(L"\"allow_fallback\":true") != std::wstring::npos) {
+            response.allow_fallback = true;
+        } else if (jsonResponse.find(L"\"allow_fallback\":false") != std::wstring::npos) {
+            response.allow_fallback = false;
+        }
+        
+        return true;
+    } else {
+        response.success = false;
+        
+        // Extract error message
+        size_t errorStart = jsonResponse.find(L"\"error\":\"");
+        if (errorStart != std::wstring::npos) {
+            errorStart += 9; // Length of "\"error\":\""
+            size_t errorEnd = jsonResponse.find(L"\"", errorStart);
+            if (errorEnd != std::wstring::npos) {
+                response.error = jsonResponse.substr(errorStart, errorEnd - errorStart);
+            }
+        } else {
+            // Try message field as fallback
+            size_t messageStart = jsonResponse.find(L"\"message\":\"");
+            if (messageStart != std::wstring::npos) {
+                messageStart += 11; // Length of "\"message\":\""
+                size_t messageEnd = jsonResponse.find(L"\"", messageStart);
+                if (messageEnd != std::wstring::npos) {
+                    response.error = jsonResponse.substr(messageStart, messageEnd - messageStart);
+                } else {
+                    response.error = L"User status check failed";
+                }
+            } else {
+                response.error = L"User status check failed";
+            }
         }
         return false;
     }

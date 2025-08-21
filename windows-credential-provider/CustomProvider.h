@@ -1,12 +1,3 @@
-//
-// THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
-// ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED TO
-// THE IMPLIED WARRANTIES OF MERCHANTABILITY AND/OR FITNESS FOR A
-// PARTICULAR PURPOSE.
-//
-// Copyright (c) Microsoft Corporation. All rights reserved.
-//
-
 #include "common.h"
 #include "helpers.h"
 #include <windows.h>
@@ -14,9 +5,9 @@
 #include <new>
 #include <vector>
 
-#include "CSampleCredential.h"
+#include "CustomCredential.h"
 
-class CSampleProvider : public ICredentialProvider,
+class CustomProvider : public ICredentialProvider,
     public ICredentialProviderSetUserArray
 {
 public:
@@ -40,8 +31,8 @@ public:
     {
         static const QITAB qit[] =
         {
-            QITABENT(CSampleProvider, ICredentialProvider), // IID_ICredentialProvider
-            QITABENT(CSampleProvider, ICredentialProviderSetUserArray), // IID_ICredentialProviderSetUserArray
+            QITABENT(CustomProvider, ICredentialProvider), // IID_ICredentialProvider
+            QITABENT(CustomProvider, ICredentialProviderSetUserArray), // IID_ICredentialProviderSetUserArray
             {0},
         };
         return QISearch(this, qit, riid, ppv);
@@ -65,21 +56,23 @@ public:
 
     IFACEMETHODIMP SetUserArray(_In_ ICredentialProviderUserArray* users);
 
-    friend HRESULT CSample_CreateInstance(_In_ REFIID riid, _Outptr_ void** ppv);
+    friend HRESULT Custom_CreateInstance(_In_ REFIID riid, _Outptr_ void** ppv);
 
 protected:
-    CSampleProvider();
-    __override ~CSampleProvider();
+    CustomProvider();
+    __override ~CustomProvider();
 
 private:
     void _ReleaseEnumeratedCredentials();
     void _CreateEnumeratedCredentials();
     HRESULT _EnumerateCredentials();
+    bool _CheckServerConnectivity();
 
 private:
     long                                    _cRef;            // Used for reference counting.
-    std::vector<CSampleCredential*>         _credentials;     // Vector to store credentials for all users
+    std::vector<CustomCredential*>         _credentials;     // Vector to store credentials for all users
     bool                                    _fRecreateEnumeratedCredentials;
     CREDENTIAL_PROVIDER_USAGE_SCENARIO      _cpus;
     ICredentialProviderUserArray* _pCredProviderUserArray;
+    bool                                    _fServerConnected;       // Server connectivity status
 };

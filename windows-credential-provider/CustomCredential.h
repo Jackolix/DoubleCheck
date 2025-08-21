@@ -1,5 +1,5 @@
 //
-// CSampleCredential.h (Cleaned up and Fixed)
+// CustomCredential.h (Cleaned up and Fixed)
 //
 
 #pragma once
@@ -18,7 +18,7 @@
 #include "dll.h"
 #include "resource.h"
 
-class CSampleCredential : public ICredentialProviderCredential2, ICredentialProviderCredentialWithFieldOptions
+class CustomCredential : public ICredentialProviderCredential2, ICredentialProviderCredentialWithFieldOptions
 {
 public:
     // IUnknown
@@ -41,9 +41,9 @@ public:
     {
         static const QITAB qit[] =
         {
-            QITABENT(CSampleCredential, ICredentialProviderCredential), // IID_ICredentialProviderCredential
-            QITABENT(CSampleCredential, ICredentialProviderCredential2), // IID_ICredentialProviderCredential2
-            QITABENT(CSampleCredential, ICredentialProviderCredentialWithFieldOptions), //IID_ICredentialProviderCredentialWithFieldOptions
+            QITABENT(CustomCredential, ICredentialProviderCredential), // IID_ICredentialProviderCredential
+            QITABENT(CustomCredential, ICredentialProviderCredential2), // IID_ICredentialProviderCredential2
+            QITABENT(CustomCredential, ICredentialProviderCredentialWithFieldOptions), //IID_ICredentialProviderCredentialWithFieldOptions
             {0},
         };
         return QISearch(this, qit, riid, ppv);
@@ -94,10 +94,10 @@ public:
         _In_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR const* rgcpfd,
         _In_ FIELD_STATE_PAIR const* rgfsp,
         _In_ ICredentialProviderUser* pcpUser);
-    CSampleCredential();
+    CustomCredential();
 
 private:
-    virtual ~CSampleCredential();
+    virtual ~CustomCredential();
 
     // Core authentication methods
     BOOL ValidatePassword(PCWSTR pwzPassword);
