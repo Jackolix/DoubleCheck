@@ -5,11 +5,9 @@
 #include "RegistrationService.h"
 #include "ApplicationLogger.h"
 #include "ConfigService.h"
-#include <nlohmann/json.hpp>
 #include <sstream>
 #include <iomanip>
-
-using json = nlohmann::json;
+#include <regex>
 
 // Constants
 const std::string RegistrationService::ENDPOINT_AUTO_REGISTER = "/api/v1/machines/register/auto";
@@ -25,7 +23,7 @@ RegistrationService::RegistrationService()
     _secretStorage = std::make_unique<SecretStorage>();
     _networkService = std::make_unique<NetworkService>();
     
-    ApplicationLogger::LogInfo(L"RegistrationService initialized");
+    ApplicationLogger::GetInstance().LogInfo(L"RegistrationService initialized", L"RegistrationService");
 }
 
 RegistrationService::~RegistrationService()
@@ -277,29 +275,62 @@ RegistrationResult RegistrationService::RegisterWithManualToken(const std::strin
     return RegistrationResult::Success;
 }
 
+// Simple JSON value extractor
+std::string ExtractJsonValue(const std::string& json, const std::string& key, const std::string& defaultValue = "") {
+    std::string quotedKey = "\"" + key + "\"";
+    size_t keyPos = json.find(quotedKey);
+    if (keyPos == std::string::npos) return defaultValue;
+    
+    size_t colonPos = json.find(':', keyPos);
+    if (colonPos == std::string::npos) return defaultValue;
+    
+    size_t valueStart = colonPos + 1;
+    while (valueStart < json.length() && (json[valueStart] == ' ' || json[valueStart] == '\t')) {
+        valueStart++;
+    }
+    
+    if (valueStart >= json.length()) return defaultValue;
+    
+    size_t valueEnd;
+    if (json[valueStart] == '"') {
+        // String value
+        valueStart++; // Skip opening quote
+        valueEnd = json.find('"', valueStart);
+        if (valueEnd == std::string::npos) return defaultValue;
+        return json.substr(valueStart, valueEnd - valueStart);
+    } else {
+        // Number or boolean value
+        valueEnd = json.find_first_of(",}", valueStart);
+        if (valueEnd == std::string::npos) valueEnd = json.length();
+        std::string value = json.substr(valueStart, valueEnd - valueStart);
+        // Trim whitespace
+        value.erase(0, value.find_first_not_of(" \t"));
+        value.erase(value.find_last_not_of(" \t") + 1);
+        return value;
+    }
+}
+
 bool RegistrationService::ValidateServerResponse(const std::string& response, RegistrationResponse& parsed)
 {
     try
     {
-        json j = json::parse(response);
+        parsed.success = (ExtractJsonValue(response, "success") == "true");
+        parsed.clientSecret = ExtractJsonValue(response, "client_secret");
+        parsed.machineId = ExtractJsonValue(response, "machine_id");
+        parsed.errorCode = ExtractJsonValue(response, "error");
+        parsed.message = ExtractJsonValue(response, "message");
         
-        parsed.success = j.value("success", false);
-        parsed.clientSecret = j.value("client_secret", "");
-        parsed.machineId = j.value("machine_id", "");
-        parsed.errorCode = j.value("error", "");
-        parsed.message = j.value("message", "");
-        parsed.tokenRemainingUses = j.value("token_remaining_uses", 0);
+        std::string tokenUsesStr = ExtractJsonValue(response, "token_remaining_uses", "0");
+        parsed.tokenRemainingUses = std::stoi(tokenUsesStr);
         
-        // Parse server config if present
-        if (j.contains("server_config"))
-        {
-            parsed.serverConfig = j["server_config"].dump();
-        }
+        // For server config, just extract the whole server_config object as string
+        // This is simplified - in a real implementation you'd parse it properly
+        parsed.serverConfig = ExtractJsonValue(response, "server_config");
         
         // Parse expiration timestamp if present
-        if (j.contains("secret_expires_at"))
+        std::string expiresStr = ExtractJsonValue(response, "secret_expires_at");
+        if (!expiresStr.empty())
         {
-            std::string expiresStr = j["secret_expires_at"];
             // Parse ISO 8601 timestamp - simplified implementation
             parsed.secretExpiresAt = time(nullptr) + (90 * 24 * 60 * 60); // Default 90 days
         }
@@ -310,7 +341,7 @@ bool RegistrationService::ValidateServerResponse(const std::string& response, Re
         
         return true;
     }
-    catch (const json::exception& e)
+    catch (const std::exception& e)
     {
         _lastRegistrationError = "JSON parse error: " + std::string(e.what());
         ApplicationLogger::LogError(L"Failed to parse registration response JSON");
@@ -320,37 +351,43 @@ bool RegistrationService::ValidateServerResponse(const std::string& response, Re
 
 std::string RegistrationService::BuildRegistrationRequest()
 {
-    json request;
-    request["machine_guid"] = GetMachineGUID();
-    request["hostname"] = GetHostname();
-    request["os_version"] = GetOSVersion();
-    request["credential_provider_version"] = CREDENTIAL_PROVIDER_VERSION;
+    std::ostringstream json;
+    json << "{";
+    json << "\"machine_guid\":\"" << GetMachineGUID() << "\",";
+    json << "\"hostname\":\"" << GetHostname() << "\",";
+    json << "\"os_version\":\"" << GetOSVersion() << "\",";
+    json << "\"credential_provider_version\":\"" << CREDENTIAL_PROVIDER_VERSION << "\"";
+    json << "}";
     
-    return request.dump();
+    return json.str();
 }
 
 std::string RegistrationService::BuildDeployTokenRequest(const std::string& token)
 {
-    json request;
-    request["deploy_token"] = token;
-    request["machine_guid"] = GetMachineGUID();
-    request["hostname"] = GetHostname();
-    request["os_version"] = GetOSVersion();
-    request["credential_provider_version"] = CREDENTIAL_PROVIDER_VERSION;
+    std::ostringstream json;
+    json << "{";
+    json << "\"deploy_token\":\"" << token << "\",";
+    json << "\"machine_guid\":\"" << GetMachineGUID() << "\",";
+    json << "\"hostname\":\"" << GetHostname() << "\",";
+    json << "\"os_version\":\"" << GetOSVersion() << "\",";
+    json << "\"credential_provider_version\":\"" << CREDENTIAL_PROVIDER_VERSION << "\"";
+    json << "}";
     
-    return request.dump();
+    return json.str();
 }
 
 std::string RegistrationService::BuildManualTokenRequest(const std::string& token)
 {
-    json request;
-    request["manual_token"] = token;
-    request["machine_guid"] = GetMachineGUID();
-    request["hostname"] = GetHostname();
-    request["os_version"] = GetOSVersion();
-    request["credential_provider_version"] = CREDENTIAL_PROVIDER_VERSION;
+    std::ostringstream json;
+    json << "{";
+    json << "\"manual_token\":\"" << token << "\",";
+    json << "\"machine_guid\":\"" << GetMachineGUID() << "\",";
+    json << "\"hostname\":\"" << GetHostname() << "\",";
+    json << "\"os_version\":\"" << GetOSVersion() << "\",";
+    json << "\"credential_provider_version\":\"" << CREDENTIAL_PROVIDER_VERSION << "\"";
+    json << "}";
     
-    return request.dump();
+    return json.str();
 }
 
 bool RegistrationService::SaveRegistrationResult(const RegistrationResponse& response)

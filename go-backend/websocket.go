@@ -276,11 +276,34 @@ func handleWSHeartbeatMessage(machineGUID string, data map[string]interface{}, m
 }
 
 func wsClientHandler(hub *Hub, w http.ResponseWriter, r *http.Request) {
+	clientIP := r.RemoteAddr
+	log.Printf("WebSocket connection attempt from %s", clientIP)
+	
 	// Authenticate the client using the same logic as the auth middleware
 	machineGUID := r.Header.Get("X-Machine-GUID")
 	authHeader := r.Header.Get("Authorization")
 	
+	log.Printf("WebSocket auth headers - Machine-GUID: '%s', Authorization: '%s'", 
+		machineGUID, 
+		func() string {
+			if authHeader == "" {
+				return "<empty>"
+			}
+			if len(authHeader) > 20 {
+				return authHeader[:20] + "..."
+			}
+			return authHeader
+		}())
+	
+	// Log all headers for debugging
+	log.Printf("WebSocket all headers:")
+	for name, values := range r.Header {
+		log.Printf("  %s: %v", name, values)
+	}
+	
 	if machineGUID == "" || authHeader == "" {
+		log.Printf("WebSocket authentication failed: Missing headers - GUID: %t, Auth: %t", 
+			machineGUID != "", authHeader != "")
 		http.Error(w, "Missing authentication headers", http.StatusUnauthorized)
 		return
 	}
@@ -288,11 +311,20 @@ func wsClientHandler(hub *Hub, w http.ResponseWriter, r *http.Request) {
 	// Extract bearer token
 	parts := strings.SplitN(authHeader, " ", 2)
 	if len(parts) != 2 || parts[0] != "Bearer" {
+		log.Printf("WebSocket authentication failed: Invalid Authorization header format. Parts: %d, Type: '%s'", 
+			len(parts), func() string {
+				if len(parts) > 0 {
+					return parts[0]
+				}
+				return "<none>"
+			}())
 		http.Error(w, "Invalid Authorization header format", http.StatusUnauthorized)
 		return
 	}
 
 	clientSecret := parts[1]
+	log.Printf("WebSocket validating client secret for machine %s (secret length: %d chars)", 
+		machineGUID, len(clientSecret))
 	
 	// Create machine service for validation
 	machineService := services.NewMachineService()
@@ -300,9 +332,12 @@ func wsClientHandler(hub *Hub, w http.ResponseWriter, r *http.Request) {
 	// Validate client secret
 	machine, err := machineService.ValidateClientSecret(machineGUID, clientSecret)
 	if err != nil {
+		log.Printf("WebSocket authentication failed for machine %s: %v", machineGUID, err)
 		http.Error(w, "Invalid client credentials", http.StatusUnauthorized)
 		return
 	}
+	
+	log.Printf("WebSocket authentication successful for machine %s (%s)", machineGUID, machine.Hostname)
 
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {

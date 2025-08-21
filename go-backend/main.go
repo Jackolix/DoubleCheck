@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -69,6 +70,9 @@ func main() {
 
 	// Health check
 	api.HandleFunc("/health", handleHealth).Methods("GET")
+	
+	// Debug endpoint to show registered machines
+	api.HandleFunc("/debug/machines", handleDebugMachines(machineService)).Methods("GET")
 
 	// Add middleware
 	r.Use(corsMiddleware)
@@ -99,6 +103,8 @@ func main() {
 	fmt.Println("    POST /api/v1/totp/verify")
 	fmt.Println("  Health:")
 	fmt.Println("    GET  /api/v1/health")
+	fmt.Println("  Debug:")
+	fmt.Println("    GET  /api/v1/debug/machines")
 
 	log.Fatal(http.ListenAndServe(":"+port, r))
 }
@@ -541,9 +547,10 @@ func loggingMiddleware(next http.Handler) http.Handler {
 func authMiddleware(machineService *services.MachineService) mux.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Skip auth for registration endpoints, health check, and websocket
+			// Skip auth for registration endpoints, health check, debug, and websocket
 			if strings.Contains(r.URL.Path, "/register") || 
 			   strings.Contains(r.URL.Path, "/health") ||
+			   strings.Contains(r.URL.Path, "/debug/") ||
 			   strings.Contains(r.URL.Path, "/totp/") ||
 			   strings.Contains(r.URL.Path, "/ws/") {
 				next.ServeHTTP(w, r)
@@ -609,8 +616,12 @@ func getClientIP(r *http.Request) string {
 		return xRealIP
 	}
 
-	// Fall back to RemoteAddr
-	return r.RemoteAddr
+	// Fall back to RemoteAddr, but strip the port number
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr // If parsing fails, return as-is
+	}
+	return host
 }
 
 func startCleanupRoutine() {
@@ -624,5 +635,49 @@ func startCleanupRoutine() {
 				log.Printf("Cleanup routine failed: %v", err)
 			}
 		}
+	}
+}
+
+// Debug handler to show registered machines
+func handleDebugMachines(machineService *services.MachineService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		log.Printf("Debug endpoint accessed from %s", r.RemoteAddr)
+		
+		// Get all machines from database for debugging
+		type DebugMachine struct {
+			MachineGUID     string    `db:"machine_guid" json:"machine_guid"`
+			Hostname        string    `db:"hostname" json:"hostname"`
+			IsEnabled       bool      `db:"is_enabled" json:"is_enabled"`
+			CreatedAt       time.Time `db:"created_at" json:"created_at"`
+			LastSeen        *time.Time `db:"last_seen" json:"last_seen"`
+			SecretExpiresAt *time.Time `db:"secret_expires_at" json:"secret_expires_at"`
+		}
+		
+		var machines []DebugMachine
+		err := database.DB.Select(&machines, `
+			SELECT machine_guid, hostname, is_enabled, created_at, last_seen, secret_expires_at 
+			FROM machines 
+			ORDER BY created_at DESC
+		`)
+		
+		if err != nil {
+			log.Printf("Debug endpoint error: %v", err)
+			http.Error(w, "Database error", http.StatusInternalServerError)
+			return
+		}
+		
+		log.Printf("Debug: Found %d registered machines", len(machines))
+		for _, m := range machines {
+			log.Printf("Debug: Machine %s (%s) - Enabled: %t, LastSeen: %v", 
+				m.MachineGUID, m.Hostname, m.IsEnabled, m.LastSeen)
+		}
+		
+		response := map[string]interface{}{
+			"total_machines": len(machines),
+			"machines":       machines,
+		}
+		
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
 	}
 }

@@ -1601,6 +1601,12 @@ bool CSampleCredential::Initialize2FAConfig()
         else {
             ApplicationLogger::GetInstance().LogInfo(L"ConfigService initialized successfully", L"CSampleCredential");
             OutputDebugStringW(L"[2FA-DEBUG] Configuration initialized successfully\n");
+            
+            // Check if machine is registered and perform registration if needed
+            if (config.GetClientSecret().empty()) {
+                ApplicationLogger::GetInstance().LogInfo(L"Machine not registered, WebSocket will be disabled until manual registration", L"CSampleCredential");
+                OutputDebugStringW(L"[2FA-DEBUG] Machine not registered - WebSocket connections will fail until machine is registered via backend API\n");
+            }
         }
     }
     catch (...) {

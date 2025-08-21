@@ -55,6 +55,7 @@ bool WebSocketService::Connect() {
     }
 
     LogWebSocketEvent(L"Attempting WebSocket connection", serverHost_ + L":" + std::to_wstring(serverPort_));
+    LogWebSocketEvent(L"Server path", serverPath_);
 
     // Get machine GUID and client secret from config
     ConfigService& config = ConfigService::GetInstance();
@@ -154,9 +155,19 @@ bool WebSocketService::EstablishWebSocketConnection() {
         return false;
     }
 
-    // Add authentication headers
+    // Set WebSocket upgrade option - this is the proper way for WinHTTP WebSockets
+    if (!WinHttpSetOption(hWebSocket_, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, NULL, 0)) {
+        LogWebSocketEvent(L"Failed to set WebSocket upgrade option", std::to_wstring(GetLastError()));
+        return false;
+    }
+
+    // Add authentication headers only - WinHTTP will handle WebSocket headers automatically
     std::wstring authHeader = L"Authorization: Bearer " + clientSecret_;
     std::wstring guidHeader = L"X-Machine-GUID: " + machineGuid_;
+    
+    LogWebSocketEvent(L"Adding authentication headers");
+    LogWebSocketEvent(L"Auth", authHeader);
+    LogWebSocketEvent(L"GUID", guidHeader);
     
     WinHttpAddRequestHeaders(hWebSocket_, authHeader.c_str(), -1, WINHTTP_ADDREQ_FLAG_ADD);
     WinHttpAddRequestHeaders(hWebSocket_, guidHeader.c_str(), -1, WINHTTP_ADDREQ_FLAG_ADD);
@@ -183,6 +194,17 @@ bool WebSocketService::EstablishWebSocketConnection() {
             return false;
         }
     }
+
+    // Complete WebSocket upgrade using WinHTTP WebSocket API
+    HINTERNET hWebSocketHandle = WinHttpWebSocketCompleteUpgrade(hWebSocket_, 0);
+    if (hWebSocketHandle == NULL) {
+        LogWebSocketEvent(L"Failed to complete WebSocket upgrade", std::to_wstring(GetLastError()));
+        return false;
+    }
+
+    // Replace the HTTP handle with the WebSocket handle
+    WinHttpCloseHandle(hWebSocket_);
+    hWebSocket_ = hWebSocketHandle;
 
     LogWebSocketEvent(L"WebSocket upgrade successful");
     return true;

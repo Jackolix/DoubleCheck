@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"log"
 	"time"
 
 	"2fa-backend/database"
@@ -247,17 +248,47 @@ func (ms *MachineService) RegisterMachineWithManualToken(req ManualTokenRegistra
 
 // ValidateClientSecret validates a machine's client secret
 func (ms *MachineService) ValidateClientSecret(machineGUID, clientSecret string) (*models.Machine, error) {
+	log.Printf("MachineService: Validating client secret for machine %s", machineGUID)
+	log.Printf("MachineService: Client secret length: %d chars", len(clientSecret))
+	
+	// Check if machine exists first (without secret validation)
+	var machineCount int
+	err := database.DB.Get(&machineCount, `SELECT COUNT(*) FROM machines WHERE machine_guid = $1`, machineGUID)
+	if err != nil {
+		log.Printf("MachineService: Error checking machine existence: %v", err)
+		return nil, fmt.Errorf("database error checking machine: %v", err)
+	}
+	
+	if machineCount == 0 {
+		log.Printf("MachineService: Machine with GUID %s not found in database", machineGUID)
+		return nil, fmt.Errorf("machine not registered")
+	}
+	
+	log.Printf("MachineService: Machine %s exists in database, validating secret", machineGUID)
+	
 	hashedSecret := database.HashPassword(clientSecret)
+	log.Printf("MachineService: Hashed secret length: %d chars", len(hashedSecret))
 
 	var machine models.Machine
-	err := database.DB.Get(&machine, `
+	err = database.DB.Get(&machine, `
 		SELECT * FROM machines 
 		WHERE machine_guid = $1 AND client_secret_hash = $2 AND is_enabled = true
 	`, machineGUID, hashedSecret)
 
 	if err != nil {
-		return nil, err
+		log.Printf("MachineService: Secret validation failed for machine %s: %v", machineGUID, err)
+		
+		// Check if it's just wrong secret vs other error
+		var machineWithGUID models.Machine
+		guidErr := database.DB.Get(&machineWithGUID, `SELECT * FROM machines WHERE machine_guid = $1`, machineGUID)
+		if guidErr == nil {
+			log.Printf("MachineService: Machine exists but secret doesn't match. Is enabled: %t", machineWithGUID.IsEnabled)
+		}
+		
+		return nil, fmt.Errorf("invalid client secret")
 	}
+	
+	log.Printf("MachineService: Secret validation successful for machine %s (%s)", machineGUID, machine.Hostname)
 
 	// Check if secret is expired
 	if machine.IsSecretExpired() {

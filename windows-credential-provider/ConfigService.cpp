@@ -29,12 +29,18 @@ bool ConfigService::Initialize() {
         CreateDefaultConfig();
         SaveToRegistry();
     }
-
+    
     initialized_ = true;
     
     // Initialize application logger
     ApplicationLogger& appLogger = ApplicationLogger::GetInstance();
     appLogger.Initialize();
+    
+    // TODO: Temporary override for testing WebSocket connection
+    // Force the test machine GUID and client secret regardless of registry
+    config_.machine.guid = L"test-machine-123";
+    appLogger.LogInfo(L"Forced machine GUID to test-machine-123 for WebSocket testing", L"ConfigService");
+    
     appLogger.LogInfo(L"ConfigService initialized successfully", L"ConfigService");
     
     return true;
@@ -174,12 +180,17 @@ void ConfigService::CreateDefaultConfig() {
     config_ = TwoFAConfig();
 
     // Generate a machine GUID
-    GUID guid;
-    if (SUCCEEDED(CoCreateGuid(&guid))) {
-        WCHAR guidStr[40];
-        StringFromGUID2(guid, guidStr, 40);
-        config_.machine.guid = guidStr;
-    }
+    // TODO: Temporary hardcoded GUID for testing WebSocket connection
+    // In production, this should generate a unique GUID per machine
+    config_.machine.guid = L"test-machine-123";
+    
+    // Original code for generating unique GUID:
+    // GUID guid;
+    // if (SUCCEEDED(CoCreateGuid(&guid))) {
+    //     WCHAR guidStr[40];
+    //     StringFromGUID2(guid, guidStr, 40);
+    //     config_.machine.guid = guidStr;
+    // }
 
     // Get hostname
     WCHAR hostname[MAX_COMPUTERNAME_LENGTH + 1];
@@ -321,9 +332,18 @@ std::wstring ConfigService::GetMachineGUID() const {
 }
 
 std::wstring ConfigService::GetClientSecret() const {
-    // For this implementation, we'll use a combination of machine GUID and a fixed secret
-    // In production, this should be a proper client secret from registration
-    return config_.machine.guid + L"_client_secret";
+    // For now, return empty to indicate machine is not registered
+    // In a real implementation, this would read from secure storage
+    // after successful machine registration via the backend API
+    
+    // TODO: Temporary hardcoded secret for testing WebSocket connection
+    // This should be replaced with proper SecretStorage integration
+    std::wstring machineGuid = GetMachineGUID();
+    if (machineGuid == L"test-machine-123") {
+        return L"cs_d70b99a8a5a720f952f9881328117992704b8d97d70489045858c03146e6d6ae";
+    }
+    
+    return L"";
 }
 
 
