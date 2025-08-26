@@ -40,53 +40,26 @@ export const Documentation = () => {
       case 'overview':
         return (
           <div>
-            <Title level={1}>Enterprise 2FA Authentication System</Title>
+            <Title level={1}>2FA Credential Provider</Title>
             <Paragraph style={{ fontSize: '18px', color: '#a6a6a6' }}>
-              A comprehensive two-factor authentication solution designed for Windows environments. 
-              Provides seamless integration with existing Active Directory and Entra ID infrastructure.
+              Adds 2FA to Windows login using TOTP (Google Authenticator, Authy, etc).
             </Paragraph>
 
-            <Alert 
-              message="Production Ready" 
-              description="This system is currently deployed in enterprise environments serving thousands of users." 
-              type="success" 
-              showIcon 
-              style={{ marginBottom: '24px' }}
-            />
-
-            <Title level={2}>Key Features</Title>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '16px', marginBottom: '32px' }}>
-              <Card>
-                <Space direction="vertical">
-                  <SafetyOutlined style={{ fontSize: '32px', color: '#1890ff' }} />
-                  <Title level={4}>Windows Integration</Title>
-                  <Paragraph>Native credential provider with seamless Windows login experience</Paragraph>
-                </Space>
-              </Card>
-              <Card>
-                <Space direction="vertical">
-                  <CloudOutlined style={{ fontSize: '32px', color: '#1890ff' }} />
-                  <Title level={4}>Cloud & On-Premises</Title>
-                  <Paragraph>Flexible deployment options to meet your infrastructure needs</Paragraph>
-                </Space>
-              </Card>
-              <Card>
-                <Space direction="vertical">
-                  <DesktopOutlined style={{ fontSize: '32px', color: '#1890ff' }} />
-                  <Title level={4}>Centralized Management</Title>
-                  <Paragraph>Web-based admin interface for user and machine management</Paragraph>
-                </Space>
-              </Card>
-            </div>
-
-            <Title level={2}>Architecture</Title>
-            <Paragraph>
-              The system consists of three main components:
-            </Paragraph>
+            <Title level={2}>What it does</Title>
             <ul style={{ color: '#a6a6a6', lineHeight: '1.8' }}>
-              <li><strong style={{ color: '#fff' }}>Windows Credential Provider</strong> - Native Windows component that handles authentication</li>
-              <li><strong style={{ color: '#fff' }}>Go Backend Server</strong> - High-performance REST API server with PostgreSQL database</li>
-              <li><strong style={{ color: '#fff' }}>React Admin Interface</strong> - Modern web-based management console</li>
+              <li>Adds 2FA prompt to Windows login screen</li>
+              <li>Works with TOTP apps (Google Authenticator, Authy, etc.)</li>
+              <li>Caches codes for offline use</li>
+              <li>Web interface for managing users and machines</li>
+              <li>Works over RDP and console logins</li>
+            </ul>
+
+            <Title level={2}>Components</Title>
+            <ul style={{ color: '#a6a6a6', lineHeight: '1.8' }}>
+              <li><strong style={{ color: '#fff' }}>Windows Client (C++)</strong> - Credential provider DLL that Windows loads</li>
+              <li><strong style={{ color: '#fff' }}>Go Backend</strong> - HTTP API for validating codes</li>
+              <li><strong style={{ color: '#fff' }}>React Frontend</strong> - Web admin interface</li>
+              <li><strong style={{ color: '#fff' }}>PostgreSQL Database</strong> - Stores users, machines, and audit logs</li>
             </ul>
           </div>
         )
@@ -94,66 +67,46 @@ export const Documentation = () => {
       case 'quick-start':
         return (
           <div>
-            <Title level={1}>Quick Start Guide</Title>
+            <Title level={1}>Quick Start</Title>
             <Paragraph style={{ fontSize: '18px', color: '#a6a6a6' }}>
-              Get up and running with the Enterprise 2FA system in under 30 minutes.
+              Get the 2FA system running in a few steps.
             </Paragraph>
 
-            <Alert 
-              message="Prerequisites" 
-              description="Ensure you have Docker, PostgreSQL, and Windows Admin rights before starting." 
-              type="info" 
-              showIcon 
-              style={{ marginBottom: '24px' }}
-            />
-
-            <Title level={2}>1. Deploy the Backend Server</Title>
+            <Title level={2}>1. Deploy Server</Title>
             <Card>
               <pre style={{ background: '#1f1f1f', padding: '16px', borderRadius: '6px', overflow: 'auto' }}>
-{`# Clone the repository
-git clone https://github.com/your-org/custom-credential-provider.git
+{`git clone <repository>
 cd custom-credential-provider
-
-# Start with Docker Compose
-docker-compose up -d
-
-# Or run Go backend directly
-cd go-backend
-go run main.go`}
+cp .env.example .env
+# Edit .env with your passwords
+docker-compose -f docker-compose.self-host.yml up -d`}
               </pre>
             </Card>
 
-            <Title level={2}>2. Configure the Database</Title>
+            <Title level={2}>2. Build Windows Installer</Title>
             <Card>
               <pre style={{ background: '#1f1f1f', padding: '16px', borderRadius: '6px', overflow: 'auto' }}>
-{`# Set environment variables
-export DB_HOST=localhost
-export DB_PORT=5432
-export DB_NAME=twofa_db
-export DB_PASSWORD=your_password
+{`# Install WiX
+dotnet tool install --global wix
 
-# Run database migrations
-./migrate-db.sh`}
+# Build MSI
+cd installer
+wix build Product-configurable.wxs -arch x64`}
               </pre>
             </Card>
 
-            <Title level={2}>3. Install Credential Provider</Title>
+            <Title level={2}>3. Deploy to Windows Machines</Title>
             <Card>
               <pre style={{ background: '#1f1f1f', padding: '16px', borderRadius: '6px', overflow: 'auto' }}>
-{`# Run as Administrator
-msiexec /i Enterprise2FACredentialProvider.msi /quiet
-
-# Configure server endpoint
-reg add "HKLM\\SOFTWARE\\Enterprise2FA" /v ServerEndpoint /t REG_SZ /d "https://your-server/api/v1"`}
+{`# Install with server URL
+msiexec /i Enterprise2FACredentialProvider.msi /quiet ^
+  SERVER_ENDPOINT="https://your-server.com/api/v1"`}
               </pre>
             </Card>
 
-            <Title level={2}>4. Access Admin Interface</Title>
+            <Title level={2}>4. Access Web Interface</Title>
             <Paragraph>
-              Open your browser and navigate to <Text code>http://localhost:3000</Text>
-            </Paragraph>
-            <Paragraph>
-              Default credentials: <Text code>admin / admin</Text>
+              Navigate to <Text code>http://localhost</Text> to manage users and machines.
             </Paragraph>
           </div>
         )

@@ -1,44 +1,35 @@
-# Enterprise 2FA Credential Provider - MSI Installer
+# MSI Installer
 
-**Configurable MSI installer** for the Enterprise 2FA Credential Provider with full deployment automation support.
+Builds Windows installer package for the 2FA credential provider.
 
-## 🚀 Quick Start
+## Building
 
-### **Install WiX v4**
+Install WiX v4:
 ```cmd
 dotnet tool install --global wix
 ```
 
-### **Build MSI**
+Build the MSI:
 ```cmd
 cd installer
 wix build Product-configurable.wxs -arch x64 -o Enterprise2FACredentialProvider.msi
 ```
 
-### **Deploy with Configuration**
-```cmd
-# Basic installation with custom server
-msiexec /i Enterprise2FACredentialProvider.msi SERVER_ENDPOINT="https://2fa.company.com:8443/api/v1"
+## Installing
 
-# Silent enterprise deployment
-msiexec /i Enterprise2FACredentialProvider.msi /quiet ^
-  SERVER_ENDPOINT="https://2fa-prod.company.com:8443/api/v1" ^
-  ENFORCEMENT_MODE="all_users" ^
-  LOGGING_LEVEL="info"
+Basic install:
+```cmd
+msiexec /i Enterprise2FACredentialProvider.msi SERVER_ENDPOINT="https://your-server.com/api/v1"
 ```
 
-## 📁 Files Overview
+Silent install:
+```cmd
+msiexec /i Enterprise2FACredentialProvider.msi /quiet ^
+  SERVER_ENDPOINT="https://your-server.com/api/v1" ^
+  ENFORCEMENT_MODE="all_users"
+```
 
-| File | Purpose |
-|------|---------|
-| `Product-configurable.wxs` | **Main WiX installer configuration** - builds configurable MSI |
-| `Deploy-CredentialProvider-Enhanced.ps1` | **PowerShell deployment script** with full parameter validation |
-| `Deploy-Examples.md` | **Complete deployment examples** for all scenarios |
-| `README.md` | This file - installation and deployment guide |
-
-## ⚙️ Configuration Properties
-
-**All settings can be configured during MSI installation:**
+## Configuration options
 
 | Property | Default | Description |
 |----------|---------|-------------|
@@ -51,128 +42,63 @@ msiexec /i Enterprise2FACredentialProvider.msi /quiet ^
 | `MAX_FAILED_ATTEMPTS` | `3` | Max failed attempts before lockout |
 | `LOCKOUT_DURATION_MINUTES` | `30` | Lockout duration in minutes |
 
-## 📋 Deployment Examples
+## Mass deployment
 
-### **Development Environment**
-```cmd
-msiexec /i Enterprise2FACredentialProvider.msi ^
-  SERVER_ENDPOINT="http://localhost:8080/api/v1" ^
-  LOGGING_LEVEL="debug" ^
-  ENFORCEMENT_MODE="registered_only"
-```
+**Group Policy (GPO):**
+1. Copy MSI to domain folder
+2. Create GPO → Software Settings → Software Installation
+3. Add MSI with server URL property
 
-### **Production Environment**
+**Microsoft Intune:**
+- Install command: `msiexec /i Enterprise2FACredentialProvider.msi /quiet SERVER_ENDPOINT="https://your-server.com/api/v1"`
+- Detection rule: Registry key `HKLM\SOFTWARE\YourCompany\2FA`
+
+**SCCM:**
 ```cmd
 msiexec /i Enterprise2FACredentialProvider.msi /quiet ^
-  SERVER_ENDPOINT="https://2fa-prod.company.com:8443/api/v1" ^
-  ENFORCEMENT_MODE="all_users" ^
-  REQUIRE_FOR_RDP="1" ^
-  LOGGING_LEVEL="warn" ^
-  MAX_FAILED_ATTEMPTS="3" ^
-  LOCKOUT_DURATION_MINUTES="60"
+  SERVER_ENDPOINT="https://your-server.com/api/v1"
 ```
 
-### **PowerShell Deployment**
-```powershell
-.\Deploy-CredentialProvider-Enhanced.ps1 -Silent ^
-  -ServerEndpoint "https://2fa.company.com:8443/api/v1" ^
-  -EnforcementMode "all_users" ^
-  -LoggingLevel "info" ^
-  -MaxFailedAttempts 5
-```
+## Prerequisites
 
-## 🏢 Enterprise Deployment
+- WiX v4: `dotnet tool install --global wix`
+- Built credential provider DLL at `../windows-credential-provider/x64/Release/SampleV2CredentialProvider.dll`
 
-### **Group Policy (GPO)**
-1. Copy MSI to SYSVOL: `\\domain\sysvol\domain\software\`
-2. Create GPO → Computer Configuration → Software Settings → Software Installation
-3. Add MSI with properties:
-   ```
-   SERVER_ENDPOINT="https://2fa.corp.internal:8443/api/v1" ENFORCEMENT_MODE="all_users"
-   ```
+## Build process
 
-### **Microsoft Intune**
-- **Install command:** `msiexec /i Enterprise2FACredentialProvider.msi /quiet SERVER_ENDPOINT="https://2fa.company.com/api/v1"`
-- **Uninstall command:** `msiexec /x Enterprise2FACredentialProvider.msi /quiet`
-- **Detection rule:** Registry key `HKLM\SOFTWARE\YourCompany\2FA`
-
-### **SCCM (System Center)**
 ```cmd
-msiexec /i Enterprise2FACredentialProvider.msi /quiet /l*v "%TEMP%\2FA-Install.log" ^
-  SERVER_ENDPOINT="https://2fa.internal.company.com/api/v1" ^
-  ENFORCEMENT_MODE="all_users"
-```
-
-## 🛠️ Build Requirements
-
-### **Prerequisites**
-- **WiX v4:** `dotnet tool install --global wix`
-- **Credential Provider DLL:** Must be built first at `../windows-credential-provider/x64/Release/SampleV2CredentialProvider.dll`
-
-### **Build Process**
-```cmd
-# 1. Build the credential provider
+# 1. Build credential provider first
 cd windows-credential-provider
 msbuild SampleV2CredentialProvider.sln /p:Configuration=Release /p:Platform=x64
 
-# 2. Build the MSI installer
+# 2. Build MSI
 cd ../installer
 wix build Product-configurable.wxs -arch x64 -o Enterprise2FACredentialProvider.msi
 ```
 
-## 📦 What the MSI Does
+## What it installs
 
-### **System Integration**
-- ✅ Installs credential provider DLL to `C:\Windows\System32\`
-- ✅ Registers with Windows authentication system (GUID: `{5fd3d285-0dd9-4362-8855-e0abaacd4af6}`)
-- ✅ Creates program directory at `C:\Program Files\2FA Credential Provider\`
-- ✅ Sets up logging directory at `C:\ProgramData\2FA\logs\`
+- Credential provider DLL to `C:\Windows\System32\`
+- Registry configuration at `HKLM\SOFTWARE\YourCompany\2FA`
+- Program files to `C:\Program Files\2FA Credential Provider\`
+- Log directory at `C:\ProgramData\2FA\logs\`
 
-### **Configuration**
-- ✅ Creates registry settings at `HKLM\SOFTWARE\YourCompany\2FA`
-- ✅ Uses MSI properties for all configuration values
-- ✅ No manual registry editing required
+## After installation
 
-### **User Experience**
-- ✅ 2FA prompt appears at Windows login
-- ✅ Works with RDP sessions (if enabled)
-- ✅ Graceful fallback if server unavailable
+Restart or log off/on to activate the credential provider.
 
-## 🔍 Verification
-
-After installation, verify configuration:
+Verify installation:
 ```cmd
-# Check registry values
+# Check registry
 reg query "HKLM\SOFTWARE\YourCompany\2FA" /v ServerEndpoint
-reg query "HKLM\SOFTWARE\YourCompany\2FA" /v TwoFAEnabled
 
-# Verify credential provider registration
-reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}"
-
-# Check DLL installation
+# Check DLL
 dir "C:\Windows\System32\SampleV2CredentialProvider.dll"
 ```
 
-## 🚨 Important Notes
+## Notes
 
-1. **Administrator privileges required** for installation
-2. **Restart or logoff/logon required** to activate credential provider
-3. **Properties are case-sensitive** - use exact names
-4. **URLs must include protocol** - `http://` or `https://`
-5. **Quotes required** for values with spaces or special characters
-
-## 📖 Additional Documentation
-
-- **[Deploy-Examples.md](Deploy-Examples.md)** - Complete deployment scenarios and troubleshooting
-- **[Deploy-CredentialProvider-Enhanced.ps1](Deploy-CredentialProvider-Enhanced.ps1)** - PowerShell deployment script
-
-## 🤝 Support
-
-For issues:
-- Check installation logs: `/l*v install.log` parameter
-- Verify credential provider logs: `C:\ProgramData\2FA\logs\credprov.log`
-- Review Windows Event Logs → System and Application
-
----
-
-**Enterprise-ready MSI installer with full configuration control during deployment** 🚀
+- Requires admin privileges
+- Properties are case-sensitive
+- URLs must include `http://` or `https://`
+- Use quotes for values with spaces

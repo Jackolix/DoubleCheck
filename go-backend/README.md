@@ -1,109 +1,76 @@
-# 2FA Go Backend
+# Go Backend API
 
-A simple Go backend for testing the Windows Credential Provider's network functionality.
+HTTP API server for the 2FA credential provider system.
 
-## Features
+## What it does
 
-- Basic OTP validation
-- Machine registration
-- Health checks
-- CORS enabled for testing
-- Simple in-memory storage
+- Validates TOTP codes from Windows clients
+- Manages users and their 2FA settings  
+- Handles machine registration
+- Generates offline codes for caching
+- Provides admin API for the web interface
 
-## Running the server
+## Running
 
 ```bash
 # Install dependencies
 go mod tidy
 
-# Run the server
+# Run in development
 go run main.go
+
+# Build for production
+go build -o 2fa-backend main.go
 ```
 
-The server will start on `http://localhost:8080`
+Server starts on `http://localhost:8080`
 
-## API Endpoints
+## Main endpoints
 
-### POST /api/v1/auth/validate
-Validate an OTP code for authentication.
+**Authentication:**
+- `POST /api/v1/auth/validate` - Validate TOTP code
+- `POST /api/v1/auth/user/setup-totp` - Set up TOTP for user
+- `POST /api/v1/auth/user/status` - Check if user needs setup
 
-**Request:**
-```json
-{
-  "machine_guid": "550e8400-e29b-41d4-a716-446655440000",
-  "username": "john.doe",
-  "domain": "CONTOSO",
-  "otp_code": "123456",
-  "method_type": "totp",
-  "session_id": "sess_12345"
-}
-```
+**Machines:**
+- `POST /api/v1/machines/register/auto` - Register machine  
+- `POST /api/v1/machines/heartbeat` - Machine check-in
+- `GET /api/v1/health` - Health check
 
-**Response:**
-```json
-{
-  "success": true,
-  "message": "Authentication successful",
-  "cache_duration_hours": 24,
-  "offline_codes": [
-    {
-      "otp_hash": "hash_of_valid_otp_1",
-      "valid_until": "2024-01-15T10:00:00Z"
-    }
-  ]
-}
-```
+**Admin:**
+- `GET /api/v1/users` - List users
+- `GET /api/v1/machines` - List machines
+- `POST /api/v1/tokens/deploy` - Create deploy token
 
-### POST /api/v1/auth/machine/register
-Register a new machine with the backend.
+## Database
 
-**Request:**
-```json
-{
-  "machine_guid": "550e8400-e29b-41d4-a716-446655440000",
-  "hostname": "DESKTOP-ABC123",
-  "ip_address": "192.168.1.100",
-  "os_version": "Windows 11",
-  "credential_provider_version": "1.0.0"
-}
-```
+Uses PostgreSQL with these main tables:
+- `users` - User accounts and settings
+- `machines` - Registered Windows machines  
+- `user_2fa_methods` - TOTP secrets and backup codes
+- `auth_attempts` - Login attempt logs
+- `deploy_tokens` - Machine registration tokens
 
-### GET /api/v1/health
-Health check endpoint.
+## Configuration
 
-## Valid OTP Codes (for testing)
+Set environment variables:
+- `DB_URL` - PostgreSQL connection string
+- `JWT_SECRET` - Token signing secret
+- `PORT` - Server port (default 8080)
 
-- `123456`
-- `654321` 
-- `111111`
-- `000000` (emergency code)
-
-## Testing with curl
+## Testing
 
 ```bash
-# Test authentication
+# Test auth endpoint
 curl -X POST http://localhost:8080/api/v1/auth/validate \
   -H "Content-Type: application/json" \
   -d '{
-    "machine_guid": "test-machine-123",
-    "username": "testuser",
-    "domain": "TESTDOMAIN", 
-    "otp_code": "123456",
-    "method_type": "totp",
-    "session_id": "test-session"
+    "machine_guid": "test-123",
+    "username": "testuser", 
+    "domain": "TESTDOMAIN",
+    "otp_code": "123456"
   }'
 
-# Test machine registration
-curl -X POST http://localhost:8080/api/v1/auth/machine/register \
-  -H "Content-Type: application/json" \
-  -d '{
-    "machine_guid": "test-machine-123",
-    "hostname": "TEST-PC",
-    "ip_address": "192.168.1.100",
-    "os_version": "Windows 11",
-    "credential_provider_version": "1.0.0"
-  }'
-
-# Test health check
+# Health check
 curl http://localhost:8080/api/v1/health
 ```

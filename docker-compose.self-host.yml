@@ -4,7 +4,7 @@ services:
   # All-in-one 2FA service (frontend + backend)
   app:
     # Option 1: Use pre-built image (recommended for production)
-    image: ghcr.io/jackolix/custom-credential-provider/all-in-one:latest
+    image: ghcr.io/jackolix/custom-credential-provider/all-in-one:refactor-176f905
     # Option 2: Build locally (uncomment the lines below and comment the image line above)
     # build:
     #   context: .
@@ -22,9 +22,6 @@ services:
       - DB_NAME=enterprise_2fa
       - DB_USERNAME=twofa_user
       - DB_PASSWORD=${DB_PASSWORD:-changeme123}
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-redis123}
       - JWT_SECRET=${JWT_SECRET:-your-super-secret-jwt-key-change-this}
       - SERVER_PORT=8080
       - TLS_ENABLED=false
@@ -40,8 +37,6 @@ services:
       - LICENSE_VALIDATION_URL=${LICENSE_VALIDATION_URL:-}
     depends_on:
       postgres:
-        condition: service_healthy
-      redis:
         condition: service_healthy
     networks:
       - enterprise-2fa
@@ -73,29 +68,9 @@ services:
       retries: 3
       start_period: 30s
 
-  # Redis cache
-  redis:
-    image: redis:7-alpine
-    container_name: enterprise-2fa-redis
-    restart: unless-stopped
-    command: redis-server --requirepass ${REDIS_PASSWORD:-redis123} --appendonly yes
-    ports:
-      - "6379:6379"  # Exposed for external access (optional)
-    volumes:
-      - redis_data:/data
-    networks:
-      - enterprise-2fa
-    healthcheck:
-      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s
 
 volumes:
   postgres_data:
-    driver: local
-  redis_data:
     driver: local
   app_logs:
     driver: local

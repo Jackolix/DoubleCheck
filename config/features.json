@@ -9,7 +9,7 @@
       "description": "Enable multi-tenant support for cloud deployments"
     },
     "landingPage": {
-      "enabled": false,
+      "enabled": true,
       "description": "Show landing page instead of direct login redirect"
     },
     "organizationManagement": {

@@ -64,7 +64,7 @@ let featureConfig: FeatureConfig = defaultConfig;
 export const initializeFeatures = async (): Promise<void> => {
   try {
     // Try to load from environment variable (build-time)
-    const buildTimeConfig = process.env.REACT_APP_FEATURE_CONFIG;
+    const buildTimeConfig = import.meta.env.VITE_FEATURE_CONFIG;
     if (buildTimeConfig) {
       featureConfig = JSON.parse(buildTimeConfig);
       return;
@@ -77,28 +77,37 @@ export const initializeFeatures = async (): Promise<void> => {
       return;
     }
 
-    // Fall back to checking specific environment variables
+    // Fall back to checking specific environment variables or force enable for development
     featureConfig = {
       ...defaultConfig,
       deployment: {
-        mode: (process.env.REACT_APP_DEPLOYMENT_MODE as 'self-hosted' | 'cloud') || 'self-hosted',
+        mode: (import.meta.env.VITE_DEPLOYMENT_MODE as 'self-hosted' | 'cloud') || 'self-hosted',
         description: 'Environment configured'
       },
       features: {
         ...defaultConfig.features,
         landingPage: {
-          enabled: process.env.REACT_APP_SHOW_LANDING_PAGE === 'true',
+          enabled: true, // Force enable for debugging
           description: 'Environment configured'
         },
         multiTenant: {
-          enabled: process.env.REACT_APP_MULTI_TENANT === 'true',
+          enabled: import.meta.env.VITE_MULTI_TENANT === 'true',
           description: 'Environment configured'
         }
       }
     };
   } catch (error) {
     console.warn('Failed to load feature configuration, using defaults:', error);
-    featureConfig = defaultConfig;
+    featureConfig = {
+      ...defaultConfig,
+      features: {
+        ...defaultConfig.features,
+        landingPage: {
+          enabled: true, // Force enable on error
+          description: 'Fallback enabled'
+        }
+      }
+    };
   }
 };
 
