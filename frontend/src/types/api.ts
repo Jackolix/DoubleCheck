@@ -1,12 +1,10 @@
 export interface User {
   id: string;
   username: string;
-  domain: string;
+  domain?: string;
   display_name?: string;
   is_enabled: boolean;
   require_2fa: boolean;
-  max_failed_attempts: number;
-  lockout_duration_minutes: number;
   locked_until?: string;
   created_at: string;
   updated_at: string;

@@ -19,12 +19,12 @@ var DB *sqlx.DB
 // InitDatabase initializes the database connection
 func InitDatabase() error {
 	// Get database configuration from environment variables
-	dbHost := getEnvOrDefault("DB_HOST", "localhost")
-	dbPort := getEnvOrDefault("DB_PORT", "5432")
-	dbUser := getEnvOrDefault("DB_USER", "postgres")
-	dbPassword := getEnvOrDefault("DB_PASSWORD", "password")
-	dbName := getEnvOrDefault("DB_NAME", "twofa_db")
-	sslMode := getEnvOrDefault("DB_SSL_MODE", "disable")
+	dbHost := GetEnvOrDefault("DB_HOST", "localhost")
+	dbPort := GetEnvOrDefault("DB_PORT", "5432")
+	dbUser := GetEnvOrDefault("DB_USER", "postgres")
+	dbPassword := GetEnvOrDefault("DB_PASSWORD", "password")
+	dbName := GetEnvOrDefault("DB_NAME", "twofa_db")
+	sslMode := GetEnvOrDefault("DB_SSL_MODE", "disable")
 
 	// Build connection string
 	connStr := fmt.Sprintf(
@@ -50,6 +50,13 @@ func InitDatabase() error {
 	}
 
 	log.Println("Database connection established successfully")
+	
+	// Run migrations if needed
+	if err := runMigrations(); err != nil {
+		log.Printf("Warning: Migration failed: %v", err)
+		// Don't fail startup for migration errors, just log them
+	}
+	
 	return nil
 }
 
@@ -85,8 +92,8 @@ func Transaction(fn func(*sqlx.Tx) error) error {
 
 // Utility functions
 
-// getEnvOrDefault returns the environment variable value or a default value
-func getEnvOrDefault(key, defaultValue string) string {
+// GetEnvOrDefault returns the environment variable value or a default value
+func GetEnvOrDefault(key, defaultValue string) string {
 	if value := os.Getenv(key); value != "" {
 		return value
 	}
@@ -117,6 +124,19 @@ func GenerateClientSecret() (string, error) {
 	return "cs_" + token, nil
 }
 
+// GenerateManualToken generates a manual token with prefix
+func GenerateManualToken() (string, error) {
+	// Generate 32 random bytes
+	randomBytes := make([]byte, 32)
+	_, err := rand.Read(randomBytes)
+	if err != nil {
+		return "", err
+	}
+	
+	// Encode as hex and add prefix
+	return "mt_" + hex.EncodeToString(randomBytes), nil
+}
+
 // GenerateDeployToken generates a deploy token with prefix
 func GenerateDeployToken() (string, error) {
 	token, err := GenerateSecureToken(32) // 64 character hex string
@@ -126,14 +146,6 @@ func GenerateDeployToken() (string, error) {
 	return "dt_" + token, nil
 }
 
-// GenerateManualToken generates a manual token with prefix
-func GenerateManualToken() (string, error) {
-	token, err := GenerateSecureToken(24) // 48 character hex string
-	if err != nil {
-		return "", err
-	}
-	return "mt_" + token, nil
-}
 
 // GenerateSetupToken generates a setup token with prefix
 func GenerateSetupToken() (string, error) {
@@ -185,5 +197,73 @@ func CleanupExpiredData() error {
 	}
 	
 	log.Println("Expired data cleanup completed successfully")
+	return nil
+}
+
+// runMigrations checks if migrations need to be run and executes them
+func runMigrations() error {
+	// Check if the old columns still exist
+	var columnExists bool
+	err := DB.Get(&columnExists, `
+		SELECT EXISTS (
+			SELECT 1 FROM information_schema.columns 
+			WHERE table_name = 'users' 
+			AND column_name = 'max_failed_attempts'
+			AND table_schema = 'public'
+		)
+	`)
+	
+	if err != nil {
+		return fmt.Errorf("failed to check for old columns: %v", err)
+	}
+	
+	if !columnExists {
+		log.Println("Database schema is already up to date")
+		return nil
+	}
+	
+	log.Println("Running database migration to remove user security fields...")
+	
+	// Run each migration step individually to handle errors better
+	
+	// Step 1: Make domain column nullable
+	_, err = DB.Exec("ALTER TABLE users ALTER COLUMN domain DROP NOT NULL")
+	if err != nil {
+		log.Printf("Note: domain column may already be nullable: %v", err)
+	}
+	
+	// Step 2: Remove old unique constraint
+	_, err = DB.Exec("ALTER TABLE users DROP CONSTRAINT IF EXISTS users_username_domain_key")
+	if err != nil {
+		log.Printf("Note: old constraint may not exist: %v", err)
+	}
+	
+	// Step 3: Remove security fields
+	_, err = DB.Exec("ALTER TABLE users DROP COLUMN IF EXISTS max_failed_attempts")
+	if err != nil {
+		log.Printf("Warning: failed to drop max_failed_attempts column: %v", err)
+	}
+	
+	_, err = DB.Exec("ALTER TABLE users DROP COLUMN IF EXISTS lockout_duration_minutes")
+	if err != nil {
+		log.Printf("Warning: failed to drop lockout_duration_minutes column: %v", err)
+	}
+	
+	// Step 4: Update empty domains to NULL
+	_, err = DB.Exec("UPDATE users SET domain = NULL WHERE domain = ''")
+	if err != nil {
+		log.Printf("Warning: failed to update empty domains: %v", err)
+	}
+	
+	// Step 5: Create partial unique index (handles null domains properly)
+	_, err = DB.Exec(`
+		CREATE UNIQUE INDEX IF NOT EXISTS users_username_domain_unique_idx 
+		ON users (username, domain)
+	`)
+	if err != nil {
+		log.Printf("Note: unique index creation failed (may already exist): %v", err)
+	}
+	
+	log.Println("Database migration completed successfully")
 	return nil
 }

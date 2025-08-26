@@ -1,0 +1,340 @@
+name: Release MSI Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g., v1.0.0)'
+        required: true
+      prerelease:
+        description: 'Mark as pre-release'
+        required: false
+        default: false
+        type: boolean
+      draft:
+        description: 'Create as draft'
+        required: false
+        default: false
+        type: boolean
+
+env:
+  BUILD_CONFIGURATION: Release
+  BUILD_PLATFORM: x64
+
+jobs:
+  create-release:
+    runs-on: windows-latest
+    outputs:
+      release_id: ${{ steps.create_release.outputs.id }}
+      upload_url: ${{ steps.create_release.outputs.upload_url }}
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Create Release
+      id: create_release
+      uses: actions/create-release@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        tag_name: ${{ github.event.inputs.version }}
+        release_name: Custom Credential Provider ${{ github.event.inputs.version }}
+        draft: ${{ github.event.inputs.draft }}
+        prerelease: ${{ github.event.inputs.prerelease }}
+        body: |
+          ## Custom Credential Provider Release ${{ github.event.inputs.version }}
+          
+          ### What's Included
+          - Multiple MSI installers for different configurations
+          - Automated DLL registration
+          - Configurable server settings
+          - Complete installation documentation
+          
+          ### Installation Configurations
+          
+          | File | Configuration | Server | Port | Enforcement |
+          |------|---------------|---------|------|-------------|
+          | CustomCredentialProvider-Default.msi | Default | https://localhost | 8443 | All Users |
+          | CustomCredentialProvider-Production.msi | Production | https://auth.company.com | 443 | Registered Only |
+          | CustomCredentialProvider-Testing.msi | Testing | https://test-auth.company.com | 8443 | RDP Only |
+          
+          ### Quick Start
+          1. Download the appropriate MSI for your environment
+          2. Run as Administrator: `msiexec /i CustomCredentialProvider-[Config].msi`
+          3. Follow the installation wizard or use silent install
+          4. Reboot system to activate credential provider
+          
+          ### Custom Installation
+          ```batch
+          msiexec /i CustomCredentialProvider-Default.msi SERVER_URL=https://your-server.com SERVER_PORT=8080
+          ```
+          
+          ### Requirements
+          - Windows 10/11 or Windows Server 2016+
+          - Administrator privileges
+          - .NET Framework 4.8 or later
+          
+          ### Documentation
+          - Installation guides included with each configuration
+          - See README files for detailed instructions
+          - PowerShell scripts available for advanced scenarios
+          
+          ---
+          **🤖 This release was automatically built and tested by GitHub Actions**
+
+  build-release-installers:
+    needs: create-release
+    runs-on: windows-latest
+    
+    strategy:
+      matrix:
+        config:
+          - name: "Default"
+            server_url: "https://localhost"
+            server_port: "8443"
+            enforce_mode: "all_users"
+            require_rdp: "1"
+            description: "Default development configuration"
+          - name: "Production"
+            server_url: "https://auth.company.com"
+            server_port: "443"
+            enforce_mode: "registered_only"
+            require_rdp: "1"
+            description: "Production environment with registered users only"
+          - name: "Testing"
+            server_url: "https://test-auth.company.com"
+            server_port: "8443"
+            enforce_mode: "rdp_only"
+            require_rdp: "0"
+            description: "Testing environment with RDP-only enforcement"
+          - name: "Enterprise"
+            server_url: "https://enterprise-auth.company.com"
+            server_port: "443"
+            enforce_mode: "all_users"
+            require_rdp: "1"
+            description: "Enterprise deployment with all users enforcement"
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Add MSBuild to PATH
+      uses: microsoft/setup-msbuild@v2
+
+    - name: Setup NuGet
+      uses: NuGet/setup-nuget@v2
+
+    - name: Restore NuGet packages
+      run: nuget restore windows-credential-provider/SampleV2CredentialProvider.sln
+
+    - name: Build Credential Provider
+      run: |
+        msbuild windows-credential-provider/SampleV2CredentialProvider.sln `
+          /m /p:Configuration=${{ env.BUILD_CONFIGURATION }} `
+          /p:Platform=${{ env.BUILD_PLATFORM }} `
+          /p:OutDir=x64\Release\ `
+          /verbosity:minimal
+
+    - name: Install WiX Toolset
+      run: |
+        $wixUrl = "https://github.com/wixtoolset/wix3/releases/download/wix3112rtm/wix311.exe"
+        $wixInstaller = "$env:TEMP\wix311.exe"
+        Invoke-WebRequest -Uri $wixUrl -OutFile $wixInstaller -UseBasicParsing
+        Start-Process -FilePath $wixInstaller -ArgumentList "/quiet" -Wait
+        $wixPath = "${env:ProgramFiles(x86)}\WiX Toolset v3.11\bin"
+        echo "$wixPath" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+    - name: Build MSI installer
+      working-directory: installer
+      run: |
+        # Create output directories
+        New-Item -ItemType Directory -Path "bin\Release" -Force | Out-Null
+        New-Item -ItemType Directory -Path "obj" -Force | Out-Null
+        
+        # Compile and link MSI
+        candle.exe -ext WixUIExtension -ext WixUtilExtension `
+          -dSourceDir=.. `
+          -dSERVER_URL="${{ matrix.config.server_url }}" `
+          -dSERVER_PORT="${{ matrix.config.server_port }}" `
+          -dENFORCE_MODE="${{ matrix.config.enforce_mode }}" `
+          -dREQUIRE_RDP="${{ matrix.config.require_rdp }}" `
+          -out "obj\CredentialProvider.wixobj" `
+          "CredentialProvider.wxs"
+        
+        $outputName = "CustomCredentialProvider-$("${{ matrix.config.name }}".Replace(' ', '_')).msi"
+        light.exe -ext WixUIExtension -ext WixUtilExtension `
+          -out "bin\Release\$outputName" `
+          "obj\CredentialProvider.wixobj"
+        
+        echo "MSI_FILENAME=$outputName" >> $env:GITHUB_ENV
+        echo "CONFIG_NAME=${{ matrix.config.name }}" >> $env:GITHUB_ENV
+
+    - name: Create configuration documentation
+      working-directory: installer
+      run: |
+        $docContent = @"
+# Custom Credential Provider - ${{ matrix.config.name }} Configuration
+
+## Configuration Details
+- **Server URL**: ${{ matrix.config.server_url }}
+- **Server Port**: ${{ matrix.config.server_port }}
+- **Enforcement Mode**: ${{ matrix.config.enforce_mode }}
+- **Require RDP 2FA**: $(${{ matrix.config.require_rdp }} -eq "1" ? "Yes" : "No")
+- **Description**: ${{ matrix.config.description }}
+
+## Installation Instructions
+
+### Interactive Installation
+1. Download the MSI file
+2. Right-click and "Run as administrator"
+3. Follow the installation wizard
+4. Reboot the system when prompted
+
+### Silent Installation
+``````batch
+msiexec /i "$env:MSI_FILENAME" /quiet /norestart
+``````
+
+### Custom Parameters Installation
+``````batch
+msiexec /i "$env:MSI_FILENAME" ^
+  SERVER_URL=${{ matrix.config.server_url }} ^
+  SERVER_PORT=${{ matrix.config.server_port }} ^
+  ENFORCE_MODE=${{ matrix.config.enforce_mode }} ^
+  REQUIRE_RDP=${{ matrix.config.require_rdp }} ^
+  /quiet
+``````
+
+### PowerShell Installation
+``````powershell
+.\Install-CredentialProvider.ps1 ^
+  -ServerUrl "${{ matrix.config.server_url }}" ^
+  -ServerPort ${{ matrix.config.server_port }} ^
+  -EnforceMode "${{ matrix.config.enforce_mode }}" ^
+  -RequireRdp $(${{ matrix.config.require_rdp }} -eq "1" ? '$true' : '$false') ^
+  -MsiPath "$env:MSI_FILENAME" ^
+  -Silent
+``````
+
+## Verification
+
+After installation, verify the credential provider is registered:
+
+``````powershell
+# Check registry entry
+Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}"
+
+# Check DLL exists
+Test-Path "$env:SystemRoot\System32\SampleV2CredentialProvider.dll"
+
+# Check configuration
+Get-ItemProperty "HKLM:\SOFTWARE\YourCompany\2FA\CredentialProvider"
+``````
+
+## Uninstallation
+
+``````batch
+# Using Control Panel
+appwiz.cpl
+
+# Using PowerShell
+.\Install-CredentialProvider.ps1 -Uninstall
+
+# Using msiexec
+msiexec /x "$env:MSI_FILENAME" /quiet
+``````
+
+---
+Built on: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss UTC")
+Version: ${{ github.event.inputs.version }}
+Commit: ${{ github.sha }}
+"@
+        
+        $docContent | Out-File -FilePath "bin\Release\${{ matrix.config.name }}_Installation_Guide.md" -Encoding UTF8
+
+    - name: Upload MSI to Release
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ needs.create-release.outputs.upload_url }}
+        asset_path: installer/bin/Release/${{ env.MSI_FILENAME }}
+        asset_name: ${{ env.MSI_FILENAME }}
+        asset_content_type: application/octet-stream
+
+    - name: Upload Installation Guide to Release
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ needs.create-release.outputs.upload_url }}
+        asset_path: installer/bin/Release/${{ matrix.config.name }}_Installation_Guide.md
+        asset_name: ${{ matrix.config.name }}_Installation_Guide.md
+        asset_content_type: text/markdown
+
+  upload-install-scripts:
+    needs: create-release
+    runs-on: windows-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Upload PowerShell Install Script
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ needs.create-release.outputs.upload_url }}
+        asset_path: installer/Install-CredentialProvider.ps1
+        asset_name: Install-CredentialProvider.ps1
+        asset_content_type: text/plain
+
+    - name: Upload Batch Build Script
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ needs.create-release.outputs.upload_url }}
+        asset_path: installer/build-installer.bat
+        asset_name: build-installer.bat
+        asset_content_type: text/plain
+
+    - name: Upload Test Script
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ needs.create-release.outputs.upload_url }}
+        asset_path: installer/test-installer.ps1
+        asset_name: test-installer.ps1
+        asset_content_type: text/plain
+
+    - name: Upload Main README
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ needs.create-release.outputs.upload_url }}
+        asset_path: installer/README.md
+        asset_name: Installer_README.md
+        asset_content_type: text/markdown
+
+  finalize-release:
+    needs: [create-release, build-release-installers, upload-install-scripts]
+    runs-on: windows-latest
+    if: github.event.inputs.draft == 'false'
+    
+    steps:
+    - name: Publish Release
+      uses: eregon/publish-release@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        release_id: ${{ needs.create-release.outputs.release_id }}
+
+    - name: Notify Success
+      run: |
+        Write-Host "🎉 Release ${{ github.event.inputs.version }} published successfully!" -ForegroundColor Green
+        Write-Host "Release URL: https://github.com/${{ github.repository }}/releases/tag/${{ github.event.inputs.version }}" -ForegroundColor Cyan

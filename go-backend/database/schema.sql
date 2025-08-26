@@ -38,18 +38,16 @@ CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     organization_id UUID REFERENCES organizations(id),
     username VARCHAR(255) NOT NULL,
-    domain VARCHAR(255) NOT NULL,
+    domain VARCHAR(255), -- Optional, can be NULL for workgroup users
     display_name VARCHAR(255),
     email VARCHAR(255),
     user_sid VARCHAR(255), -- Windows SID
     is_enabled BOOLEAN DEFAULT true,
     require_2fa BOOLEAN DEFAULT true,
-    max_failed_attempts INTEGER DEFAULT 3,
-    lockout_duration_minutes INTEGER DEFAULT 30,
     locked_until TIMESTAMP,
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW(),
-    UNIQUE(username, domain)
+    UNIQUE(username, COALESCE(domain, ''))
 );
 
 -- 2FA Methods table
@@ -153,6 +151,30 @@ CREATE TABLE system_settings (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
+-- Admin users table
+CREATE TABLE admin_users (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    username VARCHAR(255) UNIQUE NOT NULL,
+    email VARCHAR(255) UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    role VARCHAR(50) DEFAULT 'operator', -- 'super_admin', 'admin', 'operator'
+    is_enabled BOOLEAN DEFAULT true,
+    last_login TIMESTAMP,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Admin sessions table (for token management)
+CREATE TABLE admin_sessions (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    admin_id UUID REFERENCES admin_users(id) ON DELETE CASCADE,
+    token_hash VARCHAR(255) UNIQUE NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW(),
+    ip_address INET,
+    user_agent TEXT
+);
+
 -- Indexes for performance
 CREATE INDEX idx_auth_attempts_timestamp ON auth_attempts (timestamp);
 CREATE INDEX idx_auth_attempts_user_machine ON auth_attempts (user_id, machine_id);
@@ -166,6 +188,10 @@ CREATE INDEX idx_2fa_methods_user ON user_2fa_methods (user_id);
 CREATE INDEX idx_deploy_tokens_hash ON deploy_tokens (token_hash);
 CREATE INDEX idx_manual_tokens_hash ON manual_tokens (token_hash);
 CREATE INDEX idx_manual_tokens_machine ON manual_tokens (machine_guid);
+CREATE INDEX idx_admin_users_username ON admin_users (username);
+CREATE INDEX idx_admin_sessions_admin_id ON admin_sessions (admin_id);
+CREATE INDEX idx_admin_sessions_token_hash ON admin_sessions (token_hash);
+CREATE INDEX idx_admin_sessions_expires_at ON admin_sessions (expires_at);
 
 -- Create default organization
 INSERT INTO organizations (id, name, domain, settings) 
@@ -187,6 +213,20 @@ INSERT INTO system_settings (key, value, description) VALUES
 ('lockout_duration_minutes', '30', 'Account lockout duration in minutes'),
 ('secret_expiry_days', '90', 'Client secret expiry duration in days');
 
+-- Create default admin user (username: admin, password: admin123 - CHANGE THIS!)
+-- Password hash for 'admin123' using bcrypt cost 10
+INSERT INTO admin_users (id, username, email, password_hash, role, is_enabled, created_at, updated_at)
+VALUES (
+    uuid_generate_v4(),
+    'admin',
+    'admin@localhost',
+    '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', -- bcrypt hash for 'admin123'
+    'super_admin',
+    true,
+    NOW(),
+    NOW()
+);
+
 -- Create default configuration template
 INSERT INTO config_templates (organization_id, name, description, config_json, is_default)
 SELECT 
@@ -195,17 +235,17 @@ SELECT
     'Default configuration template for all machines',
     '{
         "server": {
-            "endpoint": "https://2fa.company.com/api/v1",
+            "endpoint": "https://localhost:8443/api/v1",
             "timeout_seconds": 30,
             "retry_attempts": 3,
-            "tls_verify": true
+            "tls_verify": true,
+            "port": 8443,
+            "protocol": "https"
         },
         "2fa": {
             "enabled": true,
             "enforcement_mode": "all_users",
-            "require_for_rdp": true,
-            "require_for_console": true,
-            "allow_backup_codes": true
+            "require_for_rdp": true
         },
         "offline": {
             "enabled": true,
@@ -217,12 +257,6 @@ SELECT
             "local_file": "C:\\ProgramData\\YourCompany\\2FA\\logs\\credprov.log",
             "send_to_server": true,
             "buffer_size": 100
-        },
-        "ui": {
-            "show_registration_help": true,
-            "company_name": "Your Company",
-            "support_url": "https://helpdesk.company.com",
-            "timeout_seconds": 120
         }
     }',
     true
@@ -246,6 +280,7 @@ CREATE TRIGGER update_users_updated_at BEFORE UPDATE ON users FOR EACH ROW EXECU
 CREATE TRIGGER update_user_2fa_methods_updated_at BEFORE UPDATE ON user_2fa_methods FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 CREATE TRIGGER update_config_templates_updated_at BEFORE UPDATE ON config_templates FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 CREATE TRIGGER update_system_settings_updated_at BEFORE UPDATE ON system_settings FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+CREATE TRIGGER update_admin_users_updated_at BEFORE UPDATE ON admin_users FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 -- Function to clean up expired tokens and cache
 CREATE OR REPLACE FUNCTION cleanup_expired_data()
@@ -265,6 +300,9 @@ BEGIN
     
     -- Delete old auth attempts (keep 90 days)
     DELETE FROM auth_attempts WHERE timestamp < NOW() - INTERVAL '90 days';
+    
+    -- Delete expired admin sessions
+    DELETE FROM admin_sessions WHERE expires_at < NOW();
 END;
 $$ LANGUAGE plpgsql;
 

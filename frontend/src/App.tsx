@@ -8,6 +8,9 @@ import { Login } from './pages/Login'
 import { Dashboard } from './pages/Dashboard'
 import { UsersList } from './pages/Users/UsersList'
 import { MachinesList } from './pages/Machines/MachinesList'
+import { MachineDetails } from './pages/Machines/MachineDetails'
+import { GlobalSettings } from './pages/Settings/GlobalSettings'
+import { TokenManagement } from './pages/Settings/TokenManagement'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -40,6 +43,9 @@ function App() {
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/users" element={<UsersList />} />
                 <Route path="/machines" element={<MachinesList />} />
+                <Route path="/machines/:id" element={<MachineDetails />} />
+                <Route path="/settings" element={<GlobalSettings />} />
+                <Route path="/settings/tokens" element={<TokenManagement />} />
               </Routes>
             </AppLayout>
           </Router>

@@ -615,15 +615,6 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
     // Fallback to local validation using ConfigService
     const auto& config = ConfigService::GetInstance().GetConfig();
     std::wstring otpCode(pwzOtpCode);
-    
-    for (const auto& validCode : config.twofa.valid_local_otps) {
-        if (otpCode == validCode) {
-            CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Local OTP validation successful (fallback)");
-            ApplicationLogger::GetInstance().LogInfo(L"Local OTP validation successful (fallback)", L"CustomCredential");
-            OutputDebugStringW(L"[2FA-DEBUG] Local OTP validation successful (fallback)\n");
-            return TRUE;
-        }
-    }
 
     CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"OTP validation failed (both network and local)");
     ApplicationLogger::GetInstance().LogError(L"OTP validation failed", L"CustomCredential");

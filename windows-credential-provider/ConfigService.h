@@ -11,24 +11,16 @@
 
 // Configuration structure matching the README specification
 struct TwoFAConfig {
-    // Server settings (pointing to Go backend)
+    // Server settings
     struct {
         std::wstring endpoint = L"http://192.168.178.126:8080/api/v1";
-        DWORD timeout_seconds = 30;
-        DWORD retry_attempts = 3;
-        bool tls_verify = true;
-        std::wstring client_cert = L"";
     } server;
 
     // 2FA enforcement settings
     struct {
         bool enabled = true;
-        std::wstring enforcement_mode = L"all_users"; // "all_users", "registered_only", "rdp_only"
+        std::wstring enforcement_mode = L"all_users"; // "all_users", "registered_only"
         bool require_for_rdp = true;
-        bool require_for_console = true;
-        bool allow_backup_codes = true;
-        // For local testing - valid OTP codes
-        std::vector<std::wstring> valid_local_otps = { L"123456", L"654321", L"111111" };
     } twofa;
 
     // Offline caching (for future implementation)
@@ -52,20 +44,12 @@ struct TwoFAConfig {
         DWORD buffer_size = 100;
     } logging;
 
-    // UI customization
-    struct {
-        bool show_registration_help = true;
-        std::wstring company_name = L"Your Company";
-        std::wstring support_url = L"https://helpdesk.company.com";
-        DWORD timeout_seconds = 120;
-    } ui;
 
     // Machine identification
     struct {
         std::wstring guid = L"";
         std::wstring hostname = L"";
         std::wstring client_secret = L"";
-        DWORD heartbeat_interval_minutes = 15;
     } machine;
 };
 
@@ -88,8 +72,6 @@ public:
     // Check if 2FA is enabled for this user/scenario
     bool Is2FARequired(const std::wstring& username, const std::wstring& domain) const;
 
-    // Validate OTP code (local validation for testing)
-    bool ValidateLocalOTP(const std::wstring& otpCode) const;
 
     // Get registry key path
     std::wstring GetRegistryKeyPath() const;
@@ -101,6 +83,10 @@ public:
     // Set machine identification data
     bool SetClientSecret(const std::wstring& clientSecret);
     void UpdateServerConfig(const std::wstring& enforcement, int cacheHours, int maxAttempts, int lockoutMinutes);
+    
+    // Network configuration methods
+    bool TryLoadNetworkConfig();
+    bool IsNetworkConfigAvailable() const;
 
     void WriteToLogFile(const std::wstring& message) const;
     void EnsureLogDirectoryExists() const;
@@ -111,6 +97,9 @@ private:
     ~ConfigService() = default;
     ConfigService(const ConfigService&) = delete;
     ConfigService& operator=(const ConfigService&) = delete;
+    
+    // Helper methods
+    bool IsRDPSession() const;
 
     bool LoadFromRegistry();
     bool SaveToRegistry();

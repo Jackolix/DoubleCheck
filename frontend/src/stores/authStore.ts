@@ -1,16 +1,18 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { apiService } from '../services/api';
 
 interface AuthState {
   isAuthenticated: boolean;
   user: {
+    id?: string;
     username: string;
+    email?: string;
     role: string;
   } | null;
   token: string | null;
-  machineGuid: string | null;
-  login: (username: string, password: string, machineGuid: string) => Promise<boolean>;
-  logout: () => void;
+  login: (username: string, password: string) => Promise<boolean>;
+  logout: () => Promise<void>;
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -19,33 +21,52 @@ export const useAuthStore = create<AuthState>()(
       isAuthenticated: false,
       user: null,
       token: null,
-      machineGuid: null,
       
-      login: async (username: string, password: string, machineGuid: string) => {
-        // For now, this is a mock implementation
-        // In a real application, you would call your authentication API
-        if (username === 'admin' && password === 'admin123') {
-          set({
-            isAuthenticated: true,
-            user: {
-              username,
-              role: 'admin'
-            },
-            token: 'mock-token',
-            machineGuid
-          });
-          return true;
+      login: async (username: string, password: string) => {
+        try {
+          const response = await apiService.adminLogin(username, password);
+          
+          if (response.success && response.token) {
+            // Store token in localStorage for API interceptor
+            localStorage.setItem('admin-token', response.token);
+            
+            // Get user profile after successful login
+            const profile = await apiService.getAdminProfile();
+            
+            set({
+              isAuthenticated: true,
+              user: {
+                id: profile.id,
+                username: profile.username,
+                email: profile.email,
+                role: profile.role
+              },
+              token: response.token
+            });
+            return true;
+          }
+          return false;
+        } catch (error) {
+          console.error('Login failed:', error);
+          return false;
         }
-        return false;
       },
       
-      logout: () => {
-        set({
-          isAuthenticated: false,
-          user: null,
-          token: null,
-          machineGuid: null
-        });
+      logout: async () => {
+        try {
+          await apiService.adminLogout();
+        } catch (error) {
+          console.error('Logout error:', error);
+        } finally {
+          // Remove admin token from localStorage
+          localStorage.removeItem('admin-token');
+          
+          set({
+            isAuthenticated: false,
+            user: null,
+            token: null
+          });
+        }
       }
     }),
     {
@@ -54,9 +75,14 @@ export const useAuthStore = create<AuthState>()(
       partialize: (state) => ({
         isAuthenticated: state.isAuthenticated,
         user: state.user,
-        token: state.token,
-        machineGuid: state.machineGuid
-      })
+        token: state.token
+      }),
+      onRehydrateStorage: () => (state) => {
+        // When the store rehydrates, sync the token to localStorage for API interceptor
+        if (state?.token && state?.isAuthenticated) {
+          localStorage.setItem('admin-token', state.token);
+        }
+      }
     }
   )
 );

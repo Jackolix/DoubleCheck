@@ -21,12 +21,13 @@ export const Login: React.FC = () => {
     setError(null);
 
     try {
-      const success = await login(values.username, values.password, 'admin-console');
+      const success = await login(values.username, values.password);
       if (!success) {
         setError('Invalid username or password');
       }
     } catch (err) {
-      setError('An error occurred during login');
+      console.error('Login error:', err);
+      setError('An error occurred during login. Please check your connection and try again.');
     } finally {
       setLoading(false);
     }

@@ -319,6 +319,16 @@ func (ms *MachineService) UpdateMachineHeartbeat(machineID uuid.UUID, status str
 	return err
 }
 
+// GetMachineById retrieves a machine by its ID
+func (ms *MachineService) GetMachineById(machineID string) (*models.Machine, error) {
+	var machine models.Machine
+	err := database.DB.Get(&machine, "SELECT * FROM machines WHERE id = $1", machineID)
+	if err != nil {
+		return nil, fmt.Errorf("machine not found: %v", err)
+	}
+	return &machine, nil
+}
+
 // Helper methods
 
 func (ms *MachineService) isAutoRegistrationEnabled() (bool, error) {
@@ -350,11 +360,17 @@ func (ms *MachineService) createMachine(req MachineRegistrationRequest, clientSe
 	// Calculate expiry (90 days from now)
 	expiresAt := time.Now().Add(90 * 24 * time.Hour)
 
+	// Handle optional hostname
+	hostname := ""
+	if req.Hostname != nil {
+		hostname = *req.Hostname
+	}
+
 	machine := &models.Machine{
 		ID:                        uuid.New(),
 		OrganizationID:            &orgID,
 		MachineGUID:               req.MachineGUID,
-		Hostname:                  req.Hostname,
+		Hostname:                  hostname,
 		IPAddress:                 req.IPAddress,
 		OSVersion:                 req.OSVersion,
 		CredentialProviderVersion: req.CredentialProviderVersion,
@@ -400,11 +416,17 @@ func (ms *MachineService) createMachineInTx(tx *sqlx.Tx, req MachineRegistration
 	// Calculate expiry (90 days from now)
 	expiresAt := time.Now().Add(90 * 24 * time.Hour)
 
+	// Handle optional hostname
+	hostname := ""
+	if req.Hostname != nil {
+		hostname = *req.Hostname
+	}
+
 	machine := &models.Machine{
 		ID:                        uuid.New(),
 		OrganizationID:            &orgID,
 		MachineGUID:               req.MachineGUID,
-		Hostname:                  req.Hostname,
+		Hostname:                  hostname,
 		IPAddress:                 req.IPAddress,
 		OSVersion:                 req.OSVersion,
 		CredentialProviderVersion: req.CredentialProviderVersion,
@@ -535,7 +557,7 @@ func (ms *MachineService) logRegistrationAttempt(machineID uuid.UUID, attemptTyp
 
 type MachineRegistrationRequest struct {
 	MachineGUID               string  `json:"machine_guid"`
-	Hostname                  string  `json:"hostname"`
+	Hostname                  *string `json:"hostname"`
 	IPAddress                 *string `json:"ip_address"`
 	OSVersion                 *string `json:"os_version"`
 	CredentialProviderVersion *string `json:"credential_provider_version"`

@@ -44,8 +44,14 @@ export const Dashboard: React.FC = () => {
     refetchInterval: 30000, // Refresh every 30 seconds
   });
 
-  // Mock recent activity data
-  const recentActivity: RecentActivity[] = [
+  const { data: recentActivity = [], isLoading: activityLoading, refetch: refetchActivity } = useQuery({
+    queryKey: ['recent-activity'],
+    queryFn: () => apiService.getRecentActivity(5),
+    refetchInterval: 30000, // Refresh every 30 seconds
+  });
+
+  // Mock recent activity data (fallback)
+  const mockRecentActivity: RecentActivity[] = [
     {
       id: '1',
       type: 'success',
@@ -144,8 +150,11 @@ export const Dashboard: React.FC = () => {
         </div>
         <Button 
           icon={<ReloadOutlined />} 
-          loading={statsLoading}
-          onClick={() => refetchStats()}
+          loading={statsLoading || activityLoading}
+          onClick={() => {
+            refetchStats();
+            refetchActivity();
+          }}
         >
           Refresh
         </Button>
@@ -298,12 +307,13 @@ export const Dashboard: React.FC = () => {
         }
       >
         <Table
-          dataSource={recentActivity}
+          dataSource={recentActivity.length > 0 ? recentActivity : mockRecentActivity}
           columns={activityColumns}
           pagination={false}
           size="middle"
           showHeader={false}
           rowKey="id"
+          loading={activityLoading}
         />
       </Card>
 

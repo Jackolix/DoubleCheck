@@ -332,29 +332,31 @@ func (as *AuthService) getOrCreateUser(username, domain string) (*models.User, e
 		return nil, fmt.Errorf("failed to get default organization: %v", err)
 	}
 
+	var domainPtr *string
+	if domain != "" {
+		lowercaseDomain := strings.ToLower(domain)
+		domainPtr = &lowercaseDomain
+	}
+	
 	user = models.User{
-		ID:                     uuid.New(),
-		OrganizationID:         &orgID,
-		Username:               strings.ToLower(username),
-		Domain:                 strings.ToLower(domain),
-		DisplayName:            &username,
-		IsEnabled:              true,
-		Require2FA:             true,
-		MaxFailedAttempts:      3,
-		LockoutDurationMinutes: 30,
-		CreatedAt:              time.Now(),
-		UpdatedAt:              time.Now(),
+		ID:             uuid.New(),
+		OrganizationID: &orgID,
+		Username:       strings.ToLower(username),
+		Domain:         domainPtr,
+		DisplayName:    &username,
+		IsEnabled:      true,
+		Require2FA:     true,
+		CreatedAt:      time.Now(),
+		UpdatedAt:      time.Now(),
 	}
 
 	_, err = database.DB.NamedExec(`
 		INSERT INTO users (
 			id, organization_id, username, domain, display_name, is_enabled,
-			require_2fa, max_failed_attempts, lockout_duration_minutes, 
-			created_at, updated_at
+			require_2fa, created_at, updated_at
 		) VALUES (
 			:id, :organization_id, :username, :domain, :display_name, :is_enabled,
-			:require_2fa, :max_failed_attempts, :lockout_duration_minutes,
-			:created_at, :updated_at
+			:require_2fa, :created_at, :updated_at
 		)
 	`, user)
 
@@ -366,22 +368,26 @@ func (as *AuthService) getOrCreateUser(username, domain string) (*models.User, e
 }
 
 func (as *AuthService) handleFailedOTPAttempt(user models.User) (*OTPValidationResponse, error) {
+	// Use global security settings instead of per-user settings
+	const maxFailedAttempts = 3
+	const lockoutDurationMinutes = 30
+
 	// Count recent failed attempts
 	var failedCount int
 	err := database.DB.Get(&failedCount, `
 		SELECT COUNT(*) FROM auth_attempts 
 		WHERE user_id = $1 AND success = false AND timestamp > $2
-	`, user.ID, time.Now().Add(-time.Duration(user.LockoutDurationMinutes)*time.Minute))
+	`, user.ID, time.Now().Add(-time.Duration(lockoutDurationMinutes)*time.Minute))
 
 	if err != nil {
 		failedCount = 0
 	}
 
-	remainingAttempts := user.MaxFailedAttempts - (failedCount + 1)
+	remainingAttempts := maxFailedAttempts - (failedCount + 1)
 
 	if remainingAttempts <= 0 {
 		// Lock the account
-		lockUntil := time.Now().Add(time.Duration(user.LockoutDurationMinutes) * time.Minute)
+		lockUntil := time.Now().Add(time.Duration(lockoutDurationMinutes) * time.Minute)
 		_, err := database.DB.Exec(`
 			UPDATE users SET locked_until = $1 WHERE id = $2
 		`, lockUntil, user.ID)

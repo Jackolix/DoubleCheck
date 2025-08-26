@@ -12,7 +12,6 @@ import {
   Modal,
   Form,
   Switch,
-  InputNumber,
   message,
   Dropdown,
   type MenuProps
@@ -52,6 +51,20 @@ export const UsersList: React.FC = () => {
     placeholderData: (previousData) => previousData,
   });
 
+  const createUserMutation = useMutation({
+    mutationFn: (userData: any) => apiService.createUser(userData),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['users'] });
+      message.success('User created successfully');
+      setIsModalVisible(false);
+      setEditingUser(null);
+      form.resetFields();
+    },
+    onError: () => {
+      message.error('Failed to create user');
+    },
+  });
+
   const updateUserMutation = useMutation({
     mutationFn: ({ id, updates }: { id: string; updates: Partial<User> }) =>
       apiService.updateUser(id, updates),
@@ -85,8 +98,6 @@ export const UsersList: React.FC = () => {
       display_name: user.display_name || '',
       is_enabled: user.is_enabled,
       require_2fa: user.require_2fa,
-      max_failed_attempts: user.max_failed_attempts,
-      lockout_duration_minutes: user.lockout_duration_minutes,
     });
     setIsModalVisible(true);
   };
@@ -95,7 +106,7 @@ export const UsersList: React.FC = () => {
     Modal.confirm({
       title: 'Delete User',
       icon: <ExclamationCircleOutlined />,
-      content: `Are you sure you want to delete user "${user.username}@${user.domain}"?`,
+      content: `Are you sure you want to delete user "${user.domain ? `${user.username}@${user.domain}` : user.username}"?`,
       okText: 'Yes, Delete',
       okType: 'danger',
       cancelText: 'Cancel',
@@ -118,6 +129,9 @@ export const UsersList: React.FC = () => {
           id: editingUser.id,
           updates: values
         });
+      } else {
+        // Creating new user
+        createUserMutation.mutate(values);
       }
     } catch (error) {
       console.error('Validation failed:', error);
@@ -166,7 +180,7 @@ export const UsersList: React.FC = () => {
             <Text strong>{record.display_name || record.username}</Text>
             <br />
             <Text type="secondary" style={{ fontSize: 12 }}>
-              {record.username}@{record.domain}
+              {record.domain ? `${record.username}@${record.domain}` : record.username}
             </Text>
           </div>
         </Space>
@@ -199,20 +213,6 @@ export const UsersList: React.FC = () => {
       ),
     },
     {
-      title: 'Security Settings',
-      key: 'security',
-      render: (_: any, record: User) => (
-        <Space direction="vertical" size={0}>
-          <Text style={{ fontSize: 12 }}>
-            Max attempts: {record.max_failed_attempts}
-          </Text>
-          <Text style={{ fontSize: 12 }}>
-            Lockout: {record.lockout_duration_minutes}m
-          </Text>
-        </Space>
-      ),
-    },
-    {
       title: 'Created',
       dataIndex: 'created_at',
       key: 'created_at',
@@ -241,7 +241,7 @@ export const UsersList: React.FC = () => {
 
   const filteredData = (data?.users || []).filter(user =>
     user.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    user.domain.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (user.domain && user.domain.toLowerCase().includes(searchTerm.toLowerCase())) ||
     user.display_name?.toLowerCase().includes(searchTerm.toLowerCase())
   ) || [];
 
@@ -302,7 +302,7 @@ export const UsersList: React.FC = () => {
           setIsModalVisible(false);
           setEditingUser(null);
         }}
-        confirmLoading={updateUserMutation.isPending}
+        confirmLoading={editingUser ? updateUserMutation.isPending : createUserMutation.isPending}
         width={600}
       >
         <Form
@@ -319,11 +319,11 @@ export const UsersList: React.FC = () => {
           </Form.Item>
 
           <Form.Item
-            label="Domain"
+            label="Domain (Optional)"
             name="domain"
-            rules={[{ required: true, message: 'Domain is required' }]}
+            rules={[]}
           >
-            <Input placeholder="Enter domain (e.g., company.com)" />
+            <Input placeholder="Leave empty for no domain / workgroup" />
           </Form.Item>
 
           <Form.Item
@@ -351,23 +351,6 @@ export const UsersList: React.FC = () => {
             </Form.Item>
           </Space>
 
-          <Space size="large" style={{ width: '100%' }}>
-            <Form.Item
-              label="Max Failed Attempts"
-              name="max_failed_attempts"
-              rules={[{ required: true, message: 'Required' }]}
-            >
-              <InputNumber min={1} max={10} />
-            </Form.Item>
-
-            <Form.Item
-              label="Lockout Duration (minutes)"
-              name="lockout_duration_minutes"
-              rules={[{ required: true, message: 'Required' }]}
-            >
-              <InputNumber min={1} max={1440} />
-            </Form.Item>
-          </Space>
         </Form>
       </Modal>
     </div>

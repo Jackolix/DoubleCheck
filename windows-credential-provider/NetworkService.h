@@ -108,7 +108,6 @@ struct MachineRegistrationResponse {
     struct {
         std::wstring twofa_enforcement = L"all_users";
         int offline_cache_hours = 72;
-        int heartbeat_interval_minutes = 15;
         int max_otp_attempts = 3;
         int lockout_duration_minutes = 30;
     } server_config;
@@ -144,6 +143,9 @@ public:
     
     // Configuration management
     bool FetchServerConfig(MachineRegistrationResponse& config);
+    
+    // Logging
+    bool SendLogsToServer(const std::wstring& jsonLogs);
 
     // Configuration
     void SetServerEndpoint(const std::wstring& endpoint);

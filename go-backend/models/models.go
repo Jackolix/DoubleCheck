@@ -37,20 +37,18 @@ type Machine struct {
 
 // User represents a user in the system
 type User struct {
-	ID                     uuid.UUID  `json:"id" db:"id"`
-	OrganizationID         *uuid.UUID `json:"organization_id" db:"organization_id"`
-	Username               string     `json:"username" db:"username"`
-	Domain                 string     `json:"domain" db:"domain"`
-	DisplayName            *string    `json:"display_name" db:"display_name"`
-	Email                  *string    `json:"email" db:"email"`
-	UserSID                *string    `json:"user_sid" db:"user_sid"`
-	IsEnabled              bool       `json:"is_enabled" db:"is_enabled"`
-	Require2FA             bool       `json:"require_2fa" db:"require_2fa"`
-	MaxFailedAttempts      int        `json:"max_failed_attempts" db:"max_failed_attempts"`
-	LockoutDurationMinutes int        `json:"lockout_duration_minutes" db:"lockout_duration_minutes"`
-	LockedUntil            *time.Time `json:"locked_until" db:"locked_until"`
-	CreatedAt              time.Time  `json:"created_at" db:"created_at"`
-	UpdatedAt              time.Time  `json:"updated_at" db:"updated_at"`
+	ID             uuid.UUID  `json:"id" db:"id"`
+	OrganizationID *uuid.UUID `json:"organization_id" db:"organization_id"`
+	Username       string     `json:"username" db:"username"`
+	Domain         *string    `json:"domain" db:"domain"`
+	DisplayName    *string    `json:"display_name" db:"display_name"`
+	Email          *string    `json:"email" db:"email"`
+	UserSID        *string    `json:"user_sid" db:"user_sid"`
+	IsEnabled      bool       `json:"is_enabled" db:"is_enabled"`
+	Require2FA     bool       `json:"require_2fa" db:"require_2fa"`
+	LockedUntil    *time.Time `json:"locked_until" db:"locked_until"`
+	CreatedAt      time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at" db:"updated_at"`
 }
 
 // TwoFAMethod represents a 2FA method registered by a user
@@ -153,6 +151,30 @@ type SystemSettings struct {
 	UpdatedAt   time.Time `json:"updated_at" db:"updated_at"`
 }
 
+// AdminUser represents an administrative user
+type AdminUser struct {
+	ID           uuid.UUID  `json:"id" db:"id"`
+	Username     string     `json:"username" db:"username"`
+	Email        string     `json:"email" db:"email"`
+	PasswordHash string     `json:"-" db:"password_hash"` // Never expose in JSON
+	Role         string     `json:"role" db:"role"`
+	IsEnabled    bool       `json:"is_enabled" db:"is_enabled"`
+	LastLogin    *time.Time `json:"last_login" db:"last_login"`
+	CreatedAt    time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at" db:"updated_at"`
+}
+
+// AdminSession represents an admin session/token
+type AdminSession struct {
+	ID        uuid.UUID  `json:"id" db:"id"`
+	AdminID   uuid.UUID  `json:"admin_id" db:"admin_id"`
+	TokenHash string     `json:"-" db:"token_hash"` // Never expose in JSON
+	ExpiresAt time.Time  `json:"expires_at" db:"expires_at"`
+	CreatedAt time.Time  `json:"created_at" db:"created_at"`
+	IPAddress *string    `json:"ip_address" db:"ip_address"`
+	UserAgent *string    `json:"user_agent" db:"user_agent"`
+}
+
 // RegistrationMethod constants
 const (
 	RegistrationMethodAutomatic   = "automatic"
@@ -175,13 +197,23 @@ const (
 	MethodTypeBackupCode = "backup_code"
 )
 
+// AdminRole constants
+const (
+	AdminRoleSuperAdmin = "super_admin"
+	AdminRoleAdmin      = "admin"
+	AdminRoleOperator   = "operator"
+)
+
 // User status helper methods
 func (u *User) IsLocked() bool {
 	return u.LockedUntil != nil && u.LockedUntil.After(time.Now())
 }
 
 func (u *User) GetUserKey() string {
-	return u.Username + "@" + u.Domain
+	if u.Domain != nil && *u.Domain != "" {
+		return u.Username + "@" + *u.Domain
+	}
+	return u.Username
 }
 
 // Machine helper methods
@@ -220,4 +252,26 @@ func (m *ManualToken) IsExpired() bool {
 
 func (m *ManualToken) CanBeUsed() bool {
 	return !m.IsUsed && !m.IsExpired()
+}
+
+// AdminUser helper methods
+func (a *AdminUser) HasRole(role string) bool {
+	return a.Role == role
+}
+
+func (a *AdminUser) IsSuperAdmin() bool {
+	return a.Role == AdminRoleSuperAdmin
+}
+
+func (a *AdminUser) CanManageUsers() bool {
+	return a.Role == AdminRoleSuperAdmin || a.Role == AdminRoleAdmin
+}
+
+func (a *AdminUser) CanViewUsers() bool {
+	return a.Role == AdminRoleSuperAdmin || a.Role == AdminRoleAdmin || a.Role == AdminRoleOperator
+}
+
+// AdminSession helper methods
+func (s *AdminSession) IsExpired() bool {
+	return s.ExpiresAt.Before(time.Now())
 }

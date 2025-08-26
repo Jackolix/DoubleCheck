@@ -19,7 +19,8 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   SafetyOutlined,
-  BellOutlined
+  BellOutlined,
+  KeyOutlined
 } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../stores/authStore';
@@ -63,7 +64,12 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
     {
       key: '/settings',
       icon: <SettingOutlined />,
-      label: 'Settings',
+      label: 'Global Settings',
+    },
+    {
+      key: '/settings/tokens',
+      icon: <KeyOutlined />,
+      label: 'Token Management',
     },
   ];
 
@@ -169,7 +175,9 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
               {location.pathname === '/dashboard' && 'Dashboard'}
               {location.pathname === '/users' && 'Users Management'}
               {location.pathname === '/machines' && 'Machines Management'}
-              {location.pathname === '/settings' && 'System Settings'}
+              {location.pathname.startsWith('/machines/') && 'Machine Details'}
+              {location.pathname === '/settings' && 'Global Settings'}
+              {location.pathname === '/settings/tokens' && 'Token Management'}
             </Title>
           </div>
 

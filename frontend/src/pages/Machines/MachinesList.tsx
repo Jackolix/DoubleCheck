@@ -31,8 +31,10 @@ import {
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { format, formatDistance } from 'date-fns';
+import { useNavigate } from 'react-router-dom';
 import type { Machine } from '../../types/api';
 import apiService from '../../services/api';
+import { MachineRegistrationModal } from '../../components/MachineRegistrationModal';
 
 const { Search } = Input;
 const { Text } = Typography;
@@ -40,11 +42,13 @@ const { Option } = Select;
 
 
 export const MachinesList: React.FC = () => {
+  const navigate = useNavigate();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [searchTerm, setSearchTerm] = useState('');
   const [editingMachine, setEditingMachine] = useState<Machine | null>(null);
   const [isModalVisible, setIsModalVisible] = useState(false);
+  const [isRegistrationModalVisible, setIsRegistrationModalVisible] = useState(false);
   const [form] = Form.useForm();
   const queryClient = useQueryClient();
 
@@ -171,10 +175,9 @@ export const MachinesList: React.FC = () => {
     {
       key: 'settings',
       icon: <SettingOutlined />,
-      label: 'Machine Settings',
+      label: 'Machine Details',
       onClick: () => {
-        // Navigate to machine settings
-        message.info('Machine settings not implemented yet');
+        navigate(`/machines/${machine.id}`);
       },
     },
     {
@@ -209,7 +212,13 @@ export const MachinesList: React.FC = () => {
             />
           </div>
           <div>
-            <Text strong>{record.hostname}</Text>
+            <Button 
+              type="link" 
+              style={{ padding: 0, fontSize: '14px', fontWeight: 'bold' }}
+              onClick={() => navigate(`/machines/${record.id}`)}
+            >
+              {record.hostname}
+            </Button>
             <br />
             <Text type="secondary" style={{ fontSize: 11 }}>
               {record.machine_guid.substring(0, 8)}...
@@ -257,7 +266,7 @@ export const MachinesList: React.FC = () => {
       render: (_: any, record: Machine) => (
         <Space direction="vertical" size={0}>
           <Tag color={getRegistrationMethodColor(record.registration_method)}>
-            {record.registration_method.replace('_', ' ').toUpperCase()}
+            {record.registration_method?.replace('_', ' ').toUpperCase() || 'UNKNOWN'}
           </Tag>
           <Text type="secondary" style={{ fontSize: 11 }}>
             v{record.credential_provider_version || '0.0.0'}
@@ -315,9 +324,7 @@ export const MachinesList: React.FC = () => {
           <Button
             type="primary"
             icon={<PlusOutlined />}
-            onClick={() => {
-              message.info('New machine registration requires tokens or automatic registration');
-            }}
+            onClick={() => setIsRegistrationModalVisible(true)}
           >
             Register Machine
           </Button>
@@ -326,7 +333,7 @@ export const MachinesList: React.FC = () => {
         <Table
           columns={columns}
           dataSource={filteredData}
-          rowKey="id"
+          rowKey="machine_guid"
           loading={isLoading}
           pagination={{
             current: page,
@@ -397,6 +404,11 @@ export const MachinesList: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
+
+      <MachineRegistrationModal
+        visible={isRegistrationModalVisible}
+        onCancel={() => setIsRegistrationModalVisible(false)}
+      />
     </div>
   );
 };

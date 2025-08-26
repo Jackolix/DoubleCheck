@@ -30,6 +30,8 @@ bool NetworkService::Initialize() {
         return true;
     }
 
+    ApplicationLogger& appLogger = ApplicationLogger::GetInstance();
+    appLogger.LogInfo(L"Initializing NetworkService", L"NetworkService");
     OutputDebugStringW(L"[2FA-DEBUG] NetworkService::Initialize\n");
 
     // Initialize WinHTTP session
@@ -255,9 +257,12 @@ bool NetworkService::VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegi
 }
 
 bool NetworkService::CheckServerHealth() {
+    ApplicationLogger& appLogger = ApplicationLogger::GetInstance();
+    appLogger.LogDebug(L"Checking server health", L"NetworkService");
     OutputDebugStringW(L"[2FA-DEBUG] NetworkService::CheckServerHealth\n");
     
     if (!initialized_ && !Initialize()) {
+        appLogger.LogError(L"NetworkService not initialized and initialization failed", L"NetworkService");
         return false;
     }
 
@@ -891,4 +896,24 @@ HBITMAP NetworkService::CreateQRCodeBitmap(const std::wstring& base64Data) {
 
 void NetworkService::SetTimeout(DWORD timeoutMs) {
     timeoutMs_ = timeoutMs;
+}
+
+bool NetworkService::SendLogsToServer(const std::wstring& jsonLogs) {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::SendLogsToServer\n");
+    
+    if (!initialized_ && !Initialize()) {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to initialize NetworkService for logs\n");
+        return false;
+    }
+
+    std::wstring jsonResponse;
+    std::wstring path = serverPath_ + L"/machines/logs";
+    
+    if (SendHttpRequest(path, jsonLogs, jsonResponse)) {
+        OutputDebugStringW(L"[2FA-DEBUG] Logs sent to server successfully\n");
+        return true;
+    } else {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to send logs to server\n");
+        return false;
+    }
 }

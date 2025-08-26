@@ -4,6 +4,7 @@
 
 #include "ConfigService.h"
 #include "ApplicationLogger.h"
+#include "NetworkService.h"
 #include <shlobj.h>
 #include <comutil.h>
 #include <objbase.h>
@@ -12,6 +13,9 @@
 #include <sstream>
 #include <fstream>
 #include <vector>
+#include <wtsapi32.h>
+
+#pragma comment(lib, "wtsapi32.lib")
 
 
 ConfigService& ConfigService::GetInstance() {
@@ -25,13 +29,11 @@ bool ConfigService::Initialize() {
     // Set registry key path
     registryKeyPath_ = GetRegistryKeyPath();
 
-    // Try to load existing config, create default if not found
+    // Try to load existing config from registry first, create default if not found
     if (!LoadFromRegistry()) {
         CreateDefaultConfig();
         SaveToRegistry();
     }
-    
-    initialized_ = true;
     
     // Initialize application logger
     ApplicationLogger& appLogger = ApplicationLogger::GetInstance();
@@ -56,6 +58,15 @@ bool ConfigService::Initialize() {
         SaveToRegistry(); // Save the new GUID
     }
     
+    initialized_ = true;
+    
+    // Try to fetch network configuration first, fallback to local if failed
+    if (!TryLoadNetworkConfig()) {
+        appLogger.LogInfo(L"Using local registry configuration (network config unavailable)", L"ConfigService");
+    } else {
+        appLogger.LogInfo(L"Network configuration loaded successfully", L"ConfigService");
+    }
+    
     appLogger.LogInfo(L"ConfigService initialized successfully", L"ConfigService");
     
     return true;
@@ -77,45 +88,50 @@ bool ConfigService::Is2FARequired(const std::wstring& username, const std::wstri
     UNREFERENCED_PARAMETER(username);
     UNREFERENCED_PARAMETER(domain);
     
+    ApplicationLogger& appLogger = ApplicationLogger::GetInstance();
+    appLogger.LogDebug(L"Checking if 2FA is required for user: " + username, L"ConfigService");
+    
     if (!config_.twofa.enabled) {
+        appLogger.LogInfo(L"2FA is globally disabled", L"ConfigService");
+        return false;
+    }
+
+    // Check if this is an RDP session and if RDP 2FA is required
+    if (IsRDPSession() && !config_.twofa.require_for_rdp) {
+        appLogger.LogInfo(L"RDP session detected but 2FA not required for RDP", L"ConfigService");
+        OutputDebugStringW(L"[2FA-DEBUG] RDP session detected but 2FA not required for RDP\n");
         return false;
     }
 
     // For local testing, always require 2FA if enabled
     // In production, this would check enforcement_mode and user registration status
+    appLogger.LogInfo(L"2FA is required", L"ConfigService");
     return true;
 }
 
-bool ConfigService::ValidateLocalOTP(const std::wstring& otpCode) const {
-    // Local validation for testing
-    auto& validCodes = config_.twofa.valid_local_otps;
-    return std::find(validCodes.begin(), validCodes.end(), otpCode) != validCodes.end();
-}
 
 std::wstring ConfigService::GetRegistryKeyPath() const {
     return L"SOFTWARE\\YourCompany\\2FA";
 }
 
 bool ConfigService::LoadFromRegistry() {
+    ApplicationLogger& appLogger = ApplicationLogger::GetInstance();
+    appLogger.LogInfo(L"Loading configuration from registry", L"ConfigService");
+    
     HKEY hKey;
     LONG result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, registryKeyPath_.c_str(), 0, KEY_READ, &hKey);
     if (result != ERROR_SUCCESS) {
+        appLogger.LogWarning(L"Failed to open registry key for reading configuration", L"ConfigService");
         return false;
     }
 
     // Load server settings
-    ReadRegistryValue(hKey, L"ServerEndpoint", config_.server.endpoint, L"https://localhost:8443/api/v1");
-    ReadRegistryValue(hKey, L"ServerTimeoutSeconds", config_.server.timeout_seconds, 30);
-    ReadRegistryValue(hKey, L"ServerRetryAttempts", config_.server.retry_attempts, 3);
-    ReadRegistryValue(hKey, L"ServerTlsVerify", config_.server.tls_verify, true);
-    ReadRegistryValue(hKey, L"ServerClientCert", config_.server.client_cert, L"");
+    ReadRegistryValue(hKey, L"ServerEndpoint", config_.server.endpoint, L"http://192.168.178.126:8080/api/v1");
 
     // Load 2FA settings
     ReadRegistryValue(hKey, L"TwoFAEnabled", config_.twofa.enabled, true);
     ReadRegistryValue(hKey, L"TwoFAEnforcementMode", config_.twofa.enforcement_mode, L"all_users");
     ReadRegistryValue(hKey, L"TwoFARequireForRdp", config_.twofa.require_for_rdp, true);
-    ReadRegistryValue(hKey, L"TwoFARequireForConsole", config_.twofa.require_for_console, true);
-    ReadRegistryValue(hKey, L"TwoFAAllowBackupCodes", config_.twofa.allow_backup_codes, true);
 
     // Load offline settings
     ReadRegistryValue(hKey, L"OfflineEnabled", config_.offline.enabled, true);
@@ -128,23 +144,18 @@ bool ConfigService::LoadFromRegistry() {
     ReadRegistryValue(hKey, L"LoggingSendToServer", config_.logging.send_to_server, false);
     ReadRegistryValue(hKey, L"LoggingBufferSize", config_.logging.buffer_size, 100);
 
-    // Load UI settings
-    ReadRegistryValue(hKey, L"UIShowRegistrationHelp", config_.ui.show_registration_help, true);
-    ReadRegistryValue(hKey, L"UICompanyName", config_.ui.company_name, L"Your Company");
-    ReadRegistryValue(hKey, L"UISupportUrl", config_.ui.support_url, L"https://helpdesk.company.com");
-    ReadRegistryValue(hKey, L"UITimeoutSeconds", config_.ui.timeout_seconds, 120);
 
     // Load machine settings
     ReadRegistryValue(hKey, L"MachineGuid", config_.machine.guid, L"");
     ReadRegistryValue(hKey, L"MachineHostname", config_.machine.hostname, L"");
     ReadRegistryValue(hKey, L"MachineClientSecret", config_.machine.client_secret, L"");
-    ReadRegistryValue(hKey, L"MachineHeartbeatIntervalMinutes", config_.machine.heartbeat_interval_minutes, 15);
 
     // Load security settings
     ReadRegistryValue(hKey, L"SecurityMaxFailedAttempts", config_.security.max_failed_attempts, 3);
     ReadRegistryValue(hKey, L"SecurityLockoutDurationMinutes", config_.security.lockout_duration_minutes, 30);
 
     RegCloseKey(hKey);
+    appLogger.LogInfo(L"Configuration loaded successfully from registry", L"ConfigService");
     return true;
 }
 
@@ -157,17 +168,11 @@ bool ConfigService::SaveToRegistry() {
 
     // Save server settings
     WriteRegistryValue(hKey, L"ServerEndpoint", config_.server.endpoint);
-    WriteRegistryValue(hKey, L"ServerTimeoutSeconds", config_.server.timeout_seconds);
-    WriteRegistryValue(hKey, L"ServerRetryAttempts", config_.server.retry_attempts);
-    WriteRegistryValue(hKey, L"ServerTlsVerify", config_.server.tls_verify);
-    WriteRegistryValue(hKey, L"ServerClientCert", config_.server.client_cert);
 
     // Save 2FA settings
     WriteRegistryValue(hKey, L"TwoFAEnabled", config_.twofa.enabled);
     WriteRegistryValue(hKey, L"TwoFAEnforcementMode", config_.twofa.enforcement_mode);
     WriteRegistryValue(hKey, L"TwoFARequireForRdp", config_.twofa.require_for_rdp);
-    WriteRegistryValue(hKey, L"TwoFARequireForConsole", config_.twofa.require_for_console);
-    WriteRegistryValue(hKey, L"TwoFAAllowBackupCodes", config_.twofa.allow_backup_codes);
 
     // Save offline settings
     WriteRegistryValue(hKey, L"OfflineEnabled", config_.offline.enabled);
@@ -180,17 +185,11 @@ bool ConfigService::SaveToRegistry() {
     WriteRegistryValue(hKey, L"LoggingSendToServer", config_.logging.send_to_server);
     WriteRegistryValue(hKey, L"LoggingBufferSize", config_.logging.buffer_size);
 
-    // Save UI settings
-    WriteRegistryValue(hKey, L"UIShowRegistrationHelp", config_.ui.show_registration_help);
-    WriteRegistryValue(hKey, L"UICompanyName", config_.ui.company_name);
-    WriteRegistryValue(hKey, L"UISupportUrl", config_.ui.support_url);
-    WriteRegistryValue(hKey, L"UITimeoutSeconds", config_.ui.timeout_seconds);
 
     // Save machine settings
     WriteRegistryValue(hKey, L"MachineGuid", config_.machine.guid);
     WriteRegistryValue(hKey, L"MachineHostname", config_.machine.hostname);
     WriteRegistryValue(hKey, L"MachineClientSecret", config_.machine.client_secret);
-    WriteRegistryValue(hKey, L"MachineHeartbeatIntervalMinutes", config_.machine.heartbeat_interval_minutes);
 
     // Save security settings
     WriteRegistryValue(hKey, L"SecurityMaxFailedAttempts", config_.security.max_failed_attempts);
@@ -420,6 +419,128 @@ void ConfigService::UpdateServerConfig(const std::wstring& enforcement, int cach
         ApplicationLogger::GetInstance().LogError(L"Exception while updating server config", L"ConfigService");
         OutputDebugStringW(L"[2FA-DEBUG] Exception while updating server config\n");
     }
+}
+
+bool ConfigService::TryLoadNetworkConfig() {
+    ApplicationLogger& appLogger = ApplicationLogger::GetInstance();
+    appLogger.LogInfo(L"Attempting to load network configuration", L"ConfigService");
+    
+    try {
+        // Only try network config if we have a client secret (machine is registered)
+        if (config_.machine.client_secret.empty()) {
+            appLogger.LogInfo(L"No client secret found - machine not registered, skipping network config fetch", L"ConfigService");
+            OutputDebugStringW(L"[2FA-DEBUG] No client secret - skipping network config fetch\n");
+            return false;
+        }
+        
+        appLogger.LogDebug(L"Machine has client secret - proceeding with network config fetch", L"ConfigService");
+        
+        // Initialize NetworkService if needed
+        NetworkService& networkService = NetworkService::GetInstance();
+        if (!networkService.Initialize()) {
+            appLogger.LogError(L"Failed to initialize NetworkService for config fetch", L"ConfigService");
+            OutputDebugStringW(L"[2FA-DEBUG] Failed to initialize NetworkService for config fetch\n");
+            return false;
+        }
+        
+        // Check server health first
+        appLogger.LogDebug(L"Checking server health before config fetch", L"ConfigService");
+        if (!networkService.CheckServerHealth()) {
+            appLogger.LogWarning(L"Server health check failed - using local config", L"ConfigService");
+            OutputDebugStringW(L"[2FA-DEBUG] Server health check failed - using local config\n");
+            return false;
+        }
+        
+        appLogger.LogDebug(L"Server health check passed - fetching configuration", L"ConfigService");
+        
+        // Fetch server configuration
+        MachineRegistrationResponse serverConfig;
+        if (networkService.FetchServerConfig(serverConfig)) {
+            appLogger.LogInfo(L"Network config fetched successfully - applying settings", L"ConfigService");
+            OutputDebugStringW(L"[2FA-DEBUG] Network config fetched successfully - applying settings\n");
+            
+            // Apply network configuration to current config (but don't save to registry yet)
+            UpdateServerConfig(
+                serverConfig.server_config.twofa_enforcement,
+                serverConfig.server_config.offline_cache_hours,
+                serverConfig.server_config.max_otp_attempts,
+                serverConfig.server_config.lockout_duration_minutes
+            );
+            
+            appLogger.LogInfo(L"Network configuration applied successfully", L"ConfigService");
+            return true;
+        } else {
+            appLogger.LogWarning(L"Failed to fetch network config - using local config", L"ConfigService");
+            OutputDebugStringW(L"[2FA-DEBUG] Failed to fetch network config - using local config\n");
+            return false;
+        }
+    }
+    catch (...) {
+        OutputDebugStringW(L"[2FA-DEBUG] Exception during network config fetch - using local config\n");
+        ApplicationLogger::GetInstance().LogError(L"Exception during network config fetch", L"ConfigService");
+        return false;
+    }
+}
+
+bool ConfigService::IsNetworkConfigAvailable() const {
+    if (!initialized_ || config_.machine.client_secret.empty()) {
+        return false;
+    }
+    
+    try {
+        NetworkService& networkService = NetworkService::GetInstance();
+        return networkService.CheckServerHealth();
+    }
+    catch (...) {
+        return false;
+    }
+}
+
+bool ConfigService::IsRDPSession() const {
+    ApplicationLogger& appLogger = ApplicationLogger::GetInstance();
+    appLogger.LogDebug(L"Checking if current session is RDP", L"ConfigService");
+    
+    // Check if we're running in a Terminal Services session
+    DWORD sessionId = WTSGetActiveConsoleSessionId();
+    DWORD currentSessionId;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &currentSessionId)) {
+        appLogger.LogWarning(L"Failed to get current session ID", L"ConfigService");
+        return false;
+    }
+    
+    appLogger.LogDebug(L"Console session: " + std::to_wstring(sessionId) + L", Current session: " + std::to_wstring(currentSessionId), L"ConfigService");
+    
+    // If current session is not the console session, it's likely RDP
+    if (currentSessionId != sessionId && currentSessionId != 0) {
+        // Additional check: Query session information to confirm it's RDP
+        LPWSTR pBuffer = nullptr;
+        DWORD bytesReturned = 0;
+        
+        if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, currentSessionId, 
+                                        WTSClientProtocolType, &pBuffer, &bytesReturned)) {
+            if (pBuffer) {
+                USHORT protocolType = *((USHORT*)pBuffer);
+                WTSFreeMemory(pBuffer);
+                
+                appLogger.LogDebug(L"WTS Protocol type: " + std::to_wstring(protocolType), L"ConfigService");
+                
+                // Protocol type 2 = RDP
+                if (protocolType == 2) {
+                    appLogger.LogInfo(L"RDP session detected via WTS protocol check", L"ConfigService");
+                    OutputDebugStringW(L"[2FA-DEBUG] RDP session detected via WTS protocol check\n");
+                    return true;
+                }
+            }
+        }
+        
+        // Fallback: if not console session and session ID > 0, assume RDP
+        appLogger.LogInfo(L"Remote session detected (non-console session)", L"ConfigService");
+        OutputDebugStringW(L"[2FA-DEBUG] Remote session detected (non-console session)\n");
+        return true;
+    }
+    
+    appLogger.LogDebug(L"Console session detected - not RDP", L"ConfigService");
+    return false;
 }
 
 
