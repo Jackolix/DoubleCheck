@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   Layout,
-  Menu,
   Avatar,
   Dropdown,
   Button,
@@ -11,16 +10,13 @@ import {
   type MenuProps
 } from 'antd';
 import {
-  DashboardOutlined,
   UserOutlined,
-  DesktopOutlined,
   SettingOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   SafetyOutlined,
   BellOutlined,
-  KeyOutlined,
   MoonOutlined,
   SunOutlined
 } from '@ant-design/icons';
