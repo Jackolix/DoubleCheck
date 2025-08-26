@@ -60,7 +60,7 @@ jobs:
         
         # Try to load as native DLL
         try {
-          Add-Type -TypeDefinition @"
+          Add-Type -TypeDefinition @'
           using System;
           using System.Runtime.InteropServices;
           public class DllTest {
@@ -69,7 +69,7 @@ jobs:
               [DllImport("kernel32.dll")]
               public static extern bool FreeLibrary(IntPtr hModule);
           }
-"@
+'@
           $handle = [DllTest]::LoadLibrary($dllPath)
           if ($handle -ne [IntPtr]::Zero) {
             Write-Host "✅ Native DLL loads successfully"
