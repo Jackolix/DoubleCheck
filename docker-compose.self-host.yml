@@ -1,0 +1,105 @@
+---
+
+services:
+  # All-in-one 2FA service (frontend + backend)
+  app:
+    # Option 1: Use pre-built image (recommended for production)
+    image: ghcr.io/jackolix/custom-credential-provider/all-in-one:latest
+    # Option 2: Build locally (uncomment the lines below and comment the image line above)
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile.all-in-one
+    container_name: enterprise-2fa
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"  # For HTTPS (optional)
+    environment:
+      - NODE_ENV=production
+      - GO_ENV=production
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=enterprise_2fa
+      - DB_USERNAME=twofa_user
+      - DB_PASSWORD=${DB_PASSWORD:-changeme123}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-redis123}
+      - JWT_SECRET=${JWT_SECRET:-your-super-secret-jwt-key-change-this}
+      - SERVER_PORT=8080
+      - TLS_ENABLED=false
+      - LOG_LEVEL=info
+      # Feature flags for self-hosted deployment
+      - DEPLOYMENT_MODE=self-hosted
+      - REACT_APP_DEPLOYMENT_MODE=self-hosted
+      - REACT_APP_SHOW_LANDING_PAGE=${REACT_APP_SHOW_LANDING_PAGE:-false}
+      - REACT_APP_MULTI_TENANT=${REACT_APP_MULTI_TENANT:-false}
+      # License configuration (optional for self-hosted)
+      - LICENSE_KEY=${LICENSE_KEY:-}
+      - LICENSE_PUBLIC_KEY=${LICENSE_PUBLIC_KEY:-}
+      - LICENSE_VALIDATION_URL=${LICENSE_VALIDATION_URL:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - enterprise-2fa
+    volumes:
+      - app_logs:/var/log/supervisor
+      - ./config:/app/config:ro  # Optional: mount config files
+
+  # PostgreSQL database
+  postgres:
+    image: postgres:15-alpine
+    container_name: enterprise-2fa-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: enterprise_2fa
+      POSTGRES_USER: twofa_user
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme123}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    ports:
+      - "5432:5432"  # Exposed for external access (optional)
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./go-backend/database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    networks:
+      - enterprise-2fa
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twofa_user -d enterprise_2fa"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # Redis cache
+  redis:
+    image: redis:7-alpine
+    container_name: enterprise-2fa-redis
+    restart: unless-stopped
+    command: redis-server --requirepass ${REDIS_PASSWORD:-redis123} --appendonly yes
+    ports:
+      - "6379:6379"  # Exposed for external access (optional)
+    volumes:
+      - redis_data:/data
+    networks:
+      - enterprise-2fa
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  app_logs:
+    driver: local
+
+networks:
+  enterprise-2fa:
+    driver: bridge

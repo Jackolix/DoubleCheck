@@ -125,8 +125,12 @@ bool ConfigService::LoadFromRegistry() {
         return false;
     }
 
-    // Load server settings
-    ReadRegistryValue(hKey, L"ServerEndpoint", config_.server.endpoint, L"http://192.168.178.126:8080/api/v1");
+    // Load server settings - only use hardcoded default if no registry value exists
+    if (!ReadRegistryValue(hKey, L"ServerEndpoint", config_.server.endpoint, L"")) {
+        // Registry value doesn't exist, check if we should use localhost or error
+        config_.server.endpoint = L"http://localhost:8080/api/v1";
+        appLogger.LogWarning(L"No ServerEndpoint in registry, using localhost default", L"ConfigService");
+    }
 
     // Load 2FA settings
     ReadRegistryValue(hKey, L"TwoFAEnabled", config_.twofa.enabled, true);

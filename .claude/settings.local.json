@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "WebFetch(domain:wixtoolset.org)",
+      "WebFetch(domain:docs.firegiant.com)",
+      "WebFetch(domain:www.firegiant.com)",
+      "WebFetch(domain:github.com)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

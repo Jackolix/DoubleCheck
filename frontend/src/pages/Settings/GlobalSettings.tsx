@@ -6,7 +6,6 @@ import {
   InputNumber,
   Switch,
   Button,
-  Divider,
   Space,
   Typography,
   message,
@@ -30,32 +29,33 @@ import apiService from '../../services/api';
 const { Title, Text } = Typography;
 const { Option } = Select;
 
-interface GlobalConfigData {
-  server: {
-    endpoint: string;
-    timeout_seconds: number;
-    retry_attempts: number;
-    tls_verify: boolean;
-    port: number;
-    protocol: string;
-  };
-  twofa: {
-    enabled: boolean;
-    enforcement_mode: string;
-    require_for_rdp: boolean;
-  };
-  offline: {
-    enabled: boolean;
-    cache_duration_hours: number;
-    max_cached_codes: number;
-  };
-  logging: {
-    level: string;
-    local_file: string;
-    send_to_server: boolean;
-    buffer_size: number;
-  };
-}
+// Commented out unused interface
+// interface GlobalConfigData {
+//   server: {
+//     endpoint: string;
+//     timeout_seconds: number;
+//     retry_attempts: number;
+//     tls_verify: boolean;
+//     port: number;
+//     protocol: string;
+//   };
+//   twofa: {
+//     enabled: boolean;
+//     enforcement_mode: string;
+//     require_for_rdp: boolean;
+//   };
+//   offline: {
+//     enabled: boolean;
+//     cache_duration_hours: number;
+//     max_cached_codes: number;
+//   };
+//   logging: {
+//     level: string;
+//     local_file: string;
+//     send_to_server: boolean;
+//     buffer_size: number;
+//   };
+// }
 
 export const GlobalSettings: React.FC = () => {
   const [form] = Form.useForm();

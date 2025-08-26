@@ -62,15 +62,15 @@
 
 ## Technology Stack
 
-### **Server Technology Recommendation: Java Spring Boot + PostgreSQL**
+### **Server Technology Recommendation: Go + PostgreSQL**
 
-**Why Java Spring Boot?**
-- **Familiar Technology**: Leverages your existing Java expertise
-- **Enterprise Ready**: Mature ecosystem with excellent enterprise integration
-- **Rapid Development**: Spring Boot's auto-configuration speeds development
-- **Security**: Spring Security provides robust authentication/authorization
-- **Database Integration**: Excellent JPA/Hibernate support with PostgreSQL
-- **Migration Path**: Can easily migrate to Go later if performance becomes critical
+**Why Go?**
+- **High Performance**: Superior performance and lower resource usage
+- **Simple Deployment**: Single binary deployment with no dependencies
+- **Excellent Concurrency**: Built-in goroutines for handling multiple requests
+- **Strong Standard Library**: Robust HTTP server and JSON handling built-in
+- **Container Optimized**: Smaller Docker images and faster startup times
+- **Modern Language**: Clean syntax and excellent tooling ecosystem
 
 **Why PostgreSQL over MongoDB?**
 - **ACID Compliance**: Critical for authentication data
@@ -83,12 +83,12 @@
 ### **Complete Stack**
 ```yaml
 Backend:
-  Language: Java 17+
-  Framework: Spring Boot 3.x + Spring Security
-  Database: PostgreSQL 15+ with Spring Data JPA
-  Cache: Redis with Spring Data Redis
-  Message Queue: RabbitMQ with Spring AMQP
-  OTP Library: Java TOTP implementations
+  Language: Go 1.21+
+  Framework: Gin/Echo or net/http
+  Database: PostgreSQL 15+ with GORM or pgx
+  Cache: Redis with go-redis
+  Message Queue: RabbitMQ with go-amqp
+  OTP Library: Go TOTP implementations (otp package)
 
 Frontend:
   Framework: React + TypeScript
@@ -112,47 +112,61 @@ Security:
 
 ## System Components
 
-### **1. Server Components (Java Spring Boot)**
+### **1. Server Components (Go)**
 
-```java
-// Spring Boot project structure
-src/main/java/com/yourcompany/twofa/
-├── TwoFAApplication.java           # Main Spring Boot application
-├── config/
-│   ├── SecurityConfig.java        # Spring Security configuration
-│   ├── RedisConfig.java          # Redis configuration
-│   └── DatabaseConfig.java       # JPA configuration
-├── controller/
-│   ├── AuthController.java       # Authentication endpoints
-│   ├── UserController.java       # User management endpoints
-│   ├── ConfigController.java     # Configuration management
-│   └── ReportController.java     # Reporting endpoints
-├── service/
-│   ├── AuthService.java          # Authentication business logic
-│   ├── TOTPService.java          # TOTP validation
-│   ├── YubiKeyService.java       # YubiKey validation
-│   ├── UserService.java          # User management
-│   ├── MachineService.java       # Machine management
-│   └── AuditService.java         # Logging & audit trails
+```go
+// Go project structure
+cmd/
+├── server/
+│   └── main.go                   # Main application entry point
+
+internal/
+├── api/
+│   ├── handlers/
+│   │   ├── auth.go              # Authentication handlers
+│   │   ├── user.go              # User management handlers
+│   │   ├── config.go            # Configuration management
+│   │   └── report.go            # Reporting handlers
+│   ├── middleware/
+│   │   ├── auth.go              # Authentication middleware
+│   │   ├── cors.go              # CORS middleware
+│   │   └── logging.go           # Request logging
+│   └── routes/
+│       └── routes.go            # Route definitions
+├── models/
+│   ├── user.go                  # User model
+│   ├── machine.go               # Machine model
+│   ├── auth_attempt.go          # Auth attempt model
+│   ├── twofa_method.go          # 2FA method model
+│   └── config_template.go       # Configuration template model
+├── services/
+│   ├── auth_service.go          # Authentication business logic
+│   ├── totp_service.go          # TOTP validation
+│   ├── yubikey_service.go       # YubiKey validation
+│   ├── user_service.go          # User management
+│   ├── machine_service.go       # Machine management
+│   └── audit_service.go         # Logging & audit trails
 ├── repository/
-│   ├── UserRepository.java       # JPA repository for users
-│   ├── MachineRepository.java    # JPA repository for machines
-│   ├── AuthAttemptRepository.java # JPA repository for auth attempts
-│   └── ConfigRepository.java     # JPA repository for configurations
-├── model/
-│   ├── User.java                 # User entity
-│   ├── Machine.java              # Machine entity
-│   ├── AuthAttempt.java          # Auth attempt entity
-│   ├── TwoFAMethod.java          # 2FA method entity
-│   └── ConfigTemplate.java       # Configuration template entity
-├── dto/
-│   ├── AuthRequest.java          # Request DTOs
-│   ├── AuthResponse.java         # Response DTOs
-│   └── UserDTO.java              # User transfer objects
-└── util/
-    ├── CryptoUtils.java          # Encryption utilities
-    ├── TOTPUtils.java            # TOTP generation/validation
-    └── JsonUtils.java            # JSON processing utilities
+│   ├── user_repo.go             # User repository
+│   ├── machine_repo.go          # Machine repository
+│   ├── auth_attempt_repo.go     # Auth attempt repository
+│   └── config_repo.go           # Configuration repository
+├── config/
+│   ├── database.go              # Database configuration
+│   ├── redis.go                 # Redis configuration
+│   └── server.go                # Server configuration
+└── utils/
+    ├── crypto.go                # Encryption utilities
+    ├── totp.go                  # TOTP generation/validation
+    └── json.go                  # JSON processing utilities
+
+pkg/
+├── database/
+│   └── postgres.go              # Database connection
+├── cache/
+│   └── redis.go                 # Redis connection
+└── logger/
+    └── logger.go                # Structured logging
 ```
 
 ### **2. Client Components (Credential Provider)**
@@ -177,272 +191,257 @@ src/main/java/com/yourcompany/twofa/
     └── JsonParser.cpp           # Configuration parsing
 ```
 
-### **Java Spring Boot Code Examples**
+### **Go Code Examples**
 
-```java
-// AuthController.java - Main authentication endpoint
-@RestController
-@RequestMapping("/api/v1/auth")
-@Validated
-public class AuthController {
+```go
+// cmd/server/main.go - Main application entry point
+package main
+
+import (
+    "log"
+    "2fa-server/internal/api/routes"
+    "2fa-server/internal/config"
+    "2fa-server/pkg/database"
+    "2fa-server/pkg/cache"
+)
+
+func main() {
+    cfg := config.Load()
     
-    @Autowired
-    private AuthService authService;
+    db, err := database.Connect(cfg.DatabaseURL)
+    if err != nil {
+        log.Fatal("Failed to connect to database:", err)
+    }
     
-    @PostMapping("/validate")
-    public ResponseEntity<AuthResponse> validateOTP(@Valid @RequestBody AuthRequest request) {
-        try {
-            AuthResponse response = authService.validateOTP(request);
-            return ResponseEntity.ok(response);
-        } catch (InvalidOTPException e) {
-            return ResponseEntity.badRequest()
-                .body(AuthResponse.error("Invalid OTP code"));
-        } catch (UserNotFoundException e) {
-            return ResponseEntity.notFound().build();
+    redis := cache.Connect(cfg.RedisURL)
+    
+    router := routes.Setup(db, redis, cfg)
+    
+    log.Printf("Server starting on port %s", cfg.Port)
+    log.Fatal(router.Run(":" + cfg.Port))
+}
+
+// internal/api/handlers/auth.go - Authentication handlers
+package handlers
+
+import (
+    "net/http"
+    "2fa-server/internal/services"
+    "2fa-server/internal/models"
+    "github.com/gin-gonic/gin"
+)
+
+type AuthHandler struct {
+    authService *services.AuthService
+}
+
+func NewAuthHandler(authService *services.AuthService) *AuthHandler {
+    return &AuthHandler{authService: authService}
+}
+
+func (h *AuthHandler) ValidateOTP(c *gin.Context) {
+    var req models.AuthRequest
+    if err := c.ShouldBindJSON(&req); err != nil {
+        c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+        return
+    }
+    
+    response, err := h.authService.ValidateOTP(&req)
+    if err != nil {
+        c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+        return
+    }
+    
+    c.JSON(http.StatusOK, response)
+}
+
+func (h *AuthHandler) RegisterMachine(c *gin.Context) {
+    var req models.MachineRequest
+    if err := c.ShouldBindJSON(&req); err != nil {
+        c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+        return
+    }
+    
+    response, err := h.authService.RegisterMachine(&req)
+    if err != nil {
+        c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+        return
+    }
+    
+    c.JSON(http.StatusOK, response)
+}
+
+// internal/services/auth_service.go - Business logic
+package services
+
+import (
+    "errors"
+    "2fa-server/internal/models"
+    "2fa-server/internal/repository"
+)
+
+type AuthService struct {
+    userRepo    *repository.UserRepository
+    totpService *TOTPService
+    auditService *AuditService
+}
+
+func NewAuthService(userRepo *repository.UserRepository, totpService *TOTPService, auditService *AuditService) *AuthService {
+    return &AuthService{
+        userRepo:    userRepo,
+        totpService: totpService,
+        auditService: auditService,
+    }
+}
+
+func (s *AuthService) ValidateOTP(req *models.AuthRequest) (*models.AuthResponse, error) {
+    user, err := s.userRepo.FindByUsernameAndDomain(req.Username, req.Domain)
+    if err != nil {
+        user, err = s.createUserFromRequest(req)
+        if err != nil {
+            return nil, err
         }
     }
     
-    @PostMapping("/machine/register")
-    public ResponseEntity<MachineResponse> registerMachine(@Valid @RequestBody MachineRequest request) {
-        MachineResponse response = authService.registerMachine(request);
-        return ResponseEntity.ok(response);
+    isValid, err := s.totpService.ValidateOTP(user, req.OTPCode)
+    if err != nil {
+        return nil, err
     }
-}
-
-// AuthService.java - Business logic
-@Service
-@Transactional
-public class AuthService {
     
-    @Autowired
-    private UserRepository userRepository;
-    
-    @Autowired
-    private TOTPService totpService;
-    
-    @Autowired
-    private RedisTemplate<String, Object> redisTemplate;
-    
-    public AuthResponse validateOTP(AuthRequest request) {
-        // Find or create user
-        User user = userRepository.findByUsernameAndDomain(
-            request.getUsername(), request.getDomain())
-            .orElseGet(() -> createUserFromRequest(request));
-        
-        // Validate OTP
-        boolean isValid = totpService.validateOTP(user, request.getOtpCode());
-        
-        if (isValid) {
-            // Generate offline cache
-            List<String> offlineCodes = totpService.generateOfflineCodes(user);
-            
-            // Log successful attempt
-            auditService.logAuthAttempt(user, request.getMachineGuid(), true);
-            
-            return AuthResponse.success(offlineCodes);
-        } else {
-            auditService.logAuthAttempt(user, request.getMachineGuid(), false);
-            throw new InvalidOTPException("Invalid OTP code");
+    if isValid {
+        offlineCodes, err := s.totpService.GenerateOfflineCodes(user)
+        if err != nil {
+            return nil, err
         }
+        
+        s.auditService.LogAuthAttempt(user.ID, req.MachineGUID, true)
+        
+        return &models.AuthResponse{
+            Success:           true,
+            CacheDurationHours: 24,
+            OfflineCodes:      offlineCodes,
+        }, nil
     }
+    
+    s.auditService.LogAuthAttempt(user.ID, req.MachineGUID, false)
+    return nil, errors.New("invalid OTP code")
 }
 
-// User.java - JPA Entity
-@Entity
-@Table(name = "users")
-public class User {
-    @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
-    private UUID id;
+// internal/models/user.go - User model
+package models
+
+import (
+    "time"
+    "github.com/google/uuid"
+)
+
+type User struct {
+    ID          uuid.UUID `json:"id" gorm:"type:uuid;primary_key;default:gen_random_uuid()"`
+    Username    string    `json:"username" gorm:"not null"`
+    Domain      string    `json:"domain" gorm:"not null"`
+    DisplayName *string   `json:"display_name"`
+    UserSID     *string   `json:"user_sid"`
+    IsEnabled   bool      `json:"is_enabled" gorm:"default:true"`
+    Require2FA  bool      `json:"require_2fa" gorm:"default:true"`
     
-    @Column(nullable = false)
-    private String username;
+    TwoFAMethods []TwoFAMethod `json:"twofa_methods" gorm:"foreignKey:UserID"`
     
-    @Column(nullable = false)
-    private String domain;
-    
-    @Column(name = "display_name")
-    private String displayName;
-    
-    @Column(name = "user_sid")
-    private String userSid;
-    
-    @Column(name = "is_enabled")
-    private Boolean isEnabled = true;
-    
-    @Column(name = "require_2fa")
-    private Boolean require2FA = true;
-    
-    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
-    private List<TwoFAMethod> twoFAMethods = new ArrayList<>();
-    
-    @CreationTimestamp
-    @Column(name = "created_at")
-    private LocalDateTime createdAt;
-    
-    @UpdateTimestamp
-    @Column(name = "updated_at")
-    private LocalDateTime updatedAt;
-    
-    // Getters and setters...
+    CreatedAt time.Time `json:"created_at"`
+    UpdatedAt time.Time `json:"updated_at"`
 }
 
-// application.yml - Spring Boot configuration
+// config.yaml - Application configuration
 server:
-  port: 8443
-  ssl:
+  port: "8443"
+  host: "0.0.0.0"
+  tls:
     enabled: true
-    key-store: classpath:keystore.p12
-    key-store-password: ${SSL_KEYSTORE_PASSWORD}
-    key-store-type: PKCS12
+    cert_file: "/app/certs/server.crt"
+    key_file: "/app/certs/server.key"
 
-spring:
-  datasource:
-    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:twofa_db}
-    username: ${DB_USERNAME:twofa_user}
-    password: ${DB_PASSWORD}
-    
-  jpa:
-    hibernate:
-      ddl-auto: validate
-    show-sql: false
-    properties:
-      hibernate:
-        dialect: org.hibernate.dialect.PostgreSQLDialect
-        
-  redis:
-    host: ${REDIS_HOST:localhost}
-    port: ${REDIS_PORT:6379}
-    password: ${REDIS_PASSWORD:}
-    
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          issuer-uri: ${JWT_ISSUER_URI}
+database:
+  url: "postgresql://twofa_user:${DB_PASSWORD}@${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:twofa_db}?sslmode=prefer"
+  max_open_conns: 25
+  max_idle_conns: 10
+  conn_max_lifetime: "1h"
+
+redis:
+  url: "redis://:${REDIS_PASSWORD}@${REDIS_HOST:localhost}:${REDIS_PORT:6379}/0"
+  pool_size: 10
+  min_idle_conns: 2
+
+jwt:
+  secret: "${JWT_SECRET}"
+  issuer: "2fa-server"
+  expiry: "24h"
 
 logging:
-  level:
-    com.yourcompany.twofa: INFO
-    org.springframework.security: DEBUG
+  level: "info"
+  format: "json"
 ```
 
-#### **Maven Dependencies (pom.xml)**
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0">
-    <modelVersion>4.0.0</modelVersion>
-    
-    <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.2.0</version>
-        <relativePath/>
-    </parent>
-    
-    <groupId>com.yourcompany</groupId>
-    <artifactId>twofa-server</artifactId>
-    <version>1.0.0</version>
-    <name>2FA Authentication Server</name>
-    
-    <properties>
-        <java.version>17</java.version>
-    </properties>
-    
-    <dependencies>
-        <!-- Spring Boot Starters -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-security</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-jpa</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-redis</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-validation</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-actuator</artifactId>
-        </dependency>
-        
-        <!-- Database -->
-        <dependency>
-            <groupId>org.postgresql</groupId>
-            <artifactId>postgresql</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-        
-        <!-- TOTP Libraries -->
-        <dependency>
-            <groupId>dev.samstevens.totp</groupId>
-            <artifactId>totp</artifactId>
-            <version>1.7.1</version>
-        </dependency>
-        
-        <!-- QR Code Generation -->
-        <dependency>
-            <groupId>com.google.zxing</groupId>
-            <artifactId>core</artifactId>
-            <version>3.5.2</version>
-        </dependency>
-        <dependency>
-            <groupId>com.google.zxing</groupId>
-            <artifactId>javase</artifactId>
-            <version>3.5.2</version>
-        </dependency>
-        
-        <!-- JWT for API authentication -->
-        <dependency>
-            <groupId>io.jsonwebtoken</groupId>
-            <artifactId>jjwt-api</artifactId>
-            <version>0.12.3</version>
-        </dependency>
-        <dependency>
-            <groupId>io.jsonwebtoken</groupId>
-            <artifactId>jjwt-impl</artifactId>
-            <version>0.12.3</version>
-            <scope>runtime</scope>
-        </dependency>
-        <dependency>
-            <groupId>io.jsonwebtoken</groupId>
-            <artifactId>jjwt-jackson</artifactId>
-            <version>0.12.3</version>
-            <scope>runtime</scope>
-        </dependency>
-        
-        <!-- Testing -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-    </dependencies>
-    
-    <build>
-        <plugins>
-            <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
-            </plugin>
-        </plugins>
-    </build>
-</project>
+#### **Go Module Dependencies (go.mod)**
+```go
+module 2fa-server
+
+go 1.21
+
+require (
+    github.com/gin-gonic/gin v1.9.1
+    github.com/go-redis/redis/v8 v8.11.5
+    github.com/google/uuid v1.3.0
+    github.com/lib/pq v1.10.9
+    github.com/pquerna/otp v1.4.0
+    github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
+    github.com/golang-jwt/jwt/v5 v5.0.0
+    github.com/spf13/viper v1.16.0
+    github.com/sirupsen/logrus v1.9.3
+    gorm.io/gorm v1.25.4
+    gorm.io/driver/postgres v1.5.2
+    golang.org/x/crypto v0.13.0
+)
+
+require (
+    github.com/bytedance/sonic v1.9.1 // indirect
+    github.com/cespare/xxhash/v2 v2.2.0 // indirect
+    github.com/chenzhuoyu/base64x v0.0.0-20221115062448-fe3a3abad311 // indirect
+    github.com/dgryski/go-rendezvous v0.0.0-20200823014737-9f7001d12a5f // indirect
+    github.com/fsnotify/fsnotify v1.6.0 // indirect
+    github.com/gabriel-vasile/mimetype v1.4.2 // indirect
+    github.com/gin-contrib/sse v0.1.0 // indirect
+    github.com/go-playground/locales v0.14.1 // indirect
+    github.com/go-playground/universal-translator v0.18.1 // indirect
+    github.com/go-playground/validator/v10 v10.14.0 // indirect
+    github.com/goccy/go-json v0.10.2 // indirect
+    github.com/hashicorp/hcl v1.0.0 // indirect
+    github.com/jackc/pgpassfile v1.0.0 // indirect
+    github.com/jackc/pgservicefile v0.0.0-20221227161230-091c0ba34f0a // indirect
+    github.com/jackc/pgx/v5 v5.4.3 // indirect
+    github.com/jinzhu/inflection v1.0.0 // indirect
+    github.com/jinzhu/now v1.1.5 // indirect
+    github.com/json-iterator/go v1.1.12 // indirect
+    github.com/klauspost/cpuid/v2 v2.2.4 // indirect
+    github.com/leodido/go-urn v1.2.4 // indirect
+    github.com/magiconair/properties v1.8.7 // indirect
+    github.com/mattn/go-isatty v0.0.19 // indirect
+    github.com/mitchellh/mapstructure v1.5.0 // indirect
+    github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
+    github.com/modern-go/reflect2 v1.0.2 // indirect
+    github.com/pelletier/go-toml/v2 v2.0.8 // indirect
+    github.com/spf13/afero v1.9.5 // indirect
+    github.com/spf13/cast v1.5.1 // indirect
+    github.com/spf13/jwalterweatherman v1.1.0 // indirect
+    github.com/spf13/pflag v1.0.5 // indirect
+    github.com/subosito/gotenv v1.4.2 // indirect
+    github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
+    github.com/ugorji/go/codec v1.2.11 // indirect
+    golang.org/x/arch v0.3.0 // indirect
+    golang.org/x/net v0.15.0 // indirect
+    golang.org/x/sys v0.12.0 // indirect
+    golang.org/x/text v0.13.0 // indirect
+    gopkg.in/ini.v1 v1.67.0 // indirect
+    gopkg.in/yaml.v3 v3.0.1 // indirect
+)
 ```
 
 ## REST API Communication
@@ -895,7 +894,7 @@ services:
       - DB_USERNAME=twofa_user
       - DB_PASSWORD=${DB_PASSWORD}
       - REDIS_HOST=redis
-      - SPRING_PROFILES_ACTIVE=production
+      - GO_ENV=production
     depends_on:
       - postgres
       - redis
@@ -924,17 +923,42 @@ volumes:
   redis_data:
 ```
 
-#### **Dockerfile for Spring Boot**
+#### **Dockerfile for Go**
 ```dockerfile
-FROM openjdk:17-jre-slim
+# Build stage
+FROM golang:1.21-alpine AS builder
 
 WORKDIR /app
 
-# Copy the JAR file
-COPY target/twofa-server-*.jar app.jar
+# Copy go mod and sum files
+COPY go.mod go.sum ./
+
+# Download dependencies
+RUN go mod download
+
+# Copy source code
+COPY . .
+
+# Build the application
+RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o 2fa-server cmd/server/main.go
+
+# Final stage
+FROM alpine:latest
+
+# Install ca-certificates for HTTPS requests
+RUN apk --no-cache add ca-certificates
+
+WORKDIR /app
 
 # Create non-root user
-RUN groupadd -r twofa && useradd -r -g twofa twofa
+RUN addgroup -g 1001 -S twofa && \
+    adduser -u 1001 -S twofa -G twofa
+
+# Copy the binary from builder stage
+COPY --from=builder /app/2fa-server .
+COPY --from=builder /app/config ./config
+
+# Change ownership
 RUN chown -R twofa:twofa /app
 USER twofa
 
@@ -942,11 +966,11 @@ USER twofa
 EXPOSE 8443
 
 # Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=30s --retries=3 \
-  CMD curl -f http://localhost:8443/actuator/health || exit 1
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD wget --no-verbose --tries=1 --spider http://localhost:8443/api/v1/health || exit 1
 
 # Run the application
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["./2fa-server"]
 ```
 
 #### **Kubernetes (Cloud Scale)**
@@ -977,11 +1001,11 @@ spec:
 ## Development Phases
 
 ### **Phase 1: Core Foundation (Weeks 1-4)**
-- [ ] **Spring Boot Server Setup**
-  - Spring Boot project with Spring Security
-  - PostgreSQL database schema with JPA entities
-  - Basic REST API with Spring Web
-  - Docker containerization with Spring Boot
+- [ ] **Go Server Setup**
+  - Go project with Gin/Echo framework
+  - PostgreSQL database schema with GORM
+  - Basic REST API with standard HTTP handlers
+  - Docker containerization with multi-stage build
 
 - [ ] **Enhanced Credential Provider**
   - Multi-user support (completed ✅)
@@ -990,25 +1014,25 @@ spec:
   - Basic logging
 
 - [ ] **TOTP Implementation**
-  - Server-side TOTP validation with Java libraries
+  - Server-side TOTP validation with Go OTP libraries
   - Client-side registration UI
-  - QR code generation with Spring Boot
+  - QR code generation with Go QR libraries
 
 ### **Phase 2: Core Functionality (Weeks 5-8)**
 - [ ] **User Registration Flow**
-  - Auto-user creation with JPA repositories
+  - Auto-user creation with GORM repositories
   - TOTP setup dialog in credential provider
   - Backup code generation
 
-- [ ] **Spring Boot Web Admin Interface**
+- [ ] **Go Web Admin Interface**
   - User management REST APIs
   - 2FA method overview endpoints
-  - Basic reporting with Spring Data
+  - Basic reporting with Go database queries
 
 - [ ] **Offline Caching with Redis**
   - OTP cache generation
   - Client-side cache validation
-  - Expiration handling with Spring Cache
+  - Expiration handling with Redis TTL
 
 ### **Phase 3: Enterprise Features (Weeks 9-12)**
 - [ ] **YubiKey Support**
@@ -1096,62 +1120,57 @@ spec:
 </DashboardGrid>
 ```
 
-## **Final Recommendation: Java Spring Boot → Go Migration Path**
+## **Final Recommendation: Go Implementation**
 
-### **Start with Java Spring Boot** ✅
-- **Immediate productivity**: Leverage your existing expertise
-- **Faster MVP**: Get working 2FA system in 4-6 weeks
-- **Enterprise features**: Mature ecosystem for your requirements
-- **Risk mitigation**: Proven technology stack
+### **Why Go for This Project** ✅
+- **High Performance**: Superior performance and lower resource usage for authentication workloads
+- **Simple Deployment**: Single binary deployment with no dependencies
+- **Container Optimized**: Smaller Docker images and faster startup times
+- **Modern Concurrency**: Built-in goroutines perfect for handling multiple authentication requests
+- **Strong Standard Library**: Excellent HTTP server and JSON handling built-in
+- **Growing Ecosystem**: Mature libraries for all required functionality
 
-### **Optional Go Migration** (Month 6-12)
-Once you have a working system and understand the performance requirements:
+### **Go Benefits for 2FA System:**
+- **Low Memory Footprint**: ~20-50MB vs 200-500MB for Java
+- **Fast Startup**: <1 second vs 10+ seconds for JVM
+- **Simple Deployment**: Single binary vs JVM + dependencies
+- **Better Performance**: Higher throughput for authentication requests
+- **Excellent Docker Support**: Multi-stage builds and minimal base images
 
-**When to consider Go migration:**
-- **High load**: >1000 concurrent authentications
-- **Resource constraints**: Want to reduce server costs
-- **Container optimization**: Better Docker performance
-- **Learning goal**: Team wants to expand skillset
-
-**Migration benefits:**
-- **5-10x lower memory usage**: 50MB vs 500MB for Java
-- **Faster startup**: <1 second vs 10+ seconds
-- **Simpler deployment**: Single binary vs JVM + dependencies
-- **Better containerization**: Smaller Docker images
-
-### **Go Learning Path** (If you choose to learn)
+### **Go Learning Path** (Recommended)
 ```
 Week 1: Go syntax, types, functions (2-3 hours/day)
-Week 2: Goroutines, channels, error handling
-Week 3: HTTP servers, JSON, database
-Week 4: Building your first Go web API
+Week 2: HTTP servers, JSON, error handling
+Week 3: Database integration with GORM
+Week 4: Building complete REST APIs
 
 Resources:
 - "A Tour of Go" (official tutorial)
 - "Go by Example" (practical examples)
 - "Let's Go" book (web development focused)
+- "Effective Go" (best practices)
 ```
 
-## Migration Strategy Summary
+## Implementation Strategy Summary
 
 ```
-Phase 1 (Month 1-4): Java Spring Boot
-├── Working 2FA system
-├── User management
-├── Basic reporting
+Phase 1 (Month 1-4): Go Foundation
+├── Go server with Gin framework
+├── PostgreSQL integration with GORM
+├── TOTP implementation
 └── Docker deployment
 
-Phase 2 (Month 5-8): Features & Polish
-├── Advanced reporting
-├── YubiKey support
-├── Configuration management
-└── Enterprise deployment
+Phase 2 (Month 5-8): Core Features
+├── User management APIs
+├── Web admin interface
+├── Offline caching with Redis
+└── Configuration management
 
-Phase 3 (Month 9-12): Optional Go Migration
-├── Performance testing
-├── Go rewrite (if needed)
-├── A/B testing
-└── Full migration
+Phase 3 (Month 9-12): Enterprise Features
+├── YubiKey support
+├── Advanced reporting
+├── High availability setup
+└── Security hardening
 ```
 
-**Bottom Line**: Start with Java Spring Boot for speed and reliability. Consider Go later if you need the performance benefits or want to learn something new. Both will work excellently for your use case!
+**Bottom Line**: Go is an excellent choice for this 2FA system, offering superior performance, simpler deployment, and modern development experience. The learning curve is manageable and the benefits are significant!

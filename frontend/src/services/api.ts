@@ -491,7 +491,7 @@ export const apiService = {
     try {
       // Check if machine has custom config by trying to fetch it
       // We can differentiate between global and custom config by checking the response
-      const response = await api.get(`/admin/machines/${machineId}/config`);
+      await api.get(`/admin/machines/${machineId}/config`);
       
       // For now, we'll assume if we get a response, we need to check if it's custom or global
       // This is a placeholder - ideally we'd have a dedicated endpoint for this

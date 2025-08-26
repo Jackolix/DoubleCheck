@@ -20,10 +20,15 @@ import {
   MenuUnfoldOutlined,
   SafetyOutlined,
   BellOutlined,
-  KeyOutlined
+  KeyOutlined,
+  MoonOutlined,
+  SunOutlined
 } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../stores/authStore';
+import { useThemeStore } from '../../stores/themeStore';
+import NavigationMenu from './NavigationMenu';
+import { getBrandingConfig, isSelfHosted } from '../../config/features';
 
 const { Header, Sider, Content } = Layout;
 const { Title } = Typography;
@@ -37,41 +42,12 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
+  const { isDarkMode, toggleTheme } = useThemeStore();
+  const branding = getBrandingConfig();
   const {
     token: { colorBgContainer, borderRadiusLG },
   } = theme.useToken();
 
-  // Menu items
-  const menuItems = [
-    {
-      key: '/dashboard',
-      icon: <DashboardOutlined />,
-      label: 'Dashboard',
-    },
-    {
-      key: '/users',
-      icon: <UserOutlined />,
-      label: 'Users Management',
-    },
-    {
-      key: '/machines',
-      icon: <DesktopOutlined />,
-      label: 'Machines',
-    },
-    {
-      type: 'divider' as const,
-    },
-    {
-      key: '/settings',
-      icon: <SettingOutlined />,
-      label: 'Global Settings',
-    },
-    {
-      key: '/settings/tokens',
-      icon: <KeyOutlined />,
-      label: 'Token Management',
-    },
-  ];
 
   // User dropdown menu
   const userMenuItems: MenuProps['items'] = [
@@ -101,11 +77,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
     },
   ];
 
-  const handleMenuClick = ({ key }: { key: string }) => {
-    if (key !== 'divider-1') {
-      navigate(key);
-    }
-  };
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
@@ -133,22 +104,12 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           }} />
           {!collapsed && (
             <Title level={4} style={{ margin: 0, color: '#1890ff' }}>
-              2FA Admin
+              {isSelfHosted() ? '2FA Admin' : 'Enterprise 2FA'}
             </Title>
           )}
         </div>
         
-        <Menu
-          mode="inline"
-          selectedKeys={[location.pathname]}
-          items={menuItems}
-          onClick={handleMenuClick}
-          style={{ 
-            background: colorBgContainer,
-            borderRight: 'none',
-            marginTop: 16
-          }}
-        />
+        <NavigationMenu />
       </Sider>
       
       <Layout>
@@ -183,6 +144,14 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
 
           <div style={{ marginRight: 24 }}>
             <Space size="middle">
+              <Button 
+                type="text" 
+                icon={isDarkMode ? <SunOutlined /> : <MoonOutlined />} 
+                onClick={toggleTheme}
+                size="large"
+                style={{ color: '#666' }}
+                title={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+              />
               <Button 
                 type="text" 
                 icon={<BellOutlined />} 
@@ -221,6 +190,27 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
             }}
           >
             {children}
+            
+            {/* Branding footer */}
+            {branding.showPoweredBy && (
+              <div style={{ 
+                textAlign: 'center', 
+                marginTop: '40px', 
+                paddingTop: '20px',
+                borderTop: '1px solid #f0f0f0',
+                fontSize: '12px',
+                color: '#8c8c8c'
+              }}>
+                🤖 Powered by <a 
+                  href="https://github.com/your-repo" 
+                  target="_blank" 
+                  rel="noopener noreferrer"
+                  style={{ color: '#1890ff', textDecoration: 'none' }}
+                >
+                  Enterprise 2FA
+                </a> - Open Source 2FA Solution
+              </div>
+            )}
           </div>
         </Content>
       </Layout>

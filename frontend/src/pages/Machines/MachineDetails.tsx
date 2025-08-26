@@ -65,13 +65,14 @@ interface MachineConfigData {
   };
 }
 
-interface MachineLog {
-  id: string;
-  timestamp: string;
-  level: string;
-  message: string;
-  component: string;
-}
+// Commented out unused interface
+// interface MachineLog {
+//   id: string;
+//   timestamp: string;
+//   level: string;
+//   message: string;
+//   component: string;
+// }
 
 export const MachineDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -316,7 +317,7 @@ export const MachineDetails: React.FC = () => {
     );
   }
 
-  const statusInfo = getStatusInfo(machine);
+  const statusInfo = machine ? getStatusInfo(machine) : { status: 'offline', color: 'default', text: 'Unknown' };
 
   return (
     <div style={{ padding: '24px', maxWidth: '1400px', margin: '0 auto' }}>
@@ -337,7 +338,7 @@ export const MachineDetails: React.FC = () => {
               <DesktopOutlined 
                 style={{ 
                   fontSize: 32,
-                  color: machine.is_enabled ? '#1890ff' : '#d9d9d9' 
+                  color: machine?.is_enabled ? '#1890ff' : '#d9d9d9' 
                 }}
               />
               <Badge
@@ -348,17 +349,17 @@ export const MachineDetails: React.FC = () => {
             </div>
             <div>
               <Title level={2} style={{ margin: 0 }}>
-                {machine.hostname}
+                {machine?.hostname}
               </Title>
               <Space size="small">
                 <Text type="secondary">
-                  {machine.machine_guid.substring(0, 8)}...{machine.machine_guid.slice(-8)}
+                  {machine?.machine_guid.substring(0, 8)}...{machine?.machine_guid.slice(-8)}
                 </Text>
                 <Tag color={statusInfo.color}>
                   {statusInfo.text}
                 </Tag>
-                <Tag color={getRegistrationMethodColor(machine.registration_method)}>
-                  {machine.registration_method?.replace('_', ' ').toUpperCase()}
+                <Tag color={getRegistrationMethodColor(machine?.registration_method || 'unknown')}>
+                  {machine?.registration_method?.replace('_', ' ').toUpperCase()}
                 </Tag>
               </Space>
             </div>
@@ -366,11 +367,11 @@ export const MachineDetails: React.FC = () => {
 
           <Space>
             <Button 
-              icon={machine.is_enabled ? <DisconnectOutlined /> : <WifiOutlined />}
+              icon={machine?.is_enabled ? <DisconnectOutlined /> : <WifiOutlined />}
               onClick={handleToggleStatus}
               loading={updateMachineMutation.isPending}
             >
-              {machine.is_enabled ? 'Disable' : 'Enable'}
+              {machine?.is_enabled ? 'Disable' : 'Enable'}
             </Button>
           </Space>
         </div>
@@ -398,7 +399,7 @@ export const MachineDetails: React.FC = () => {
                     <Text strong>Hostname:</Text>
                   </Col>
                   <Col span={16}>
-                    <Text>{machine.hostname}</Text>
+                    <Text>{machine?.hostname}</Text>
                   </Col>
                 </Row>
                 <Divider style={{ margin: '12px 0' }} />
@@ -408,7 +409,7 @@ export const MachineDetails: React.FC = () => {
                     <Text strong>IP Address:</Text>
                   </Col>
                   <Col span={16}>
-                    <Text>{machine.ip_address || 'N/A'}</Text>
+                    <Text>{machine?.ip_address || 'N/A'}</Text>
                   </Col>
                 </Row>
                 <Divider style={{ margin: '12px 0' }} />
@@ -418,7 +419,7 @@ export const MachineDetails: React.FC = () => {
                     <Text strong>OS Version:</Text>
                   </Col>
                   <Col span={16}>
-                    <Text>{machine.os_version || 'Unknown'}</Text>
+                    <Text>{machine?.os_version || 'Unknown'}</Text>
                   </Col>
                 </Row>
                 <Divider style={{ margin: '12px 0' }} />
@@ -428,7 +429,7 @@ export const MachineDetails: React.FC = () => {
                     <Text strong>Provider Version:</Text>
                   </Col>
                   <Col span={16}>
-                    <Text>v{machine.credential_provider_version || '0.0.0'}</Text>
+                    <Text>v{machine?.credential_provider_version || '0.0.0'}</Text>
                   </Col>
                 </Row>
               </Card>
@@ -454,7 +455,7 @@ export const MachineDetails: React.FC = () => {
                   </Col>
                   <Col span={16}>
                     <Text>
-                      {machine.last_seen 
+                      {machine?.last_seen 
                         ? formatDistance(new Date(machine.last_seen), new Date(), { addSuffix: true })
                         : 'Never'
                       }
@@ -469,7 +470,7 @@ export const MachineDetails: React.FC = () => {
                   </Col>
                   <Col span={16}>
                     <Text>
-                      {format(new Date(machine.created_at), 'PPp')}
+                      {format(new Date(machine?.created_at || new Date()), 'PPp')}
                     </Text>
                   </Col>
                 </Row>
@@ -481,7 +482,7 @@ export const MachineDetails: React.FC = () => {
                   </Col>
                   <Col span={16}>
                     <Text>
-                      {format(new Date(machine.updated_at), 'PPp')}
+                      {format(new Date(machine?.updated_at || new Date()), 'PPp')}
                     </Text>
                   </Col>
                 </Row>

@@ -13,7 +13,7 @@
 struct TwoFAConfig {
     // Server settings
     struct {
-        std::wstring endpoint = L"http://192.168.178.126:8080/api/v1";
+        std::wstring endpoint = L"http://localhost:8080/api/v1";
     } server;
 
     // 2FA enforcement settings
