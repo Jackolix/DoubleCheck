@@ -2,7 +2,7 @@ name: Build & Publish All-in-One Docker
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main, Refactor ]
     paths:
       - 'go-backend/**'
       - 'frontend/**'

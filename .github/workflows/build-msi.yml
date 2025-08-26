@@ -2,7 +2,7 @@ name: Build MSI Installer
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main, Refactor ]
     paths:
       - 'windows-credential-provider/**'
       - 'installer/**'
