@@ -3,11 +3,14 @@ export interface User {
   username: string;
   domain?: string;
   display_name?: string;
+  email?: string;
+  user_sid?: string;
   is_enabled: boolean;
   require_2fa: boolean;
   locked_until?: string;
   created_at: string;
   updated_at: string;
+  sync_source?: 'manual' | 'ldap' | 'entra';
 }
 
 export interface Machine {
@@ -124,4 +127,95 @@ export interface AuthAttempt {
 export interface ApiError {
   message: string;
   status: number;
+}
+
+// AD Sync related interfaces
+export interface ADSyncConfig {
+  enabled: boolean;
+  sync_mode: 'ldap' | 'entra';
+  schedule?: string;
+  default_org?: string;
+  
+  // LDAP settings
+  ldap_server?: string;
+  ldap_port?: number;
+  ldap_base_dn?: string;
+  ldap_bind_user?: string;
+  ldap_bind_pass?: string;
+  ldap_filter?: string;
+  ldap_tls_skip_verify?: boolean;
+  
+  // Entra ID settings
+  entra_tenant_id?: string;
+  entra_client_id?: string;
+  entra_client_secret?: string;
+  entra_filter?: string;
+  entra_group_id?: string;
+  entra_group_name?: string;
+  
+  // Attribute mappings
+  attribute_map: {
+    username: string;
+    domain?: string;
+    display_name: string;
+    email: string;
+    user_sid: string;
+    department?: string;
+    title?: string;
+  };
+}
+
+export interface ADSyncJob {
+  job_id: string;
+  sync_mode: 'ldap' | 'entra';
+  status: 'running' | 'completed' | 'failed';
+  started_at: string;
+  completed_at?: string;
+  duration_seconds?: number;
+  users_found: number;
+  users_created: number;
+  users_updated: number;
+  errors_count: number;
+  error_details?: string[];
+}
+
+export interface ADSyncStats {
+  period_days: number;
+  total_jobs: number;
+  successful_jobs: number;
+  failed_jobs: number;
+  total_users_found: number;
+  total_created: number;
+  total_updated: number;
+  last_sync_at?: string;
+  last_sync_status?: string;
+}
+
+export interface ConnectionTestResult {
+  success: boolean;
+  connected: boolean;
+  error?: string;
+  message: string;
+  tested_at: string;
+}
+
+export interface SyncResult {
+  success: boolean;
+  message: string;
+  job_id: string;
+}
+
+export interface EntraGroup {
+  id: string;
+  displayName: string;
+  description?: string;
+  groupTypes: string[];
+  mailEnabled: boolean;
+  securityEnabled: boolean;
+}
+
+export interface EntraGroupsResponse {
+  success: boolean;
+  groups: EntraGroup[];
+  count: number;
 }

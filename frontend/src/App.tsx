@@ -17,6 +17,7 @@ import { LandingPage } from './pages/LandingPage'
 import { Documentation } from './pages/Documentation'
 import { SetupWizard } from './pages/SetupWizard'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { ADSyncPage } from './pages/ADSync/ADSyncPage'
 import apiService from './services/api'
 
 const queryClient = new QueryClient({
@@ -162,6 +163,7 @@ function App() {
                   <Route path="/users" element={<UsersList />} />
                   <Route path="/machines" element={<MachinesList />} />
                   <Route path="/machines/:id" element={<MachineDetails />} />
+                  <Route path="/ad-sync" element={<ADSyncPage />} />
                   <Route path="/settings" element={<GlobalSettings />} />
                   <Route path="/settings/tokens" element={<TokenManagement />} />
                   <Route path="/docs" element={<Documentation />} />

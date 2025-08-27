@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"2fa-backend/database"
+	"2fa-backend/handlers"
 	"2fa-backend/models"
 	"2fa-backend/services"
 
@@ -39,6 +40,11 @@ func main() {
 	userService := services.NewUserService()
 	adminService := services.NewAdminService()
 	tokenService := services.NewTokenService()
+
+	// Initialize AD sync scheduler
+	if err := services.InitializeSyncScheduler(); err != nil {
+		log.Printf("Warning: Failed to initialize AD sync scheduler: %v", err)
+	}
 
 	// Create router
 	r := mux.NewRouter()
@@ -133,6 +139,23 @@ func main() {
 	api.HandleFunc("/admin/tokens/manual/{id}", handleDeleteManualToken(tokenService)).Methods("DELETE")
 	api.HandleFunc("/admin/tokens/manual/{id}", handleOptions).Methods("OPTIONS")
 
+	// AD Sync endpoints (admin auth required)
+	api.HandleFunc("/ad-sync/config", handleGetADSyncConfig).Methods("GET")
+	api.HandleFunc("/ad-sync/config", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/ad-sync/config", handleUpdateADSyncConfig).Methods("PUT")
+	api.HandleFunc("/ad-sync/test-connection", handleTestADConnection).Methods("POST")
+	api.HandleFunc("/ad-sync/test-connection", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/ad-sync/start", handleStartADSync).Methods("POST")
+	api.HandleFunc("/ad-sync/start", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/ad-sync/jobs/{jobId}", handleGetADSyncJobStatus).Methods("GET")
+	api.HandleFunc("/ad-sync/jobs/{jobId}", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/ad-sync/history", handleGetADSyncHistory).Methods("GET")
+	api.HandleFunc("/ad-sync/history", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/ad-sync/stats", handleGetADSyncStats).Methods("GET")
+	api.HandleFunc("/ad-sync/stats", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/ad-sync/groups", handleListEntraGroups).Methods("POST")
+	api.HandleFunc("/ad-sync/groups", handleOptions).Methods("OPTIONS")
+
 	// Admin machine management endpoints (no authentication required)
 	api.HandleFunc("/admin/machines", handleDebugMachines(machineService)).Methods("GET")
 	api.HandleFunc("/admin/machines", handleOptions).Methods("OPTIONS")
@@ -175,6 +198,9 @@ func main() {
 
 	// Start cleanup routine
 	go startCleanupRoutine()
+
+	// Cleanup AD sync scheduler on exit
+	defer services.ShutdownSyncScheduler()
 
 	port := getEnvOrDefault("PORT", "8080")
 	fmt.Printf("Starting Enhanced 2FA Go Backend Server on :%s\n", port)
@@ -221,6 +247,15 @@ func main() {
 	fmt.Println("    GET  /api/v1/admin/tokens/manual")
 	fmt.Println("    POST /api/v1/admin/tokens/manual")
 	fmt.Println("    DELETE /api/v1/admin/tokens/manual/{id}")
+	fmt.Println("  AD Sync:")
+	fmt.Println("    GET  /api/v1/ad-sync/config")
+	fmt.Println("    PUT  /api/v1/ad-sync/config")
+	fmt.Println("    POST /api/v1/ad-sync/test-connection")
+	fmt.Println("    POST /api/v1/ad-sync/start")
+	fmt.Println("    GET  /api/v1/ad-sync/jobs/{jobId}")
+	fmt.Println("    GET  /api/v1/ad-sync/history")
+	fmt.Println("    GET  /api/v1/ad-sync/stats")
+	fmt.Println("    POST /api/v1/ad-sync/groups")
 	fmt.Println("  Health:")
 	fmt.Println("    GET  /api/v1/health")
 	fmt.Println("  Debug:")
@@ -783,7 +818,7 @@ func loggingMiddleware(next http.Handler) http.Handler {
 func authMiddleware(machineService *services.MachineService) mux.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Skip auth for registration endpoints, health check, debug, admin endpoints, setup endpoints, user management, and legacy machine endpoints
+			// Skip auth for registration endpoints, health check, debug, admin endpoints, setup endpoints, user management, AD sync, and legacy machine endpoints
 			if strings.Contains(r.URL.Path, "/register") ||
 				strings.Contains(r.URL.Path, "/health") ||
 				strings.Contains(r.URL.Path, "/debug/") ||
@@ -791,6 +826,7 @@ func authMiddleware(machineService *services.MachineService) mux.MiddlewareFunc 
 				strings.Contains(r.URL.Path, "/admin/") ||
 				strings.Contains(r.URL.Path, "/setup/") ||
 				strings.Contains(r.URL.Path, "/users") ||
+				strings.Contains(r.URL.Path, "/ad-sync") ||
 				(strings.HasPrefix(r.URL.Path, "/machines/") && r.URL.Path != "/machines/config" && r.URL.Path != "/machines/heartbeat") {
 				next.ServeHTTP(w, r)
 				return
@@ -870,8 +906,8 @@ func authMiddleware(machineService *services.MachineService) mux.MiddlewareFunc 
 func adminMiddleware(adminService *services.AdminService) mux.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Only apply to admin and user management endpoints
-			if !strings.Contains(r.URL.Path, "/admin/") && !strings.Contains(r.URL.Path, "/users") {
+			// Only apply to admin, user management, and AD sync endpoints
+			if !strings.Contains(r.URL.Path, "/admin/") && !strings.Contains(r.URL.Path, "/users") && !strings.Contains(r.URL.Path, "/ad-sync") {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -2205,4 +2241,38 @@ func handleDeleteManualToken(tokenService *services.TokenService) http.HandlerFu
 
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// AD Sync Handler Wrappers
+
+func handleGetADSyncConfig(w http.ResponseWriter, r *http.Request) {
+	handlers.HandleGetADSyncConfig(w, r)
+}
+
+func handleUpdateADSyncConfig(w http.ResponseWriter, r *http.Request) {
+	handlers.HandleUpdateADSyncConfig(w, r)
+}
+
+func handleTestADConnection(w http.ResponseWriter, r *http.Request) {
+	handlers.HandleTestADConnection(w, r)
+}
+
+func handleStartADSync(w http.ResponseWriter, r *http.Request) {
+	handlers.HandleStartADSync(w, r)
+}
+
+func handleGetADSyncJobStatus(w http.ResponseWriter, r *http.Request) {
+	handlers.HandleGetADSyncJobStatus(w, r)
+}
+
+func handleGetADSyncHistory(w http.ResponseWriter, r *http.Request) {
+	handlers.HandleGetADSyncHistory(w, r)
+}
+
+func handleGetADSyncStats(w http.ResponseWriter, r *http.Request) {
+	handlers.HandleGetADSyncStats(w, r)
+}
+
+func handleListEntraGroups(w http.ResponseWriter, r *http.Request) {
+	handlers.HandleListEntraGroups(w, r)
 }

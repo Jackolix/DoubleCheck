@@ -1,0 +1,46 @@
+{
+  "ad_sync": {
+    "enabled": false,
+    "sync_mode": "ldap",
+    "schedule": "0 */6 * * *",
+    "default_org": "default.local",
+    
+    "ldap": {
+      "server": "dc.company.local",
+      "port": 389,
+      "base_dn": "DC=company,DC=local",
+      "bind_user": "CN=Service Account,OU=Service Accounts,DC=company,DC=local",
+      "bind_pass": "your_service_account_password",
+      "filter": "(&(objectClass=user)(!(objectClass=computer))(!(userAccountControl:1.2.840.113556.1.4.803:=2)))",
+      "tls_skip_verify": false,
+      "use_tls": true
+    },
+    
+    "entra": {
+      "tenant_id": "your-tenant-id-here",
+      "client_id": "your-app-client-id",
+      "client_secret": "your-app-client-secret",
+      "filter": "accountEnabled eq true"
+    },
+    
+    "attribute_mapping": {
+      "username": "sAMAccountName",
+      "domain": "",
+      "display_name": "displayName",
+      "email": "mail",
+      "user_sid": "objectSid",
+      "department": "department",
+      "title": "title"
+    },
+    
+    "options": {
+      "dry_run": false,
+      "batch_size": 100,
+      "timeout_seconds": 300,
+      "retry_attempts": 3,
+      "create_new_users": true,
+      "update_existing_users": true,
+      "disable_missing_users": false
+    }
+  }
+}

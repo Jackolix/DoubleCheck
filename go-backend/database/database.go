@@ -241,6 +241,50 @@ func runMigrations() error {
 	}
 	
 	if !columnExists {
+		// Check if AD sync tables exist
+		var adSyncConfigExists bool
+		err = DB.Get(&adSyncConfigExists, `
+			SELECT EXISTS (
+				SELECT 1 FROM information_schema.tables 
+				WHERE table_name = 'ad_sync_config'
+				AND table_schema = 'public'
+			)
+		`)
+		
+		if err != nil {
+			return fmt.Errorf("failed to check for ad_sync_config table: %v", err)
+		}
+		
+		if !adSyncConfigExists {
+			log.Println("Creating missing AD sync tables...")
+			if err := createADSyncTables(); err != nil {
+				return fmt.Errorf("failed to create AD sync tables: %v", err)
+			}
+			log.Println("AD sync tables created successfully")
+		}
+		
+		// Check if config templates table exists
+		var configTemplatesExists bool
+		err = DB.Get(&configTemplatesExists, `
+			SELECT EXISTS (
+				SELECT 1 FROM information_schema.tables 
+				WHERE table_name = 'config_templates'
+				AND table_schema = 'public'
+			)
+		`)
+		
+		if err != nil {
+			return fmt.Errorf("failed to check for config_templates table: %v", err)
+		}
+		
+		if !configTemplatesExists {
+			log.Println("Creating missing config and token tables...")
+			if err := createConfigTables(); err != nil {
+				return fmt.Errorf("failed to create config tables: %v", err)
+			}
+			log.Println("Config and token tables created successfully")
+		}
+		
 		log.Println("Database schema is already up to date")
 		return nil
 	}
@@ -431,6 +475,53 @@ CREATE TABLE IF NOT EXISTS manual_registration_tokens (
     created_at TIMESTAMP DEFAULT NOW()
 );
 
+-- Configuration Templates table
+CREATE TABLE IF NOT EXISTS config_templates (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name VARCHAR(255) UNIQUE NOT NULL,
+    config_json TEXT NOT NULL,
+    is_default BOOLEAN DEFAULT false,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Machine Configurations table
+CREATE TABLE IF NOT EXISTS machine_configs (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    machine_id UUID REFERENCES machines(id) ON DELETE CASCADE,
+    config_json TEXT NOT NULL,
+    version INTEGER DEFAULT 1,
+    deployed_at TIMESTAMP DEFAULT NOW(),
+    is_active BOOLEAN DEFAULT false,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Deploy Tokens table (updated name)
+CREATE TABLE IF NOT EXISTS deploy_tokens (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name VARCHAR(255) NOT NULL,
+    token_hash VARCHAR(255) UNIQUE NOT NULL,
+    used_count INTEGER DEFAULT 0,
+    max_uses INTEGER,
+    expires_at TIMESTAMP,
+    is_enabled BOOLEAN DEFAULT true,
+    created_by VARCHAR(255),
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Manual Tokens table (updated name)
+CREATE TABLE IF NOT EXISTS manual_tokens (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    machine_guid VARCHAR(255) UNIQUE NOT NULL,
+    token_hash VARCHAR(255) UNIQUE NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    is_used BOOLEAN DEFAULT false,
+    used_at TIMESTAMP,
+    created_by VARCHAR(255),
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
 -- Create indexes
 CREATE INDEX IF NOT EXISTS idx_users_organization_id ON users(organization_id);
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
@@ -452,12 +543,267 @@ CREATE INDEX IF NOT EXISTS idx_manual_registration_tokens_token_hash ON manual_r
 
 -- Create unique constraint for users (username + domain combination)
 CREATE UNIQUE INDEX IF NOT EXISTS users_username_domain_unique_idx ON users (username, domain);
+
+-- AD Sync tables
+-- Sync jobs tracking
+CREATE TABLE IF NOT EXISTS ad_sync_jobs (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    sync_mode VARCHAR(50) NOT NULL, -- 'ldap' or 'entra'
+    status VARCHAR(50) NOT NULL DEFAULT 'running', -- 'running', 'completed', 'failed'
+    started_at TIMESTAMP DEFAULT NOW(),
+    completed_at TIMESTAMP,
+    duration_seconds INTEGER,
+    users_found INTEGER DEFAULT 0,
+    users_created INTEGER DEFAULT 0,
+    users_updated INTEGER DEFAULT 0,
+    errors_count INTEGER DEFAULT 0,
+    error_details TEXT[],
+    config_snapshot JSONB,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Sync configuration storage
+CREATE TABLE IF NOT EXISTS ad_sync_config (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    config_name VARCHAR(100) UNIQUE NOT NULL DEFAULT 'default',
+    config_data JSONB NOT NULL,
+    is_active BOOLEAN DEFAULT true,
+    created_by VARCHAR(255),
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- AD Sync indexes
+CREATE INDEX IF NOT EXISTS idx_ad_sync_jobs_started_at ON ad_sync_jobs(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ad_sync_jobs_status ON ad_sync_jobs(status);
 `
 
 	// Execute the schema
 	_, err := DB.Exec(schemaSQL)
 	if err != nil {
 		return fmt.Errorf("failed to execute initial schema: %v", err)
+	}
+
+	// Insert default AD sync config if it doesn't exist
+	_, err = DB.Exec(`
+		INSERT INTO ad_sync_config (config_name, config_data, is_active) VALUES (
+			'default',
+			$1,
+			true
+		) ON CONFLICT (config_name) DO NOTHING
+	`, `{
+		"enabled": false,
+		"sync_mode": "ldap",
+		"schedule": "0 */6 * * *",
+		"ldap_server": "",
+		"ldap_port": 389,
+		"ldap_base_dn": "",
+		"ldap_bind_user": "",
+		"ldap_bind_pass": "",
+		"ldap_filter": "(&(objectClass=user)(!(objectClass=computer))(!(userAccountControl:1.2.840.113556.1.4.803:=2)))",
+		"ldap_tls_skip_verify": false,
+		"entra_tenant_id": "",
+		"entra_client_id": "",
+		"entra_client_secret": "",
+		"entra_filter": "",
+		"entra_group_id": "",
+		"entra_group_name": "",
+		"attribute_map": {
+			"username": "sAMAccountName",
+			"domain": "",
+			"display_name": "displayName",
+			"email": "mail",
+			"user_sid": "objectSid",
+			"department": "department",
+			"title": "title"
+		}
+	}`)
+	if err != nil {
+		log.Printf("Warning: failed to insert default AD sync config: %v", err)
+	}
+
+	// Insert default config template if it doesn't exist
+	_, err = DB.Exec(`
+		INSERT INTO config_templates (name, config_json, is_default) VALUES (
+			'default',
+			$1,
+			true
+		) ON CONFLICT (name) DO NOTHING
+	`, `{
+		"server_name": "Enterprise 2FA Server",
+		"cache_duration_hours": 24,
+		"offline_codes_count": 10,
+		"lockout_threshold": 5,
+		"lockout_duration_minutes": 30,
+		"require_2fa": true,
+		"allow_backup_codes": true,
+		"session_timeout_minutes": 60
+	}`)
+	if err != nil {
+		log.Printf("Warning: failed to insert default config template: %v", err)
+	}
+
+	return nil
+}
+
+// createADSyncTables creates the AD sync related tables
+func createADSyncTables() error {
+	adSyncSQL := `
+	-- AD Sync tables
+	-- Sync jobs tracking
+	CREATE TABLE IF NOT EXISTS ad_sync_jobs (
+		id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+		sync_mode VARCHAR(50) NOT NULL, -- 'ldap' or 'entra'
+		status VARCHAR(50) NOT NULL DEFAULT 'running', -- 'running', 'completed', 'failed'
+		started_at TIMESTAMP DEFAULT NOW(),
+		completed_at TIMESTAMP,
+		duration_seconds INTEGER,
+		users_found INTEGER DEFAULT 0,
+		users_created INTEGER DEFAULT 0,
+		users_updated INTEGER DEFAULT 0,
+		errors_count INTEGER DEFAULT 0,
+		error_details TEXT[],
+		config_snapshot JSONB,
+		created_at TIMESTAMP DEFAULT NOW()
+	);
+
+	-- Sync configuration storage
+	CREATE TABLE IF NOT EXISTS ad_sync_config (
+		id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+		config_name VARCHAR(100) UNIQUE NOT NULL DEFAULT 'default',
+		config_data JSONB NOT NULL,
+		is_active BOOLEAN DEFAULT true,
+		created_by VARCHAR(255),
+		created_at TIMESTAMP DEFAULT NOW(),
+		updated_at TIMESTAMP DEFAULT NOW()
+	);
+
+	-- AD Sync indexes
+	CREATE INDEX IF NOT EXISTS idx_ad_sync_jobs_started_at ON ad_sync_jobs(started_at DESC);
+	CREATE INDEX IF NOT EXISTS idx_ad_sync_jobs_status ON ad_sync_jobs(status);
+	`
+
+	_, err := DB.Exec(adSyncSQL)
+	if err != nil {
+		return fmt.Errorf("failed to execute AD sync schema: %v", err)
+	}
+
+	// Insert default AD sync config
+	_, err = DB.Exec(`
+		INSERT INTO ad_sync_config (config_name, config_data, is_active) VALUES (
+			'default',
+			$1,
+			true
+		) ON CONFLICT (config_name) DO NOTHING
+	`, `{
+		"enabled": false,
+		"sync_mode": "ldap",
+		"schedule": "0 */6 * * *",
+		"ldap_server": "",
+		"ldap_port": 389,
+		"ldap_base_dn": "",
+		"ldap_bind_user": "",
+		"ldap_bind_pass": "",
+		"ldap_filter": "(&(objectClass=user)(!(objectClass=computer))(!(userAccountControl:1.2.840.113556.1.4.803:=2)))",
+		"ldap_tls_skip_verify": false,
+		"entra_tenant_id": "",
+		"entra_client_id": "",
+		"entra_client_secret": "",
+		"entra_filter": "",
+		"entra_group_id": "",
+		"entra_group_name": "",
+		"attribute_map": {
+			"username": "sAMAccountName",
+			"domain": "",
+			"display_name": "displayName",
+			"email": "mail",
+			"user_sid": "objectSid",
+			"department": "department",
+			"title": "title"
+		}
+	}`)
+	if err != nil {
+		log.Printf("Warning: failed to insert default AD sync config: %v", err)
+	}
+
+	return nil
+}
+
+// createConfigTables creates the configuration and token related tables
+func createConfigTables() error {
+	configSQL := `
+	-- Configuration Templates table
+	CREATE TABLE IF NOT EXISTS config_templates (
+		id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+		name VARCHAR(255) UNIQUE NOT NULL,
+		config_json TEXT NOT NULL,
+		is_default BOOLEAN DEFAULT false,
+		created_at TIMESTAMP DEFAULT NOW(),
+		updated_at TIMESTAMP DEFAULT NOW()
+	);
+
+	-- Machine Configurations table
+	CREATE TABLE IF NOT EXISTS machine_configs (
+		id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+		machine_id UUID REFERENCES machines(id) ON DELETE CASCADE,
+		config_json TEXT NOT NULL,
+		version INTEGER DEFAULT 1,
+		deployed_at TIMESTAMP DEFAULT NOW(),
+		is_active BOOLEAN DEFAULT false,
+		created_at TIMESTAMP DEFAULT NOW()
+	);
+
+	-- Deploy Tokens table (updated name)
+	CREATE TABLE IF NOT EXISTS deploy_tokens (
+		id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+		name VARCHAR(255) NOT NULL,
+		token_hash VARCHAR(255) UNIQUE NOT NULL,
+		used_count INTEGER DEFAULT 0,
+		max_uses INTEGER,
+		expires_at TIMESTAMP,
+		is_enabled BOOLEAN DEFAULT true,
+		created_by VARCHAR(255),
+		created_at TIMESTAMP DEFAULT NOW(),
+		updated_at TIMESTAMP DEFAULT NOW()
+	);
+
+	-- Manual Tokens table (updated name)
+	CREATE TABLE IF NOT EXISTS manual_tokens (
+		id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+		machine_guid VARCHAR(255) UNIQUE NOT NULL,
+		token_hash VARCHAR(255) UNIQUE NOT NULL,
+		expires_at TIMESTAMP NOT NULL,
+		is_used BOOLEAN DEFAULT false,
+		used_at TIMESTAMP,
+		created_by VARCHAR(255),
+		created_at TIMESTAMP DEFAULT NOW()
+	);
+	`
+
+	_, err := DB.Exec(configSQL)
+	if err != nil {
+		return fmt.Errorf("failed to execute config schema: %v", err)
+	}
+
+	// Insert default config template
+	_, err = DB.Exec(`
+		INSERT INTO config_templates (name, config_json, is_default) VALUES (
+			'default',
+			$1,
+			true
+		) ON CONFLICT (name) DO NOTHING
+	`, `{
+		"server_name": "Enterprise 2FA Server",
+		"cache_duration_hours": 24,
+		"offline_codes_count": 10,
+		"lockout_threshold": 5,
+		"lockout_duration_minutes": 30,
+		"require_2fa": true,
+		"allow_backup_codes": true,
+		"session_timeout_minutes": 60
+	}`)
+	if err != nil {
+		log.Printf("Warning: failed to insert default config template: %v", err)
 	}
 
 	return nil

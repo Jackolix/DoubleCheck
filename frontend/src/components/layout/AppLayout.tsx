@@ -133,6 +133,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
               {location.pathname === '/users' && 'Users Management'}
               {location.pathname === '/machines' && 'Machines Management'}
               {location.pathname.startsWith('/machines/') && 'Machine Details'}
+              {location.pathname === '/ad-sync' && 'Active Directory Sync'}
               {location.pathname === '/settings' && 'Global Settings'}
               {location.pathname === '/settings/tokens' && 'Token Management'}
             </Title>

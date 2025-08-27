@@ -9,7 +9,8 @@ import {
   TeamOutlined,
   BarChartOutlined,
   CreditCardOutlined,
-  BookOutlined
+  BookOutlined,
+  SyncOutlined
 } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { 
@@ -48,6 +49,7 @@ const NavigationMenu: React.FC = () => {
       createMenuItem('/dashboard', 'Dashboard', <DashboardOutlined />),
       createMenuItem('/users', 'Users', <UserOutlined />),
       createMenuItem('/machines', 'Machines', <DesktopOutlined />),
+      createMenuItem('/ad-sync', 'AD Sync', <SyncOutlined />),
     ];
 
     // Organization Management (multi-tenant feature)

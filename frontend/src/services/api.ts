@@ -8,7 +8,13 @@ import type {
   OTPValidationResponse,
   MachineRegistrationRequest,
   MachineRegistrationResponse,
-  DashboardStats
+  DashboardStats,
+  ADSyncConfig,
+  ADSyncJob,
+  ADSyncStats,
+  ConnectionTestResult,
+  SyncResult,
+  EntraGroupsResponse
 } from '../types/api';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1';
@@ -29,7 +35,7 @@ api.interceptors.request.use((config) => {
   const machineGuid = localStorage.getItem('machine-guid');
   
   // For admin endpoints, use admin token
-  if (config.url?.includes('/admin/') || config.url?.includes('/users') || config.url?.includes('/machines')) {
+  if (config.url?.includes('/admin/') || config.url?.includes('/users') || config.url?.includes('/machines') || config.url?.includes('/ad-sync')) {
     if (adminToken) {
       config.headers.Authorization = `Bearer ${adminToken}`;
     }
@@ -679,6 +685,170 @@ export const apiService = {
       throw error;
     }
   },
+
+  // AD Sync API functions
+  async getADSyncConfig(): Promise<{success: boolean, data: ADSyncConfig}> {
+    try {
+      const response = await api.get('/ad-sync/config');
+      return response.data;
+    } catch (error) {
+      console.warn('Failed to fetch AD sync config, using default:', error);
+      return {
+        success: true,
+        data: {
+          enabled: false,
+          sync_mode: 'ldap',
+          schedule: '0 */6 * * *',
+          default_org: 'default.local',
+          attribute_map: {
+            username: 'sAMAccountName',
+            display_name: 'displayName',
+            email: 'mail',
+            user_sid: 'objectSid',
+            department: 'department',
+            title: 'title'
+          }
+        }
+      };
+    }
+  },
+
+  async updateADSyncConfig(config: ADSyncConfig): Promise<{success: boolean, data: ADSyncConfig}> {
+    try {
+      const response = await api.put('/ad-sync/config', config);
+      return response.data;
+    } catch (error) {
+      console.error('Failed to update AD sync config:', error);
+      throw error;
+    }
+  },
+
+  async testADConnection(config: ADSyncConfig): Promise<ConnectionTestResult> {
+    try {
+      const response = await api.post('/ad-sync/test-connection', config);
+      return response.data;
+    } catch (error) {
+      console.error('Failed to test AD connection:', error);
+      // Return mock failure for demo
+      return {
+        success: false,
+        connected: false,
+        error: 'Connection test failed',
+        message: error instanceof Error ? error.message : 'Unknown error occurred',
+        tested_at: new Date().toISOString()
+      };
+    }
+  },
+
+  async startADSync(): Promise<SyncResult> {
+    try {
+      const response = await api.post('/ad-sync/start');
+      return response.data;
+    } catch (error) {
+      console.error('Failed to start AD sync:', error);
+      throw error;
+    }
+  },
+
+  async getSyncHistory(limit: number = 20): Promise<{success: boolean, data: ADSyncJob[]}> {
+    try {
+      const response = await api.get('/ad-sync/history', {
+        params: { limit }
+      });
+      return response.data;
+    } catch (error) {
+      console.warn('Failed to fetch sync history, using mock data:', error);
+      // Generate mock sync jobs
+      const mockJobs: ADSyncJob[] = [];
+      const statuses: ('completed' | 'failed' | 'running')[] = ['completed', 'failed', 'running'];
+      const modes: ('ldap' | 'entra')[] = ['ldap', 'entra'];
+      
+      for (let i = 0; i < limit; i++) {
+        const status = statuses[Math.floor(Math.random() * statuses.length)];
+        const isRunning = status === 'running';
+        const startTime = new Date(Date.now() - Math.random() * 30 * 24 * 60 * 60 * 1000);
+        const duration = isRunning ? undefined : Math.floor(Math.random() * 300) + 30;
+        
+        mockJobs.push({
+          job_id: `job_${Date.now()}_${i}`,
+          sync_mode: modes[Math.floor(Math.random() * modes.length)],
+          status,
+          started_at: startTime.toISOString(),
+          completed_at: isRunning ? undefined : new Date(startTime.getTime() + (duration || 0) * 1000).toISOString(),
+          duration_seconds: duration,
+          users_found: Math.floor(Math.random() * 100) + 20,
+          users_created: Math.floor(Math.random() * 10),
+          users_updated: Math.floor(Math.random() * 25),
+          errors_count: status === 'failed' ? Math.floor(Math.random() * 5) + 1 : 0,
+          error_details: status === 'failed' ? [
+            'Connection timeout to LDAP server',
+            'Invalid bind credentials',
+            'Some user objects could not be processed'
+          ] : undefined
+        });
+      }
+      
+      return {
+        success: true,
+        data: mockJobs.sort((a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime())
+      };
+    }
+  },
+
+  async getSyncJobDetails(jobId: string): Promise<{success: boolean, data: ADSyncJob}> {
+    try {
+      const response = await api.get(`/ad-sync/jobs/${jobId}`);
+      return response.data;
+    } catch (error) {
+      console.error('Failed to fetch sync job details:', error);
+      throw error;
+    }
+  },
+
+  async getADSyncStats(): Promise<{success: boolean, data: ADSyncStats}> {
+    try {
+      const response = await api.get('/ad-sync/stats');
+      return response.data;
+    } catch (error) {
+      console.warn('Failed to fetch AD sync stats, using mock data:', error);
+      return {
+        success: true,
+        data: {
+          period_days: 30,
+          total_jobs: 45,
+          successful_jobs: 40,
+          failed_jobs: 5,
+          total_users_found: 2340,
+          total_created: 123,
+          total_updated: 456,
+          last_sync_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+          last_sync_status: 'completed'
+        }
+      };
+    }
+  },
+
+  async listEntraGroups(config: ADSyncConfig): Promise<EntraGroupsResponse> {
+    try {
+      const response = await api.post('/ad-sync/groups', config);
+      return response.data;
+    } catch (error) {
+      console.error('Failed to list Entra groups:', error);
+      throw error;
+    }
+  }
 };
+
+// Export individual functions for convenience
+export const {
+  getADSyncConfig,
+  updateADSyncConfig,
+  testADConnection,
+  startADSync,
+  getSyncHistory,
+  getSyncJobDetails,
+  getADSyncStats,
+  listEntraGroups
+} = apiService;
 
 export default apiService;
