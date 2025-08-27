@@ -14,7 +14,18 @@ struct DialogData {
     std::wstring qrCodeData;
     std::wstring username;
     std::wstring otpCode;
+    std::wstring setupToken;
+    std::wstring methodID;
+    HBITMAP hQRBitmap;
     bool isHOTP; // Flag to indicate HOTP vs TOTP
+    
+    DialogData() : hQRBitmap(nullptr), isHOTP(false) {}
+    
+    ~DialogData() {
+        if (hQRBitmap) {
+            DeleteObject(hQRBitmap);
+        }
+    }
 };
 
 class CredentialUIManager
@@ -26,6 +37,7 @@ public:
     BOOL ShowRegistrationWindow(HWND hwndParent, const std::wstring& username);
     BOOL ShowRegistrationFallback(HWND hwndParent, const std::wstring& username);
     BOOL ShowTOTPRegistration(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
+    BOOL ShowQRRegistrationDialog(HWND hwndParent, const std::wstring& username);
     
     // Dialog procedures (static for use as callbacks)
     static INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);

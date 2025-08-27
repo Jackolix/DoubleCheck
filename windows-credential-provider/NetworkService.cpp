@@ -3,11 +3,16 @@
 //
 
 #define WIN32_LEAN_AND_MEAN
+#define _WINSOCK_DEPRECATED_NO_WARNINGS
 #include <windows.h>
 #include <objidl.h>
 #include <gdiplus.h>
 #include <wincrypt.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <vector>
+
+#pragma comment(lib, "ws2_32.lib")
 #include "NetworkService.h"
 #include "ApplicationLogger.h"
 #include "ConfigService.h"
@@ -54,8 +59,16 @@ bool NetworkService::Initialize() {
     // Set timeouts
     WinHttpSetTimeouts(hSession_, 30000, 30000, timeoutMs_, timeoutMs_);
 
-    // Read server configuration
-    const auto& config = ConfigService::GetInstance().GetConfig();
+    // Read server configuration - ensure ConfigService is initialized first
+    ConfigService& configService = ConfigService::GetInstance();
+    if (!configService.Initialize()) {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to initialize ConfigService\n");
+        ApplicationLogger::GetInstance().LogError(L"Failed to initialize ConfigService", L"NetworkService");
+        WinHttpCloseHandle(hSession_);
+        hSession_ = nullptr;
+        return false;
+    }
+    const auto& config = configService.GetConfig();
     std::wstring endpoint = config.server.endpoint;
     
     // Parse endpoint URL (simple parsing for http://localhost:8080/api/v1)
@@ -219,8 +232,12 @@ bool NetworkService::RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRe
     }
 
     std::wstring jsonRequest = L"{\"username\":\"" + request.username + 
-                              L"\",\"domain\":\"" + request.domain + L"\"}";
+                              L"\",\"domain\":\"" + request.domain + 
+                              L"\",\"device_name\":\"" + request.device_name + L"\"}";
     std::wstring jsonResponse;
+    
+    // Debug: Log the exact JSON being sent
+    OutputDebugStringW((L"[2FA-DEBUG] TOTP setup JSON request: " + jsonRequest + L"\n").c_str());
     
     std::wstring path = serverPath_ + L"/auth/user/setup-totp";
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
@@ -243,7 +260,9 @@ bool NetworkService::VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegi
 
     std::wstring jsonRequest = L"{\"username\":\"" + request.username + 
                               L"\",\"domain\":\"" + request.domain + 
-                              L"\",\"otp_code\":\"" + request.otp_code + L"\"}";
+                              L"\",\"otp_code\":\"" + request.otp_code + 
+                              L"\",\"setup_token\":\"" + request.setup_token + 
+                              L"\",\"method_id\":\"" + request.method_id + L"\"}";
     std::wstring jsonResponse;
     
     std::wstring path = serverPath_ + L"/auth/user/verify-totp-setup";
@@ -444,13 +463,22 @@ std::wstring NetworkService::CreateJsonFromMachineRequest(const MachineRegistrat
 }
 
 std::wstring NetworkService::CreateJsonFromUserStatusRequest(const UserStatusRequest& request) {
+    OutputDebugStringW(L"[2FA-DEBUG] Creating user status request JSON:\n");
+    OutputDebugStringW((L"[2FA-DEBUG]   Machine GUID: " + request.machine_guid + L"\n").c_str());
+    OutputDebugStringW((L"[2FA-DEBUG]   Username: " + request.username + L"\n").c_str());
+    OutputDebugStringW((L"[2FA-DEBUG]   Domain: '" + request.domain + L"' (length=" + std::to_wstring(request.domain.length()) + L")\n").c_str());
+    
     std::wostringstream json;
     json << L"{"
          << L"\"machine_guid\":\"" << request.machine_guid << L"\","
          << L"\"username\":\"" << request.username << L"\","
          << L"\"domain\":\"" << request.domain << L"\""
          << L"}";
-    return json.str();
+         
+    std::wstring jsonStr = json.str();
+    OutputDebugStringW((L"[2FA-DEBUG] Final JSON: " + jsonStr + L"\n").c_str());
+    
+    return jsonStr;
 }
 
 bool NetworkService::ParseAuthResponse(const std::wstring& jsonResponse, AuthResponse& response) {
@@ -631,17 +659,17 @@ bool NetworkService::ParseUserStatusResponse(const std::wstring& jsonResponse, U
             response.user_exists = false;
         }
         
-        // Extract requires_2fa
-        if (jsonResponse.find(L"\"requires_2fa\":true") != std::wstring::npos) {
+        // Extract twofa_enabled (backend sends "twofa_enabled" not "requires_2fa")
+        if (jsonResponse.find(L"\"twofa_enabled\":true") != std::wstring::npos) {
             response.requires_2fa = true;
-        } else if (jsonResponse.find(L"\"requires_2fa\":false") != std::wstring::npos) {
+        } else if (jsonResponse.find(L"\"twofa_enabled\":false") != std::wstring::npos) {
             response.requires_2fa = false;
         }
         
-        // Extract has_2fa_methods
-        if (jsonResponse.find(L"\"has_2fa_methods\":true") != std::wstring::npos) {
+        // Extract has_registered_method (backend sends "has_registered_method" not "has_2fa_methods")
+        if (jsonResponse.find(L"\"has_registered_method\":true") != std::wstring::npos) {
             response.has_2fa_methods = true;
-        } else if (jsonResponse.find(L"\"has_2fa_methods\":false") != std::wstring::npos) {
+        } else if (jsonResponse.find(L"\"has_registered_method\":false") != std::wstring::npos) {
             response.has_2fa_methods = false;
         }
         
@@ -773,8 +801,57 @@ std::wstring NetworkService::GetHostname() {
 }
 
 std::wstring NetworkService::GetLocalIPAddress() {
-    // Simple IP address detection - return placeholder for now
-    return L"192.168.1.100";
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::GetLocalIPAddress - detecting local IP\n");
+    
+    // Get the local IP address by connecting to a public DNS server
+    SOCKET sock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (sock == INVALID_SOCKET) {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to create socket for IP detection\n");
+        return L"127.0.0.1";
+    }
+
+    sockaddr_in server;
+    server.sin_family = AF_INET;
+    server.sin_addr.s_addr = inet_addr("8.8.8.8"); // Google DNS
+    server.sin_port = htons(80);
+
+    if (connect(sock, (sockaddr*)&server, sizeof(server)) != 0) {
+        closesocket(sock);
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to connect for IP detection, using localhost\n");
+        return L"127.0.0.1";
+    }
+
+    sockaddr_in client;
+    int clientLen = sizeof(client);
+    if (getsockname(sock, (sockaddr*)&client, &clientLen) != 0) {
+        closesocket(sock);
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to get socket name for IP detection\n");
+        return L"127.0.0.1";
+    }
+
+    closesocket(sock);
+    
+    char* ip = inet_ntoa(client.sin_addr);
+    if (!ip) {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to convert IP address\n");
+        return L"127.0.0.1";
+    }
+
+    // Convert to wide string
+    int len = MultiByteToWideChar(CP_UTF8, 0, ip, -1, nullptr, 0);
+    if (len == 0) {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to convert IP to wide string\n");
+        return L"127.0.0.1";
+    }
+
+    std::wstring wideIP(len, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, ip, -1, &wideIP[0], len);
+    wideIP.resize(len - 1); // Remove null terminator
+
+    std::wstring debugMsg = L"[2FA-DEBUG] Detected local IP address: " + wideIP + L"\n";
+    OutputDebugStringW(debugMsg.c_str());
+    
+    return wideIP;
 }
 
 void NetworkService::LogNetworkRequest(const std::wstring& method, const std::wstring& path, const std::wstring& status) {

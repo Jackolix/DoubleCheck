@@ -4,6 +4,12 @@
 
 #include "helpers.h"
 #include <intsafe.h>
+#include <dsgetdc.h>
+#include <lm.h>
+#include <string>
+#include <sstream>
+
+#pragma comment(lib, "netapi32.lib")
 
 //
 // Copies the field descriptor pointed to by rcpfd into a buffer allocated
@@ -700,4 +706,115 @@ HRESULT SplitDomainAndUsername(_In_ PCWSTR pszQualifiedUserName, _Outptr_result_
         }
     }
     return hr;
+}
+
+// Get the domain name that this machine is joined to
+HRESULT GetMachineDomainName(_Outptr_result_nullonfailure_ PWSTR *ppszDomain)
+{
+    OutputDebugStringW(L"[2FA-DEBUG] GetMachineDomainName: Starting domain detection\n");
+    *ppszDomain = nullptr;
+    
+    PDOMAIN_CONTROLLER_INFOW pDomainInfo = nullptr;
+    DWORD dwRet = DsGetDcNameW(nullptr, nullptr, nullptr, nullptr, DS_DIRECTORY_SERVICE_REQUIRED, &pDomainInfo);
+    
+    std::wstring debugMsg = L"[2FA-DEBUG] DsGetDcNameW result: " + std::to_wstring(dwRet) + L"\n";
+    OutputDebugStringW(debugMsg.c_str());
+    
+    if (dwRet == ERROR_SUCCESS && pDomainInfo && pDomainInfo->DomainName)
+    {
+        std::wstring domainDebug = L"[2FA-DEBUG] Found domain via DsGetDcNameW: " + std::wstring(pDomainInfo->DomainName) + L"\n";
+        OutputDebugStringW(domainDebug.c_str());
+        
+        HRESULT hr = SHStrDupW(pDomainInfo->DomainName, ppszDomain);
+        NetApiBufferFree(pDomainInfo);
+        return hr;
+    }
+    
+    if (pDomainInfo)
+    {
+        NetApiBufferFree(pDomainInfo);
+    }
+    
+    OutputDebugStringW(L"[2FA-DEBUG] DsGetDcNameW failed, trying GetComputerNameExW\n");
+    
+    // Fallback: try to get domain name via NetGetJoinInformation
+    NETSETUP_JOIN_STATUS joinStatus;
+    LPWSTR joinDomainName = nullptr;
+    NET_API_STATUS joinResult = NetGetJoinInformation(nullptr, &joinDomainName, &joinStatus);
+    
+    if (joinResult == NERR_Success && joinStatus == NetSetupDomainName && joinDomainName)
+    {
+        std::wstring netJoinDebug = L"[2FA-DEBUG] Found domain via NetGetJoinInformation: " + std::wstring(joinDomainName) + L"\n";
+        OutputDebugStringW(netJoinDebug.c_str());
+        
+        HRESULT hr = SHStrDupW(joinDomainName, ppszDomain);
+        NetApiBufferFree(joinDomainName);
+        return hr;
+    }
+    
+    if (joinDomainName)
+    {
+        NetApiBufferFree(joinDomainName);
+    }
+    
+    // If machine is not domain-joined, don't try GetComputerNameExW as it might return computer name
+    OutputDebugStringW(L"[2FA-DEBUG] Machine not domain-joined, returning empty string\n");
+    return SHStrDupW(L"", ppszDomain);
+}
+
+// Check if the machine is domain-joined
+BOOL IsMachineInDomain()
+{
+    OutputDebugStringW(L"[2FA-DEBUG] IsMachineInDomain: Checking domain join status\n");
+    
+    NETSETUP_JOIN_STATUS joinStatus;
+    LPWSTR domainName = nullptr;
+    
+    NET_API_STATUS status = NetGetJoinInformation(nullptr, &domainName, &joinStatus);
+    
+    std::wstring statusDebug = L"[2FA-DEBUG] NetGetJoinInformation result: " + std::to_wstring(status) + L"\n";
+    OutputDebugStringW(statusDebug.c_str());
+    
+    if (status == NERR_Success)
+    {
+        std::wstring joinStatusStr;
+        switch (joinStatus)
+        {
+            case NetSetupUnknownStatus: joinStatusStr = L"Unknown"; break;
+            case NetSetupUnjoined: joinStatusStr = L"Unjoined (Workgroup)"; break;
+            case NetSetupWorkgroupName: joinStatusStr = L"Workgroup"; break;
+            case NetSetupDomainName: joinStatusStr = L"Domain"; break;
+            default: joinStatusStr = L"Other (" + std::to_wstring(joinStatus) + L")"; break;
+        }
+        
+        std::wstring joinDebug = L"[2FA-DEBUG] Machine join status: " + joinStatusStr;
+        if (domainName)
+        {
+            joinDebug += L" (" + std::wstring(domainName) + L")";
+            NetApiBufferFree(domainName);
+        }
+        joinDebug += L"\n";
+        OutputDebugStringW(joinDebug.c_str());
+        
+        return (joinStatus == NetSetupDomainName);
+    }
+    
+    OutputDebugStringW(L"[2FA-DEBUG] Failed to get join information, assuming workgroup\n");
+    return FALSE;
+}
+
+// Get the effective domain for a user (domain-joined machine domain, or empty for workgroup)
+HRESULT GetEffectiveDomainForUser(_In_ PCWSTR pszUsername, _Outptr_result_nullonfailure_ PWSTR *ppszDomain)
+{
+    UNREFERENCED_PARAMETER(pszUsername); // Username not needed for domain determination
+    *ppszDomain = nullptr;
+    
+    // If machine is domain-joined, use the machine's domain
+    if (IsMachineInDomain())
+    {
+        return GetMachineDomainName(ppszDomain);
+    }
+    
+    // For workgroup machines, return empty domain
+    return SHStrDupW(L"", ppszDomain);
 }

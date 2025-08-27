@@ -22,9 +22,18 @@ func NewAuthService() *AuthService {
 // CheckUserStatus checks if user exists and their 2FA status
 func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*UserStatusResponse, error) {
 	var user models.User
-	err := database.DB.Get(&user, `
-		SELECT * FROM users WHERE username = $1 AND domain = $2
-	`, strings.ToLower(username), strings.ToLower(domain))
+	var err error
+	
+	// Use the same domain matching logic as UserService
+	if domain == "" {
+		err = database.DB.Get(&user, `
+			SELECT * FROM users WHERE username = $1 AND (domain IS NULL OR domain = '')
+		`, strings.ToLower(username))
+	} else {
+		err = database.DB.Get(&user, `
+			SELECT * FROM users WHERE username = $1 AND domain = $2
+		`, strings.ToLower(username), strings.ToLower(domain))
+	}
 
 	if err != nil {
 		// User doesn't exist
@@ -220,11 +229,19 @@ func (as *AuthService) VerifyTOTPSetup(setupToken, verificationCode, methodID st
 
 // ValidateOTP validates an OTP code for authentication
 func (as *AuthService) ValidateOTP(req OTPValidationRequest) (*OTPValidationResponse, error) {
-	// Get user
+	// Get user using consistent domain matching logic
 	var user models.User
-	err := database.DB.Get(&user, `
-		SELECT * FROM users WHERE username = $1 AND domain = $2
-	`, strings.ToLower(req.Username), strings.ToLower(req.Domain))
+	var err error
+	
+	if req.Domain == "" {
+		err = database.DB.Get(&user, `
+			SELECT * FROM users WHERE username = $1 AND (domain IS NULL OR domain = '')
+		`, strings.ToLower(req.Username))
+	} else {
+		err = database.DB.Get(&user, `
+			SELECT * FROM users WHERE username = $1 AND domain = $2
+		`, strings.ToLower(req.Username), strings.ToLower(req.Domain))
+	}
 
 	if err != nil {
 		return &OTPValidationResponse{
@@ -316,9 +333,18 @@ func (as *AuthService) ValidateOTP(req OTPValidationRequest) (*OTPValidationResp
 
 func (as *AuthService) getOrCreateUser(username, domain string) (*models.User, error) {
 	var user models.User
-	err := database.DB.Get(&user, `
-		SELECT * FROM users WHERE username = $1 AND domain = $2
-	`, strings.ToLower(username), strings.ToLower(domain))
+	var err error
+	
+	// Use the same domain matching logic as UserService
+	if domain == "" {
+		err = database.DB.Get(&user, `
+			SELECT * FROM users WHERE username = $1 AND (domain IS NULL OR domain = '')
+		`, strings.ToLower(username))
+	} else {
+		err = database.DB.Get(&user, `
+			SELECT * FROM users WHERE username = $1 AND domain = $2
+		`, strings.ToLower(username), strings.ToLower(domain))
+	}
 
 	if err == nil {
 		return &user, nil

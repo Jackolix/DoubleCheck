@@ -40,4 +40,5 @@ private:
     
     // Helper methods
     void ExtractUsernameAndDomain(const std::wstring& qualifiedUsername, std::wstring& username, std::wstring& domain);
+    std::wstring GetWindowsVersion();
 };

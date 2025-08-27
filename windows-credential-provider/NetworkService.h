@@ -43,6 +43,7 @@ struct AuthResponse {
 struct TOTPRegistrationRequest {
     std::wstring username;
     std::wstring domain;
+    std::wstring device_name;
 };
 
 // TOTP Registration response
@@ -52,6 +53,8 @@ struct TOTPRegistrationResponse {
     std::wstring secret;
     std::wstring qr_code_data;
     std::wstring qr_code_url;
+    std::wstring setup_token;
+    std::wstring method_id;
 };
 
 // TOTP Verification request
@@ -59,6 +62,8 @@ struct TOTPVerificationRequest {
     std::wstring username;
     std::wstring domain;
     std::wstring otp_code;
+    std::wstring setup_token;
+    std::wstring method_id;
 };
 
 // User status request
@@ -150,6 +155,10 @@ public:
     // Configuration
     void SetServerEndpoint(const std::wstring& endpoint);
     void SetTimeout(DWORD timeoutMs);
+    
+    // Utility methods (public)
+    std::wstring GetHostname();
+    std::wstring GetLocalIPAddress();
 
 private:
     NetworkService() = default;
@@ -171,8 +180,6 @@ private:
     // Utility methods
     std::wstring UrlEncode(const std::wstring& value);
     std::wstring GetMachineGuid();
-    std::wstring GetHostname();
-    std::wstring GetLocalIPAddress();
     void LogNetworkRequest(const std::wstring& method, const std::wstring& path, const std::wstring& status);
 
     // Member variables

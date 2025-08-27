@@ -110,6 +110,15 @@ private:
     // Helper method to check if 2FA is required for current user
     bool Is2FARequiredForUser();
 
+    // Helper method to extract username and domain with proper domain detection
+    void ExtractUsernameAndDomain(std::wstring& username, std::wstring& domain);
+    
+    // TOTP setup methods
+    HRESULT InitiateTOTPSetup();
+    HRESULT CompleteTOTPSetup(PCWSTR pwzTotpCode);
+    HRESULT SwitchToTOTPSetup();
+    HRESULT ConvertBase64ToBitmap(const std::string& base64Data, HBITMAP* phBitmap);
+
     // Member variables
     long                                    _cRef;
     CREDENTIAL_PROVIDER_USAGE_SCENARIO      _cpus;
@@ -127,6 +136,12 @@ private:
 
     // Registration state
     bool                                    _fRegistrationShown;
+    
+    // TOTP setup state
+    bool                                    _fTotpSetupMode;
+    HBITMAP                                 _hQRCodeBitmap;
+    std::string                             _setupToken;
+    std::string                             _methodID;
     
     // Parent window handle for dialogs
     HWND                                    _hwndParent;

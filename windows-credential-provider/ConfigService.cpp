@@ -119,17 +119,37 @@ bool ConfigService::LoadFromRegistry() {
     appLogger.LogInfo(L"Loading configuration from registry", L"ConfigService");
     
     HKEY hKey;
+    appLogger.LogDebug(L"Attempting to open registry key: HKLM\\" + registryKeyPath_, L"ConfigService");
     LONG result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, registryKeyPath_.c_str(), 0, KEY_READ, &hKey);
+    
+    // If failed, try with 32-bit registry view (WOW64 redirection)
     if (result != ERROR_SUCCESS) {
-        appLogger.LogWarning(L"Failed to open registry key for reading configuration", L"ConfigService");
+        appLogger.LogDebug(L"Trying 32-bit registry view (KEY_WOW64_32KEY)", L"ConfigService");
+        result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, registryKeyPath_.c_str(), 0, KEY_READ | KEY_WOW64_32KEY, &hKey);
+        if (result == ERROR_SUCCESS) {
+            appLogger.LogInfo(L"Registry key opened successfully using 32-bit view", L"ConfigService");
+            OutputDebugStringW(L"[2FA-DEBUG] Registry key opened using 32-bit view\n");
+        }
+    }
+    if (result != ERROR_SUCCESS) {
+        std::wstring errorMsg = L"Failed to open registry key for reading configuration. Error: " + std::to_wstring(result);
+        appLogger.LogWarning(errorMsg, L"ConfigService");
+        OutputDebugStringW((L"[2FA-DEBUG] " + errorMsg + L"\n").c_str());
         return false;
     }
+    appLogger.LogDebug(L"Registry key opened successfully", L"ConfigService");
 
     // Load server settings - only use hardcoded default if no registry value exists
+    appLogger.LogDebug(L"Reading ServerEndpoint from registry", L"ConfigService");
     if (!ReadRegistryValue(hKey, L"ServerEndpoint", config_.server.endpoint, L"")) {
         // Registry value doesn't exist, check if we should use localhost or error
         config_.server.endpoint = L"http://localhost:8080/api/v1";
         appLogger.LogWarning(L"No ServerEndpoint in registry, using localhost default", L"ConfigService");
+        OutputDebugStringW(L"[2FA-DEBUG] ServerEndpoint not found in registry - using localhost fallback\n");
+    } else {
+        std::wstring debugMsg = L"Successfully read ServerEndpoint from registry: " + config_.server.endpoint;
+        appLogger.LogInfo(debugMsg, L"ConfigService");
+        OutputDebugStringW((L"[2FA-DEBUG] " + debugMsg + L"\n").c_str());
     }
 
     // Load 2FA settings

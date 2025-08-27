@@ -11,6 +11,7 @@
 #include "ApplicationLogger.h"
 #include "common.h"
 #include "guid.h"
+#include "helpers.h"
 #include "ConfigService.h"
 #include "NetworkService.h"
 #include "CredentialUIManager.h"
@@ -28,6 +29,8 @@ CustomCredential::CustomCredential() :
     _fPasswordValidated(false),
     _fOtpStep(false),
     _fRegistrationShown(false),
+    _fTotpSetupMode(false),
+    _hQRCodeBitmap(nullptr),
     _hwndParent(nullptr)
 {
     DllAddRef();
@@ -50,6 +53,13 @@ CustomCredential::~CustomCredential()
     {
         size_t lenPassword = wcslen(_rgFieldStrings[SFI_PASSWORD]);
         SecureZeroMemory(_rgFieldStrings[SFI_PASSWORD], lenPassword * sizeof(*_rgFieldStrings[SFI_PASSWORD]));
+    }
+    
+    // Clean up QR code bitmap if it exists
+    if (_hQRCodeBitmap)
+    {
+        DeleteObject(_hQRCodeBitmap);
+        _hQRCodeBitmap = nullptr;
     }
     for (int i = 0; i < ARRAYSIZE(_rgFieldStrings); i++)
     {
@@ -171,12 +181,50 @@ HRESULT CustomCredential::GetStringValue(DWORD dwFieldID, _Outptr_result_nullonf
 
 HRESULT CustomCredential::GetBitmapValue(DWORD dwFieldID, _Outptr_result_nullonfailure_ HBITMAP* phbmp)
 {
-    UNREFERENCED_PARAMETER(dwFieldID);
-
+    HRESULT hr = E_INVALIDARG;
     *phbmp = nullptr;
 
-    // We don't have any bitmap fields in this basic implementation
-    return E_INVALIDARG;
+    if (dwFieldID == SFI_QR_CODE_IMAGE && _hQRCodeBitmap)
+    {
+        // Create a copy of the QR code bitmap
+        HDC hdc = GetDC(nullptr);
+        if (hdc)
+        {
+            HDC hdcMem = CreateCompatibleDC(hdc);
+            if (hdcMem)
+            {
+                BITMAP bm;
+                if (GetObject(_hQRCodeBitmap, sizeof(bm), &bm))
+                {
+                    HBITMAP hBitmapCopy = CreateCompatibleBitmap(hdc, bm.bmWidth, bm.bmHeight);
+                    if (hBitmapCopy)
+                    {
+                        HBITMAP hOldBitmap = (HBITMAP)SelectObject(hdcMem, _hQRCodeBitmap);
+                        HDC hdcDest = CreateCompatibleDC(hdc);
+                        if (hdcDest)
+                        {
+                            HBITMAP hOldDestBitmap = (HBITMAP)SelectObject(hdcDest, hBitmapCopy);
+                            BitBlt(hdcDest, 0, 0, bm.bmWidth, bm.bmHeight, hdcMem, 0, 0, SRCCOPY);
+                            SelectObject(hdcDest, hOldDestBitmap);
+                            DeleteDC(hdcDest);
+                            *phbmp = hBitmapCopy;
+                            hr = S_OK;
+                        }
+                        SelectObject(hdcMem, hOldBitmap);
+                    }
+                }
+                DeleteDC(hdcMem);
+            }
+            ReleaseDC(nullptr, hdc);
+        }
+    }
+    else if (dwFieldID == SFI_TILEIMAGE)
+    {
+        // Handle regular tile image if needed
+        hr = E_INVALIDARG;
+    }
+
+    return hr;
 }
 
 HRESULT CustomCredential::GetCheckboxValue(DWORD dwFieldID, _Out_ BOOL* pbChecked, _Outptr_result_nullonfailure_ PWSTR* ppwszLabel)
@@ -275,10 +323,24 @@ HRESULT CustomCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSele
 
 HRESULT CustomCredential::CommandLinkClicked(DWORD dwFieldID)
 {
-    UNREFERENCED_PARAMETER(dwFieldID);
+    HRESULT hr = E_INVALIDARG;
+    
+    if (dwFieldID == SFI_SETUP_BUTTON && _fTotpSetupMode)
+    {
+        // Get the TOTP code from the input field
+        PWSTR pwzTotpCode = nullptr;
+        if (_rgFieldStrings[SFI_TOTP_INPUT])
+        {
+            pwzTotpCode = _rgFieldStrings[SFI_TOTP_INPUT];
+        }
+        
+        // Complete TOTP setup
+        hr = CompleteTOTPSetup(pwzTotpCode);
+        
+        OutputDebugStringW(L"[2FA-DEBUG] TOTP setup completion attempted\n");
+    }
 
-    // We don't have any command link fields in this sample
-    return E_INVALIDARG;
+    return hr;
 }
 
 HRESULT CustomCredential::ReportResult(NTSTATUS ntsStatus,
@@ -547,20 +609,10 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
         authRequest.session_id = L"test-session-" + std::to_wstring(GetTickCount64());
 
         // Extract username and domain from qualified name
-        if (_pszQualifiedUserName) {
-            std::wstring qualified(_pszQualifiedUserName);
-            size_t pos = qualified.find(L'\\');
-            if (pos != std::wstring::npos) {
-                authRequest.domain = qualified.substr(0, pos);
-                authRequest.username = qualified.substr(pos + 1);
-            } else {
-                authRequest.username = qualified;
-                authRequest.domain = L"";
-            }
-        } else {
-            authRequest.username = L"unknown";
-            authRequest.domain = L"";
-        }
+        std::wstring username, domain;
+        ExtractUsernameAndDomain(username, domain);
+        authRequest.username = username;
+        authRequest.domain = domain;
 
         // Make network request
         AuthResponse authResponse;
@@ -575,18 +627,9 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
                 ApplicationLogger::GetInstance().LogInfo(L"User requires TOTP registration", L"CustomCredential");
                 
                 // Show registration dialog
-                std::wstring username, domain;
-                std::wstring qualified(_pszQualifiedUserName);
-                size_t pos = qualified.find(L'\\');
-                if (pos != std::wstring::npos) {
-                    domain = qualified.substr(0, pos);
-                    username = qualified.substr(pos + 1);
-                }
-                else {
-                    username = qualified;
-                    domain = L"";
-                }
-                if (CredentialUIManager::GetInstance().ShowTOTPRegistration(_hwndParent, username, domain)) {
+                std::wstring regUsername, regDomain;
+                ExtractUsernameAndDomain(regUsername, regDomain);
+                if (CredentialUIManager::GetInstance().ShowTOTPRegistration(_hwndParent, regUsername, regDomain)) {
                     // Registration completed, now validate the OTP code
                     if (NetworkService::GetInstance().ValidateOTP(authRequest, authResponse) && authResponse.success) {
                         CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"OTP validation successful after registration");
@@ -613,8 +656,7 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
     }
 
     // Fallback to local validation using ConfigService
-    const auto& config = ConfigService::GetInstance().GetConfig();
-    std::wstring otpCode(pwzOtpCode);
+    // Note: Local validation not implemented yet
 
     CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"OTP validation failed (both network and local)");
     ApplicationLogger::GetInstance().LogError(L"OTP validation failed", L"CustomCredential");
@@ -693,17 +735,7 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                 if (networkService.Initialize()) {
                     // Extract username and domain
                     std::wstring username, domain;
-                    if (_pszQualifiedUserName) {
-                        std::wstring qualified(_pszQualifiedUserName);
-                        size_t pos = qualified.find(L'\\');
-                        if (pos != std::wstring::npos) {
-                            domain = qualified.substr(0, pos);
-                            username = qualified.substr(pos + 1);
-                        } else {
-                            username = qualified;
-                            domain = L"";
-                        }
-                    }
+                    ExtractUsernameAndDomain(username, domain);
                     
                     UserStatusRequest request;
                     request.machine_guid = config.GetMachineGUID();
@@ -914,18 +946,7 @@ bool CustomCredential::Is2FARequiredForUser()
     try {
         // Extract username and domain for the check
         std::wstring username, domain;
-        if (_pszQualifiedUserName) {
-            std::wstring qualified(_pszQualifiedUserName);
-            size_t pos = qualified.find(L'\\');
-            if (pos != std::wstring::npos) {
-                domain = qualified.substr(0, pos);
-                username = qualified.substr(pos + 1);
-            }
-            else {
-                username = qualified;
-                domain = L"";
-            }
-        }
+        ExtractUsernameAndDomain(username, domain);
 
         // First check local config to see if 2FA is globally disabled
         ConfigService& config = ConfigService::GetInstance();
@@ -1088,20 +1109,8 @@ void CustomCredential::SetPostLogin2FARequired()
 
         if (result == ERROR_SUCCESS) {
             // Use username as the key, store setup info as values
-            std::wstring username;
-            if (_pszQualifiedUserName) {
-                std::wstring qualified(_pszQualifiedUserName);
-                size_t pos = qualified.find(L'\\');
-                if (pos != std::wstring::npos) {
-                    username = qualified.substr(pos + 1);
-                }
-                else {
-                    username = qualified;
-                }
-            }
-            else {
-                username = L"Unknown";
-            }
+            std::wstring username, domain;
+            ExtractUsernameAndDomain(username, domain);
 
             // Create subkey for this user
             HKEY hUserKey;
@@ -1149,6 +1158,267 @@ void CustomCredential::SetPostLogin2FARequired()
     }
     catch (...) {
         OutputDebugStringW(L"[2FA-DEBUG] *** EXCEPTION in SetPostLogin2FARequired ***\n");
+    }
+}
+
+// Helper method to extract username and domain with proper domain detection
+void CustomCredential::ExtractUsernameAndDomain(std::wstring& username, std::wstring& domain)
+{
+    username.clear();
+    domain.clear();
+    
+    if (!_pszQualifiedUserName)
+    {
+        username = L"unknown";
+        domain = L"";
+        return;
+    }
+    
+    std::wstring qualified(_pszQualifiedUserName);
+    size_t pos = qualified.find(L'\\');
+    
+    if (pos != std::wstring::npos)
+    {
+        // Domain\Username format found - check if it's a real domain or just computer name
+        std::wstring providedDomain = qualified.substr(0, pos);
+        username = qualified.substr(pos + 1);
+        
+        // Check if machine is actually in a domain
+        if (IsMachineInDomain())
+        {
+            // Use the actual domain name, not the provided one
+            PWSTR pszActualDomain = nullptr;
+            HRESULT hr = GetMachineDomainName(&pszActualDomain);
+            
+            if (SUCCEEDED(hr) && pszActualDomain && wcslen(pszActualDomain) > 0)
+            {
+                domain = pszActualDomain;
+                CoTaskMemFree(pszActualDomain);
+            }
+            else
+            {
+                // Fallback to provided domain if we can't get the real one
+                domain = providedDomain;
+            }
+        }
+        else
+        {
+            // Machine is in workgroup - ignore the "domain" part (likely computer name)
+            domain = L""; 
+            
+            std::wstring debugMsg = L"[2FA-DEBUG] Machine in workgroup, ignoring domain prefix '" + providedDomain + L"'\n";
+            OutputDebugStringW(debugMsg.c_str());
+        }
+    }
+    else
+    {
+        // Only username provided - determine domain automatically
+        username = qualified;
+        
+        // Use the helper function to get the effective domain
+        PWSTR pszDomain = nullptr;
+        HRESULT hr = GetEffectiveDomainForUser(username.c_str(), &pszDomain);
+        
+        if (SUCCEEDED(hr) && pszDomain && wcslen(pszDomain) > 0)
+        {
+            domain = pszDomain;
+            CoTaskMemFree(pszDomain);
+        }
+        else
+        {
+            domain = L""; // Default to empty domain for workgroup machines
+        }
+    }
+    
+    std::wstring debugMsg = L"[2FA-DEBUG] ExtractUsernameAndDomain: username=" + username + L", domain=" + domain + L"\n";
+    OutputDebugStringW(debugMsg.c_str());
+}
+
+// TOTP Setup Methods
+
+HRESULT CustomCredential::InitiateTOTPSetup()
+{
+    OutputDebugStringW(L"[2FA-DEBUG] InitiateTOTPSetup called\n");
+    
+    std::wstring username, domain;
+    ExtractUsernameAndDomain(username, domain);
+    
+    // Call backend to initiate TOTP setup
+    TOTPRegistrationRequest request;
+    request.username = username;
+    request.domain = domain;
+    request.device_name = L"Windows Credential Provider";
+    
+    TOTPRegistrationResponse response;
+    NetworkService& networkService = NetworkService::GetInstance();
+    
+    if (!networkService.RegisterTOTP(request, response))
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to call backend for TOTP setup\n");
+        return E_FAIL;
+    }
+    
+    if (!response.success)
+    {
+        std::wstring errorMsg = L"[2FA-DEBUG] Backend rejected TOTP setup: " + response.message + L"\n";
+        OutputDebugStringW(errorMsg.c_str());
+        return E_FAIL;
+    }
+    
+    // Store setup data
+    std::string secret_utf8(response.secret.begin(), response.secret.end());
+    std::string qr_data_utf8(response.qr_code_data.begin(), response.qr_code_data.end());
+    
+    // Store setup token and method ID for verification
+    _setupToken = std::string(response.setup_token.begin(), response.setup_token.end());
+    _methodID = std::string(response.method_id.begin(), response.method_id.end());
+    
+    // Convert base64 QR code to bitmap
+    HRESULT hr = ConvertBase64ToBitmap(qr_data_utf8, &_hQRCodeBitmap);
+    if (FAILED(hr))
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to convert QR code to bitmap\n");
+        return hr;
+    }
+    
+    // Switch to setup mode
+    return SwitchToTOTPSetup();
+}
+
+HRESULT CustomCredential::SwitchToTOTPSetup()
+{
+    OutputDebugStringW(L"[2FA-DEBUG] Switching to TOTP setup mode\n");
+    
+    _fTotpSetupMode = true;
+    
+    // Hide password field and show TOTP setup fields
+    if (_pCredProvCredentialEvents)
+    {
+        // Hide password field
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_PASSWORD, CPFS_HIDDEN);
+        
+        // Show QR code image
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_QR_CODE_IMAGE, CPFS_DISPLAY_IN_SELECTED_TILE);
+        
+        // Show instruction text
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_SETUP_INSTRUCTION, CPFS_DISPLAY_IN_SELECTED_TILE);
+        
+        // Show TOTP input field
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_TOTP_INPUT, CPFS_DISPLAY_IN_SELECTED_TILE);
+        
+        // Show setup button
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_SETUP_BUTTON, CPFS_DISPLAY_IN_SELECTED_TILE);
+    }
+    
+    return S_OK;
+}
+
+HRESULT CustomCredential::CompleteTOTPSetup(PCWSTR pwzTotpCode)
+{
+    OutputDebugStringW(L"[2FA-DEBUG] CompleteTOTPSetup called\n");
+    
+    std::wstring username, domain;
+    ExtractUsernameAndDomain(username, domain);
+    
+    // Call backend to verify TOTP setup
+    TOTPVerificationRequest request;
+    request.username = username;
+    request.domain = domain;
+    request.otp_code = pwzTotpCode ? pwzTotpCode : L"";
+    
+    // Convert stored tokens to wide string
+    int setupTokenLen = MultiByteToWideChar(CP_UTF8, 0, _setupToken.c_str(), -1, nullptr, 0);
+    if (setupTokenLen > 0) {
+        std::wstring wideSetupToken(setupTokenLen, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, _setupToken.c_str(), -1, &wideSetupToken[0], setupTokenLen);
+        wideSetupToken.resize(setupTokenLen - 1);
+        request.setup_token = wideSetupToken;
+    }
+    
+    int methodIdLen = MultiByteToWideChar(CP_UTF8, 0, _methodID.c_str(), -1, nullptr, 0);
+    if (methodIdLen > 0) {
+        std::wstring wideMethodID(methodIdLen, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, _methodID.c_str(), -1, &wideMethodID[0], methodIdLen);
+        wideMethodID.resize(methodIdLen - 1);
+        request.method_id = wideMethodID;
+    }
+    
+    TOTPRegistrationResponse response;
+    NetworkService& networkService = NetworkService::GetInstance();
+    
+    if (!networkService.VerifyTOTP(request, response))
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to verify TOTP setup\n");
+        return E_FAIL;
+    }
+    
+    if (!response.success)
+    {
+        std::wstring errorMsg = L"[2FA-DEBUG] TOTP verification failed: " + response.message + L"\n";
+        OutputDebugStringW(errorMsg.c_str());
+        return E_FAIL;
+    }
+    
+    OutputDebugStringW(L"[2FA-DEBUG] TOTP setup completed successfully\n");
+    
+    // Switch back to normal authentication mode
+    _fTotpSetupMode = false;
+    
+    if (_pCredProvCredentialEvents)
+    {
+        // Show success message
+        _pCredProvCredentialEvents->SetFieldString(this, SFI_FAILURE_TEXT, L"TOTP setup completed successfully!");
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_FAILURE_TEXT, CPFS_DISPLAY_IN_SELECTED_TILE);
+        
+        // Hide setup fields
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_QR_CODE_IMAGE, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_SETUP_INSTRUCTION, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_TOTP_INPUT, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_SETUP_BUTTON, CPFS_HIDDEN);
+        
+        // Show password field again
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_PASSWORD, CPFS_DISPLAY_IN_SELECTED_TILE);
+    }
+    
+    return S_OK;
+}
+
+HRESULT CustomCredential::ConvertBase64ToBitmap(const std::string& base64Data, HBITMAP* phBitmap)
+{
+    if (!phBitmap) return E_POINTER;
+    
+    *phBitmap = nullptr;
+    
+    // Convert to wide string for NetworkService
+    int len = MultiByteToWideChar(CP_UTF8, 0, base64Data.c_str(), -1, nullptr, 0);
+    if (len == 0) return E_FAIL;
+    
+    std::wstring wideBase64(len, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, base64Data.c_str(), -1, &wideBase64[0], len);
+    wideBase64.resize(len - 1); // Remove null terminator
+    
+    // Use NetworkService to create QR code bitmap
+    NetworkService& networkService = NetworkService::GetInstance();
+    *phBitmap = networkService.CreateQRCodeBitmap(wideBase64);
+    
+    if (*phBitmap)
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] Successfully created QR code bitmap\n");
+        return S_OK;
+    }
+    else
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to create QR code bitmap, creating placeholder\n");
+        
+        // Create a placeholder bitmap if QR code creation fails
+        HDC hdc = GetDC(nullptr);
+        if (!hdc) return E_FAIL;
+        
+        // Create a 192x192 placeholder bitmap (standard credential provider image size)
+        *phBitmap = CreateCompatibleBitmap(hdc, 192, 192);
+        ReleaseDC(nullptr, hdc);
+        
+        return *phBitmap ? S_OK : E_FAIL;
     }
 }
 

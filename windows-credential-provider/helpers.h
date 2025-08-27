@@ -91,3 +91,8 @@ HRESULT DomainUsernameStringAlloc(
     );
 
 HRESULT SplitDomainAndUsername(_In_ PCWSTR pszQualifiedUserName, _Outptr_result_nullonfailure_ PWSTR *ppszDomain, _Outptr_result_nullonfailure_ PWSTR *ppszUsername);
+
+// Domain detection functions
+HRESULT GetMachineDomainName(_Outptr_result_nullonfailure_ PWSTR *ppszDomain);
+BOOL IsMachineInDomain();
+HRESULT GetEffectiveDomainForUser(_In_ PCWSTR pszUsername, _Outptr_result_nullonfailure_ PWSTR *ppszDomain);

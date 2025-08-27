@@ -7,7 +7,7 @@
 #include "helpers.h"
 
 // The indexes of each of the fields in our credential provider's tiles.
-// Multi-factor: password, OTP field, and submit button
+// Multi-factor: password, OTP field, TOTP setup, and submit button
 enum SAMPLE_FIELD_ID
 {
     SFI_PASSWORD = 0,
@@ -15,7 +15,11 @@ enum SAMPLE_FIELD_ID
     SFI_SUBMIT_BUTTON = 2,
     SFI_TILEIMAGE = 3,
     SFI_FAILURE_TEXT = 4,
-    SFI_NUM_FIELDS = 5,
+    SFI_QR_CODE_IMAGE = 5,
+    SFI_SETUP_INSTRUCTION = 6,
+    SFI_TOTP_INPUT = 7,
+    SFI_SETUP_BUTTON = 8,
+    SFI_NUM_FIELDS = 9,
 };
 
 // The first value indicates when the tile is displayed (selected, not selected)
@@ -40,6 +44,10 @@ static const FIELD_STATE_PAIR s_rgFieldStatePairs[] =
     { CPFS_DISPLAY_IN_SELECTED_TILE,   CPFIS_NONE    },    // SFI_SUBMIT_BUTTON
     { CPFS_DISPLAY_IN_SELECTED_TILE,   CPFIS_NONE    },    // SFI_TILEIMAGE
     { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_FAILURE_TEXT - initially hidden
+    { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_QR_CODE_IMAGE - hidden until setup needed
+    { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_SETUP_INSTRUCTION - hidden until setup needed
+    { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_TOTP_INPUT - hidden until setup needed  
+    { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_SETUP_BUTTON - hidden until setup needed
 };
 
 // Field descriptors for unlock and logon.
@@ -50,4 +58,8 @@ static const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR s_rgCredProvFieldDescriptors[]
     { SFI_SUBMIT_BUTTON,     CPFT_SUBMIT_BUTTON, const_cast<LPWSTR>(L"Submit")                           },
     { SFI_TILEIMAGE,         CPFT_TILE_IMAGE,    const_cast<LPWSTR>(L"Tile Image")                       },
     { SFI_FAILURE_TEXT,      CPFT_LARGE_TEXT,    const_cast<LPWSTR>(L"Error Message")                   },
+    { SFI_QR_CODE_IMAGE,     CPFT_TILE_IMAGE,    const_cast<LPWSTR>(L"QR Code")                          },
+    { SFI_SETUP_INSTRUCTION, CPFT_LARGE_TEXT,    const_cast<LPWSTR>(L"Scan QR code with authenticator app") },
+    { SFI_TOTP_INPUT,        CPFT_EDIT_TEXT,     const_cast<LPWSTR>(L"Enter 6-digit code")               },
+    { SFI_SETUP_BUTTON,      CPFT_COMMAND_LINK,  const_cast<LPWSTR>(L"Complete Setup")                  },
 };

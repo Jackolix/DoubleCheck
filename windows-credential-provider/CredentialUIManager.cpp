@@ -99,8 +99,8 @@ BOOL CredentialUIManager::ShowRegistrationFallback(HWND hwndParent, const std::w
     {
     case IDC_TOTP_SETUP_BUTTON:
         OutputDebugStringW(L"[2FA-DEBUG] User chose TOTP setup - proceeding to QR code dialog\n");
-        // Here you would show the QR code registration dialog for TOTP
-        return TRUE;
+        // Show the QR code registration dialog for TOTP
+        return ShowQRRegistrationDialog(hwndParent, username);
 
     case IDC_HOTP_SETUP_BUTTON:
         OutputDebugStringW(L"[2FA-DEBUG] User chose HOTP setup - proceeding to QR code dialog\n");
@@ -241,35 +241,10 @@ INT_PTR CALLBACK CredentialUIManager::Setup2FADialogProc(HWND hDlg, UINT message
         case IDC_TOTP_SETUP_BUTTON:
             if (HIWORD(wParam) == BN_CLICKED)
             {
-                OutputDebugStringW(L"[2FA-DEBUG] TOTP Setup button clicked\n");
+                OutputDebugStringW(L"[2FA-DEBUG] TOTP Setup button clicked - showing QR code dialog\n");
                 
-                // Update dialog state
-                SetProp(hDlg, PROP_TOTP_SELECTED, (HANDLE)TRUE);
-                SetProp(hDlg, PROP_SETUP_MODE, (HANDLE)TRUE);
-                SetProp(hDlg, PROP_SECRET, (HANDLE)L"JBSWY3DPEHPK3PXP"); // Demo secret
-                
-                // Hide initial buttons and show setup content
-                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_INSTRUCTIONS), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_TOTP_SETUP_BUTTON), SW_HIDE);
-                ShowWindow(GetDlgItem(hDlg, IDC_HOTP_SETUP_BUTTON), SW_HIDE);
-
-                // Show setup content
-                ShowWindow(GetDlgItem(hDlg, IDC_SETUP_CONTENT_GROUP), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_TITLE), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_INSTRUCTIONS), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_SECRET_LABEL), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_SECRET_TEXT), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_CODE_LABEL), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_OTP_VERIFY_BUTTON), SW_SHOW);
-                ShowWindow(GetDlgItem(hDlg, IDC_BACK_BUTTON), SW_SHOW);
-
-                // Update dialog content for TOTP
-                SetDlgItemText(hDlg, IDC_OTP_TITLE, L"TOTP Setup");
-                SetDlgItemText(hDlg, IDC_OTP_INSTRUCTIONS, L"1. Install Google Authenticator, Authy, or similar TOTP app\n2. Add account manually using the secret below\n3. Enter the 6-digit code from your app");
-                SetDlgItemText(hDlg, IDC_OTP_SECRET_TEXT, L"JBSWY3DPEHPK3PXP");
-
-                SetFocus(GetDlgItem(hDlg, IDC_OTP_CODE_INPUT));
+                // Close this dialog and show the QR code registration dialog
+                EndDialog(hDlg, IDC_TOTP_SETUP_BUTTON);
             }
             break;
 
@@ -512,18 +487,37 @@ INT_PTR CALLBACK CredentialUIManager::QRRegistrationDialogProc(HWND hDlg, UINT m
                 pDialogData = (decltype(pDialogData))GetWindowLongPtr(hDlg, DWLP_USER);
                 
                 WCHAR szCode[16];
-                GetDlgItemTextW(hDlg, IDC_OTP_CODE_INPUT, szCode, ARRAYSIZE(szCode));
+                GetDlgItemTextW(hDlg, IDC_QR_OTP_INPUT, szCode, ARRAYSIZE(szCode));
                 
                 if (wcslen(szCode) != 6) {
                     MessageBoxW(hDlg, L"Please enter a 6-digit code.", L"Invalid Code", MB_OK | MB_ICONWARNING);
                     return TRUE;
                 }
 
-                // Verify TOTP code with server
+                // Verify TOTP code with server - need to get setupToken and methodID from dialog data
+                pDialogData = (decltype(pDialogData))GetWindowLongPtr(hDlg, DWLP_USER);
+                
                 TOTPVerificationRequest verifyRequest;
                 verifyRequest.username = pDialogData->username;
                 verifyRequest.domain = pDialogData->domain;
                 verifyRequest.otp_code = szCode;
+                
+                // Try to get setup_token and method_id from the extended dialog data
+                if (sizeof(*pDialogData) > sizeof(TOTPRegistrationResponse*) + sizeof(std::wstring) * 2 + sizeof(HBITMAP) + sizeof(BOOL)) {
+                    // Extended DialogData structure exists
+                    struct ExtendedDialogData {
+                        TOTPRegistrationResponse* response;
+                        std::wstring username;
+                        std::wstring domain;
+                        HBITMAP hQRBitmap;
+                        BOOL verificationResult;
+                        std::wstring setupToken;
+                        std::wstring methodID;
+                    }* pExtendedData = reinterpret_cast<ExtendedDialogData*>(pDialogData);
+                    
+                    verifyRequest.setup_token = pExtendedData->setupToken;
+                    verifyRequest.method_id = pExtendedData->methodID;
+                }
 
                 TOTPRegistrationResponse verifyResponse;
                 if (NetworkService::GetInstance().VerifyTOTP(verifyRequest, verifyResponse) && verifyResponse.success) {
@@ -560,4 +554,87 @@ INT_PTR CALLBACK CredentialUIManager::QRRegistrationDialogProc(HWND hDlg, UINT m
     }
 
     return TRUE;
+}
+BOOL CredentialUIManager::ShowQRRegistrationDialog(HWND hwndParent, const std::wstring& username)
+{
+    OutputDebugStringW(L"[2FA-DEBUG] ShowQRRegistrationDialog called\n");
+    
+    // Extract domain from username if needed
+    std::wstring actualUsername;
+    std::wstring domain;
+    
+    size_t backslashPos = username.find(L'\\');
+    if (backslashPos != std::wstring::npos) {
+        // Format: DOMAIN\username
+        domain = username.substr(0, backslashPos);
+        actualUsername = username.substr(backslashPos + 1);
+    } else {
+        // No domain prefix
+        actualUsername = username;
+        domain = L"";
+    }
+    
+    OutputDebugStringW((L"[2FA-DEBUG] Extracted username: '" + actualUsername + L"', domain: '" + domain + L"'\n").c_str());
+    
+    // Call backend to initiate TOTP setup
+    TOTPRegistrationRequest request;
+    request.username = actualUsername;
+    request.domain = domain;
+    request.device_name = L"Windows Credential Provider";
+    
+    TOTPRegistrationResponse response;
+    NetworkService& networkService = NetworkService::GetInstance();
+    
+    if (!networkService.RegisterTOTP(request, response)) {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to call backend for TOTP setup\n");
+        MessageBoxW(hwndParent, L"Failed to connect to authentication server.", L"Setup Failed", MB_OK | MB_ICONERROR);
+        return FALSE;
+    }
+    
+    if (!response.success) {
+        std::wstring errorMsg = L"Backend rejected TOTP setup: " + response.message;
+        OutputDebugStringW((L"[2FA-DEBUG] " + errorMsg + L"\n").c_str());
+        MessageBoxW(hwndParent, errorMsg.c_str(), L"Setup Failed", MB_OK | MB_ICONERROR);
+        return FALSE;
+    }
+    
+    // Create dialog data using the existing structure format
+    struct DialogData {
+        TOTPRegistrationResponse* response;
+        std::wstring username;
+        std::wstring domain;
+        HBITMAP hQRBitmap;
+        BOOL verificationResult;
+        std::wstring setupToken;
+        std::wstring methodID;
+    } dialogData;
+
+    dialogData.response = &response;
+    dialogData.username = actualUsername;
+    dialogData.domain = domain;
+    dialogData.hQRBitmap = nullptr;
+    dialogData.verificationResult = FALSE;
+    dialogData.setupToken = response.setup_token;
+    dialogData.methodID = response.method_id;
+    
+    // Get the DLL's module handle
+    HINSTANCE hInstance = g_hinst;
+    if (!hInstance) {
+        hInstance = GetModuleHandle(L"SampleV2CredentialProvider.dll");
+        if (!hInstance) {
+            hInstance = GetModuleHandle(NULL);
+        }
+    }
+    
+    // Show QR registration dialog
+    OutputDebugStringW(L"[2FA-DEBUG] About to show QR registration dialog\n");
+    INT_PTR result = DialogBoxParam(hInstance, MAKEINTRESOURCE(IDD_QR_REGISTRATION_DIALOG), 
+                                   hwndParent, QRRegistrationDialogProc, (LPARAM)&dialogData);
+    
+    BOOL success = (result == IDOK && dialogData.verificationResult);
+    
+    std::wstring resultMsg = L"[2FA-DEBUG] QR registration dialog completed with result: " + std::to_wstring(result) + L"\n";
+    OutputDebugStringW(resultMsg.c_str());
+    
+    return success;
 }

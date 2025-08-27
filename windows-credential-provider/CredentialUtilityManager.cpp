@@ -9,6 +9,7 @@
 #include <random>
 #include <sstream>
 #include <iomanip>
+#include <winternl.h>
 
 CredentialUtilityManager& CredentialUtilityManager::GetInstance()
 {
@@ -164,8 +165,12 @@ bool CredentialUtilityManager::Initialize2FAConfig()
     try {
         ConfigService& config = ConfigService::GetInstance();
         
-        // 2FA configuration loaded successfully
-        OutputDebugStringW(L"[2FA-DEBUG] 2FA configuration loaded successfully\n");
+        // Initialize and check configuration
+        if (config.Initialize()) {
+            OutputDebugStringW(L"[2FA-DEBUG] 2FA configuration loaded successfully\n");
+        } else {
+            OutputDebugStringW(L"[2FA-DEBUG] Warning: Failed to initialize config service\n");
+        }
         
         OutputDebugStringW(L"[2FA-DEBUG] 2FA configuration initialized successfully\n");
         return true;
@@ -206,11 +211,19 @@ bool CredentialUtilityManager::TryAutoRegistration(const std::wstring& qualified
             OutputDebugStringW(L"[2FA-DEBUG] No client secret - attempting auto-registration\n");
             
             MachineRegistrationRequest request;
-            request.hostname = L"DESKTOP-TEST";
-            request.os_version = L"Windows 11";
-            request.ip_address = L"192.168.1.100";
+            request.hostname = NetworkService::GetInstance().GetHostname();
+            request.os_version = GetWindowsVersion();
+            request.ip_address = NetworkService::GetInstance().GetLocalIPAddress();
             request.credential_provider_version = L"1.0.0";
             request.machine_guid = config.GetMachineGUID();
+            
+            // Log the registration request details
+            OutputDebugStringW(L"[2FA-DEBUG] Machine registration request details:\n");
+            OutputDebugStringW((L"[2FA-DEBUG]   Hostname: " + request.hostname + L"\n").c_str());
+            OutputDebugStringW((L"[2FA-DEBUG]   OS Version: " + request.os_version + L"\n").c_str());
+            OutputDebugStringW((L"[2FA-DEBUG]   IP Address: " + request.ip_address + L"\n").c_str());
+            OutputDebugStringW((L"[2FA-DEBUG]   Version: " + request.credential_provider_version + L"\n").c_str());
+            OutputDebugStringW((L"[2FA-DEBUG]   GUID: " + request.machine_guid + L"\n").c_str());
             
             MachineRegistrationResponse response;
             if (NetworkService::GetInstance().RegisterMachine(request, response) && response.success) {
@@ -266,4 +279,45 @@ void CredentialUtilityManager::LogAuthenticationAttempt(const std::wstring& user
     catch (...) {
         OutputDebugStringW(L"[2FA-DEBUG] Failed to log authentication attempt\n");
     }
+}
+
+// Get Windows version information
+std::wstring CredentialUtilityManager::GetWindowsVersion()
+{
+    RTL_OSVERSIONINFOW versionInfo = { 0 };
+    versionInfo.dwOSVersionInfoSize = sizeof(RTL_OSVERSIONINFOW);
+    
+    // Use RtlGetVersion for accurate version info (GetVersion* APIs can be affected by compatibility settings)
+    typedef LONG(WINAPI* RtlGetVersionPtr)(RTL_OSVERSIONINFOW*);
+    HMODULE hMod = GetModuleHandleW(L"ntdll.dll");
+    if (hMod)
+    {
+        RtlGetVersionPtr rtlGetVersion = (RtlGetVersionPtr)GetProcAddress(hMod, "RtlGetVersion");
+        if (rtlGetVersion && rtlGetVersion(&versionInfo) == 0)
+        {
+            std::wstring versionString = L"Windows " + std::to_wstring(versionInfo.dwMajorVersion) + 
+                                        L"." + std::to_wstring(versionInfo.dwMinorVersion) + 
+                                        L" Build " + std::to_wstring(versionInfo.dwBuildNumber);
+            
+            // Add friendly names for common versions
+            if (versionInfo.dwMajorVersion == 10)
+            {
+                if (versionInfo.dwBuildNumber >= 22000)
+                {
+                    versionString = L"Windows 11 (Build " + std::to_wstring(versionInfo.dwBuildNumber) + L")";
+                }
+                else
+                {
+                    versionString = L"Windows 10 (Build " + std::to_wstring(versionInfo.dwBuildNumber) + L")";
+                }
+            }
+            
+            OutputDebugStringW((L"[2FA-DEBUG] Detected OS version: " + versionString + L"\n").c_str());
+            return versionString;
+        }
+    }
+    
+    // Fallback
+    OutputDebugStringW(L"[2FA-DEBUG] Failed to detect OS version, using fallback\n");
+    return L"Windows (Unknown Version)";
 }
