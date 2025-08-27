@@ -4,7 +4,6 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { ConfigProvider, theme } from 'antd'
 import { useAuthStore } from './stores/authStore'
 import { useThemeStore } from './stores/themeStore'
-import { initializeFeatures, shouldShowLandingPage } from './config/features'
 import { useEffect, useState } from 'react'
 import { AppLayout } from './components/layout/AppLayout'
 import { Login } from './pages/Login'
@@ -16,12 +15,17 @@ import { GlobalSettings } from './pages/Settings/GlobalSettings'
 import { TokenManagement } from './pages/Settings/TokenManagement'
 import { LandingPage } from './pages/LandingPage'
 import { Documentation } from './pages/Documentation'
+import { SetupWizard } from './pages/SetupWizard'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import apiService from './services/api'
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: 1,
       refetchOnWindowFocus: false,
+      staleTime: 30000,
+      gcTime: 300000,
     },
   },
 })
@@ -30,24 +34,57 @@ function App() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated)
   const isDarkMode = useThemeStore((state) => state.isDarkMode)
   const [featuresLoaded, setFeaturesLoaded] = useState(false)
+  const [setupStatus, setSetupStatus] = useState<{requires_setup: boolean, checked: boolean}>({
+    requires_setup: false,
+    checked: false
+  })
 
   useEffect(() => {
-    const loadFeatures = async () => {
+    const initializeApp = async () => {
       try {
-        await initializeFeatures()
+        // Set features loaded immediately since we're not using complex features
         setFeaturesLoaded(true)
+
+        // Check if setup is needed for self-hosted deployments
+        const deploymentMode = import.meta.env.VITE_DEPLOYMENT_MODE || 'self-hosted'
+        if (deploymentMode === 'self-hosted') {
+          try {
+            const status = await apiService.checkSetupStatus()
+            setSetupStatus({
+              requires_setup: status.requires_setup,
+              checked: true
+            })
+          } catch (error) {
+            console.error('Failed to check setup status:', error)
+            // Assume setup is not needed if we can't check
+            setSetupStatus({
+              requires_setup: false,
+              checked: true
+            })
+          }
+        } else {
+          // Cloud deployment doesn't need setup check
+          setSetupStatus({
+            requires_setup: false,
+            checked: true
+          })
+        }
       } catch (error) {
-        console.error('Failed to initialize features:', error)
+        console.error('Failed to initialize app:', error)
         // Continue with defaults
         setFeaturesLoaded(true)
+        setSetupStatus({
+          requires_setup: false,
+          checked: true
+        })
       }
     }
 
-    loadFeatures()
+    initializeApp()
   }, [])
 
-  // Wait for features to load before rendering
-  if (!featuresLoaded) {
+  // Wait for features and setup status to load before rendering
+  if (!featuresLoaded || !setupStatus.checked) {
     return (
       <div style={{
         display: 'flex',
@@ -61,50 +98,82 @@ function App() {
     )
   }
 
-  // Determine if we should show landing page based on feature config
-  const showLanding = shouldShowLandingPage() && !isAuthenticated && window.location.pathname === '/'
+  // Show setup wizard if setup is required
+  if (setupStatus.requires_setup) {
+    return (
+      <ErrorBoundary>
+        <QueryClientProvider client={queryClient}>
+          <ConfigProvider
+            theme={{
+              algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm,
+              token: {
+                colorPrimary: '#1890ff',
+                colorBgBase: isDarkMode ? '#141414' : '#ffffff',
+                colorTextBase: isDarkMode ? '#ffffff' : '#000000',
+              },
+            }}
+          >
+            <Router>
+              <Routes>
+                <Route path="*" element={<SetupWizard />} />
+              </Routes>
+            </Router>
+          </ConfigProvider>
+          <ReactQueryDevtools initialIsOpen={false} />
+        </QueryClientProvider>
+      </ErrorBoundary>
+    )
+  }
+
+  // Determine if we should show landing page based on environment variable
+  const showLanding = (import.meta.env.VITE_SHOW_LANDING_PAGE === 'true') && !isAuthenticated && window.location.pathname === '/'
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <ConfigProvider
-        theme={{
-          algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm,
-          token: {
-            colorPrimary: '#1890ff',
-            colorBgBase: isDarkMode ? '#141414' : '#ffffff',
-            colorTextBase: isDarkMode ? '#ffffff' : '#000000',
-          },
-        }}
-      >
-        <Router>
-          {showLanding ? (
-            <Routes>
-              <Route path="/" element={<LandingPage />} />
-              <Route path="/login" element={<Login />} />
-              <Route path="/docs" element={<Documentation />} />
-              <Route path="*" element={<Navigate to="/" />} />
-            </Routes>
-          ) : !isAuthenticated ? (
-            <Routes>
-              <Route path="*" element={<Login />} />
-            </Routes>
-          ) : (
-            <AppLayout>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <ConfigProvider
+          theme={{
+            algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm,
+            token: {
+              colorPrimary: '#1890ff',
+              colorBgBase: isDarkMode ? '#141414' : '#ffffff',
+              colorTextBase: isDarkMode ? '#ffffff' : '#000000',
+            },
+          }}
+        >
+          <Router>
+            {showLanding ? (
               <Routes>
-                <Route path="/" element={<Navigate to="/dashboard" />} />
-                <Route path="/dashboard" element={<Dashboard />} />
-                <Route path="/users" element={<UsersList />} />
-                <Route path="/machines" element={<MachinesList />} />
-                <Route path="/machines/:id" element={<MachineDetails />} />
-                <Route path="/settings" element={<GlobalSettings />} />
-                <Route path="/settings/tokens" element={<TokenManagement />} />
+                <Route path="/" element={<LandingPage />} />
+                <Route path="/login" element={<Login />} />
+                <Route path="/docs" element={<Documentation />} />
+                <Route path="*" element={<Navigate to="/" />} />
               </Routes>
-            </AppLayout>
-          )}
-        </Router>
-      </ConfigProvider>
-      <ReactQueryDevtools initialIsOpen={false} />
-    </QueryClientProvider>
+            ) : !isAuthenticated ? (
+              <Routes>
+                <Route path="*" element={<Login />} />
+              </Routes>
+            ) : (
+              <AppLayout>
+                <Routes>
+                  <Route path="/login" element={<Navigate to="/dashboard" replace />} />
+                  <Route path="/" element={<Navigate to="/dashboard" />} />
+                  <Route path="/dashboard" element={<Dashboard />} />
+                  <Route path="/users" element={<UsersList />} />
+                  <Route path="/machines" element={<MachinesList />} />
+                  <Route path="/machines/:id" element={<MachineDetails />} />
+                  <Route path="/settings" element={<GlobalSettings />} />
+                  <Route path="/settings/tokens" element={<TokenManagement />} />
+                  <Route path="/docs" element={<Documentation />} />
+                  <Route path="*" element={<Navigate to="/dashboard" />} />
+                </Routes>
+              </AppLayout>
+            )}
+          </Router>
+        </ConfigProvider>
+        <ReactQueryDevtools initialIsOpen={false} />
+      </QueryClientProvider>
+    </ErrorBoundary>
   )
 }
 

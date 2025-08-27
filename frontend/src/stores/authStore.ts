@@ -26,28 +26,34 @@ export const useAuthStore = create<AuthState>()(
         try {
           const response = await apiService.adminLogin(username, password);
           
-          if (response.success && response.token) {
+          if (response?.success && response?.token) {
             // Store token in localStorage for API interceptor
             localStorage.setItem('admin-token', response.token);
             
-            // Get user profile after successful login
-            const profile = await apiService.getAdminProfile();
-            
+            // Set authentication state
             set({
               isAuthenticated: true,
               user: {
-                id: profile.id,
-                username: profile.username,
-                email: profile.email,
-                role: profile.role
+                id: '',
+                username: username,
+                email: '',
+                role: 'admin'
               },
               token: response.token
             });
+            
             return true;
           }
           return false;
         } catch (error) {
           console.error('Login failed:', error);
+          // Clear any stored tokens on login failure
+          localStorage.removeItem('admin-token');
+          set({
+            isAuthenticated: false,
+            user: null,
+            token: null
+          });
           return false;
         }
       },
@@ -77,10 +83,21 @@ export const useAuthStore = create<AuthState>()(
         user: state.user,
         token: state.token
       }),
-      onRehydrateStorage: () => (state) => {
+      onRehydrateStorage: () => (state, error) => {
+        if (error) {
+          console.error('Failed to rehydrate auth store:', error);
+          // Clear any corrupted data
+          localStorage.removeItem('admin-token');
+          localStorage.removeItem('auth-storage');
+          return;
+        }
+        
         // When the store rehydrates, sync the token to localStorage for API interceptor
         if (state?.token && state?.isAuthenticated) {
           localStorage.setItem('admin-token', state.token);
+        } else {
+          // Ensure no stale tokens remain if user is not authenticated
+          localStorage.removeItem('admin-token');
         }
       }
     }

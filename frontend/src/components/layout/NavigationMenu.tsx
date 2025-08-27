@@ -9,7 +9,6 @@ import {
   TeamOutlined,
   BarChartOutlined,
   CreditCardOutlined,
-  SafetyOutlined,
   BookOutlined
 } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -17,8 +16,7 @@ import {
   isFeatureEnabled, 
   hasOrganizationManagement, 
   hasBilling, 
-  hasAdvancedAnalytics,
-  isSelfHosted 
+  hasAdvancedAnalytics
 } from '../../config/features';
 
 type MenuItem = Required<MenuProps>['items'][number];
@@ -75,7 +73,7 @@ const NavigationMenu: React.FC = () => {
 
     // Settings submenu
     const settingsChildren: MenuItem[] = [
-      createMenuItem('/settings/global', 'Global Settings'),
+      createMenuItem('/settings', 'Global Settings'),
       createMenuItem('/settings/tokens', 'Token Management'),
     ];
 
@@ -97,15 +95,15 @@ const NavigationMenu: React.FC = () => {
 
     // Documentation (always available)
     items.push(
-      createMenuItem('/documentation', 'Documentation', <BookOutlined />)
+      createMenuItem('/docs', 'Documentation', <BookOutlined />)
     );
 
-    // Self-hosted specific items
-    if (isSelfHosted()) {
-      items.push(
-        createMenuItem('/license', 'License', <SafetyOutlined />)
-      );
-    }
+    // Self-hosted specific items - license removed for now
+    // if (isSelfHosted()) {
+    //   items.push(
+    //     createMenuItem('/license', 'License', <SafetyOutlined />)
+    //   );
+    // }
 
     return items;
   };

@@ -21,7 +21,7 @@ func InitDatabase() error {
 	// Get database configuration from environment variables
 	dbHost := GetEnvOrDefault("DB_HOST", "localhost")
 	dbPort := GetEnvOrDefault("DB_PORT", "5432")
-	dbUser := GetEnvOrDefault("DB_USER", "postgres")
+	dbUser := GetEnvOrDefault("DB_USERNAME", GetEnvOrDefault("DB_USER", "postgres"))
 	dbPassword := GetEnvOrDefault("DB_PASSWORD", "password")
 	dbName := GetEnvOrDefault("DB_NAME", "twofa_db")
 	sslMode := GetEnvOrDefault("DB_SSL_MODE", "disable")
@@ -202,9 +202,32 @@ func CleanupExpiredData() error {
 
 // runMigrations checks if migrations need to be run and executes them
 func runMigrations() error {
-	// Check if the old columns still exist
+	// First check if tables exist, if not, run initial schema creation
+	var adminUsersExists bool
+	err := DB.Get(&adminUsersExists, `
+		SELECT EXISTS (
+			SELECT 1 FROM information_schema.tables 
+			WHERE table_name = 'admin_users'
+			AND table_schema = 'public'
+		)
+	`)
+	
+	if err != nil {
+		return fmt.Errorf("failed to check for admin_users table: %v", err)
+	}
+	
+	if !adminUsersExists {
+		log.Println("Running initial schema creation...")
+		if err := createInitialSchema(); err != nil {
+			return fmt.Errorf("failed to create initial schema: %v", err)
+		}
+		log.Println("Initial schema created successfully")
+		return nil
+	}
+	
+	// Check if the old columns still exist (existing migration)
 	var columnExists bool
-	err := DB.Get(&columnExists, `
+	err = DB.Get(&columnExists, `
 		SELECT EXISTS (
 			SELECT 1 FROM information_schema.columns 
 			WHERE table_name = 'users' 
@@ -265,5 +288,177 @@ func runMigrations() error {
 	}
 	
 	log.Println("Database migration completed successfully")
+	return nil
+}
+
+// createInitialSchema creates all the database tables and indexes
+func createInitialSchema() error {
+	// Read the schema.sql file
+	schemaSQL := `
+-- Create UUID extension if not exists
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+-- Organizations table
+CREATE TABLE IF NOT EXISTS organizations (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name VARCHAR(255) UNIQUE NOT NULL,
+    domain VARCHAR(255),
+    is_enabled BOOLEAN DEFAULT true,
+    max_users INTEGER,
+    max_machines INTEGER,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Users table
+CREATE TABLE IF NOT EXISTS users (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    organization_id UUID REFERENCES organizations(id) ON DELETE SET NULL,
+    username VARCHAR(255) NOT NULL,
+    domain VARCHAR(255),
+    display_name VARCHAR(255),
+    email VARCHAR(255),
+    user_sid VARCHAR(255),
+    is_enabled BOOLEAN DEFAULT true,
+    require_2fa BOOLEAN DEFAULT true,
+    locked_until TIMESTAMP,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Admin Users table
+CREATE TABLE IF NOT EXISTS admin_users (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    username VARCHAR(255) UNIQUE NOT NULL,
+    email VARCHAR(255) UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    role VARCHAR(50) DEFAULT 'operator',
+    is_enabled BOOLEAN DEFAULT true,
+    last_login TIMESTAMP,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Admin Sessions table
+CREATE TABLE IF NOT EXISTS admin_sessions (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    admin_id UUID REFERENCES admin_users(id) ON DELETE CASCADE,
+    token_hash VARCHAR(255) NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW(),
+    ip_address VARCHAR(45),
+    user_agent TEXT
+);
+
+-- Machines table
+CREATE TABLE IF NOT EXISTS machines (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    organization_id UUID REFERENCES organizations(id) ON DELETE SET NULL,
+    machine_guid VARCHAR(255) UNIQUE NOT NULL,
+    hostname VARCHAR(255) NOT NULL,
+    ip_address VARCHAR(45),
+    os_version VARCHAR(255),
+    credential_provider_version VARCHAR(255),
+    client_secret VARCHAR(255),
+    secret_expires_at TIMESTAMP,
+    is_enabled BOOLEAN DEFAULT true,
+    registration_method VARCHAR(50) DEFAULT 'automatic',
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    last_seen TIMESTAMP
+);
+
+-- User 2FA Methods table
+CREATE TABLE IF NOT EXISTS user_2fa_methods (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    method_type VARCHAR(50) NOT NULL,
+    secret VARCHAR(255),
+    backup_codes TEXT[],
+    is_enabled BOOLEAN DEFAULT true,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Auth Attempts table
+CREATE TABLE IF NOT EXISTS auth_attempts (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    machine_id UUID REFERENCES machines(id) ON DELETE SET NULL,
+    username VARCHAR(255) NOT NULL,
+    domain VARCHAR(255),
+    success BOOLEAN NOT NULL,
+    failure_reason VARCHAR(255),
+    otp_code VARCHAR(10),
+    ip_address VARCHAR(45),
+    user_agent TEXT,
+    timestamp TIMESTAMP DEFAULT NOW()
+);
+
+-- Offline OTP Cache table
+CREATE TABLE IF NOT EXISTS offline_otp_cache (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    otp_code VARCHAR(10) NOT NULL,
+    used_at TIMESTAMP,
+    expires_at TIMESTAMP NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Deployment Tokens table
+CREATE TABLE IF NOT EXISTS deployment_tokens (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name VARCHAR(255) NOT NULL,
+    token_hash VARCHAR(255) UNIQUE NOT NULL,
+    used_count INTEGER DEFAULT 0,
+    max_uses INTEGER,
+    expires_at TIMESTAMP,
+    is_enabled BOOLEAN DEFAULT true,
+    created_by_admin_id UUID REFERENCES admin_users(id),
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Manual Registration Tokens table
+CREATE TABLE IF NOT EXISTS manual_registration_tokens (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    machine_guid VARCHAR(255) UNIQUE NOT NULL,
+    token_hash VARCHAR(255) UNIQUE NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    is_used BOOLEAN DEFAULT false,
+    used_at TIMESTAMP,
+    created_by_admin_id UUID REFERENCES admin_users(id),
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Create indexes
+CREATE INDEX IF NOT EXISTS idx_users_organization_id ON users(organization_id);
+CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
+CREATE INDEX IF NOT EXISTS idx_users_domain ON users(domain);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_admin_id ON admin_sessions(admin_id);
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires_at ON admin_sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_machines_organization_id ON machines(organization_id);
+CREATE INDEX IF NOT EXISTS idx_machines_machine_guid ON machines(machine_guid);
+CREATE INDEX IF NOT EXISTS idx_machines_hostname ON machines(hostname);
+CREATE INDEX IF NOT EXISTS idx_user_2fa_methods_user_id ON user_2fa_methods(user_id);
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_user_id ON auth_attempts(user_id);
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_machine_id ON auth_attempts(machine_id);
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_timestamp ON auth_attempts(timestamp);
+CREATE INDEX IF NOT EXISTS idx_offline_otp_cache_user_id ON offline_otp_cache(user_id);
+CREATE INDEX IF NOT EXISTS idx_offline_otp_cache_expires_at ON offline_otp_cache(expires_at);
+CREATE INDEX IF NOT EXISTS idx_deployment_tokens_token_hash ON deployment_tokens(token_hash);
+CREATE INDEX IF NOT EXISTS idx_manual_registration_tokens_token_hash ON manual_registration_tokens(token_hash);
+
+-- Create unique constraint for users (username + domain combination)
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_domain_unique_idx ON users (username, domain);
+`
+
+	// Execute the schema
+	_, err := DB.Exec(schemaSQL)
+	if err != nil {
+		return fmt.Errorf("failed to execute initial schema: %v", err)
+	}
+
 	return nil
 }

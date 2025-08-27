@@ -32,6 +32,12 @@ RUN npm ci
 # Copy source code
 COPY frontend/ ./
 
+# Set build-time environment variables for Vite
+ENV VITE_DEPLOYMENT_MODE=self-hosted
+ENV VITE_SHOW_LANDING_PAGE=false
+ENV VITE_MULTI_TENANT=false
+ENV VITE_API_BASE_URL=/api/v1
+
 # Build the application
 RUN npm run build
 

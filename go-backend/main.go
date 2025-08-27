@@ -71,6 +71,14 @@ func main() {
 	api.HandleFunc("/admin/login", handleAdminLogin(adminService)).Methods("POST")
 	api.HandleFunc("/admin/login", handleOptions).Methods("OPTIONS")
 	
+	// Setup status endpoint (no auth required)
+	api.HandleFunc("/setup/status", handleSetupStatus(adminService)).Methods("GET")
+	api.HandleFunc("/setup/status", handleOptions).Methods("OPTIONS")
+	
+	// Initial setup endpoint (no auth required, only when no admins exist)
+	api.HandleFunc("/setup/initialize", handleInitialSetup(adminService)).Methods("POST")
+	api.HandleFunc("/setup/initialize", handleOptions).Methods("OPTIONS")
+	
 	// User management endpoints (admin auth required)
 	// Note: Specific routes must come before parameterized routes
 	api.HandleFunc("/users/stats", handleUserStats(userService)).Methods("GET")
@@ -775,12 +783,13 @@ func loggingMiddleware(next http.Handler) http.Handler {
 func authMiddleware(machineService *services.MachineService) mux.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Skip auth for registration endpoints, health check, debug, admin endpoints, user management, and legacy machine endpoints
+			// Skip auth for registration endpoints, health check, debug, admin endpoints, setup endpoints, user management, and legacy machine endpoints
 			if strings.Contains(r.URL.Path, "/register") ||
 				strings.Contains(r.URL.Path, "/health") ||
 				strings.Contains(r.URL.Path, "/debug/") ||
 				strings.Contains(r.URL.Path, "/totp/") ||
 				strings.Contains(r.URL.Path, "/admin/") ||
+				strings.Contains(r.URL.Path, "/setup/") ||
 				strings.Contains(r.URL.Path, "/users") ||
 				(strings.HasPrefix(r.URL.Path, "/machines/") && r.URL.Path != "/machines/config" && r.URL.Path != "/machines/heartbeat") {
 				next.ServeHTTP(w, r)
@@ -1514,6 +1523,76 @@ func handleDeleteAdmin(adminService *services.AdminService) http.HandlerFunc {
 		}
 
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// Setup Handlers
+
+func handleSetupStatus(adminService *services.AdminService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// Check if any admin users exist
+		admins, err := adminService.ListAdmins()
+		if err != nil {
+			log.Printf("Error checking admin users: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		response := map[string]interface{}{
+			"requires_setup": len(admins) == 0,
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
+func handleInitialSetup(adminService *services.AdminService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// First check if setup is still needed
+		admins, err := adminService.ListAdmins()
+		if err != nil {
+			log.Printf("Error checking admin users during setup: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		if len(admins) > 0 {
+			http.Error(w, "Setup already completed", http.StatusConflict)
+			return
+		}
+
+		var req services.CreateAdminRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid JSON", http.StatusBadRequest)
+			return
+		}
+
+		// Validate required fields
+		if req.Username == "" || req.Email == "" || req.Password == "" {
+			http.Error(w, "Username, email, and password are required", http.StatusBadRequest)
+			return
+		}
+
+		// Force super admin role for initial setup
+		req.Role = "super_admin"
+
+		log.Printf("Creating initial admin user %s", req.Username)
+
+		newAdmin, err := adminService.CreateAdmin(req)
+		if err != nil {
+			log.Printf("Error creating initial admin: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "Initial setup completed successfully",
+			"admin":   newAdmin,
+		})
 	}
 }
 

@@ -87,7 +87,7 @@ export const initializeFeatures = async (): Promise<void> => {
       features: {
         ...defaultConfig.features,
         landingPage: {
-          enabled: true, // Force enable for debugging
+          enabled: import.meta.env.VITE_SHOW_LANDING_PAGE === 'true',
           description: 'Environment configured'
         },
         multiTenant: {
@@ -103,7 +103,7 @@ export const initializeFeatures = async (): Promise<void> => {
       features: {
         ...defaultConfig.features,
         landingPage: {
-          enabled: true, // Force enable on error
+          enabled: import.meta.env.VITE_SHOW_LANDING_PAGE === 'true',
           description: 'Fallback enabled'
         }
       }

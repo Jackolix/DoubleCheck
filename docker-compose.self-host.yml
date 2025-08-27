@@ -4,12 +4,12 @@ services:
   # All-in-one 2FA service (frontend + backend)
   app:
     # Option 1: Use pre-built image (recommended for production)
-    image: ghcr.io/jackolix/custom-credential-provider/all-in-one:refactor-176f905
+    # image: ghcr.io/jackolix/custom-credential-provider/all-in-one:refactor-176f905
     # Option 2: Build locally (uncomment the lines below and comment the image line above)
-    # build:
-    #   context: .
-    #   dockerfile: Dockerfile.all-in-one
-    container_name: enterprise-2fa
+    build:
+      context: .
+      dockerfile: Dockerfile.all-in-one
+    container_name: windows-2fa
     restart: unless-stopped
     ports:
       - "80:80"
@@ -17,9 +17,9 @@ services:
     environment:
       - NODE_ENV=production
       - GO_ENV=production
-      - DB_HOST=postgres
+      - DB_HOST=2fa-db
       - DB_PORT=5432
-      - DB_NAME=enterprise_2fa
+      - DB_NAME=2fa
       - DB_USERNAME=twofa_user
       - DB_PASSWORD=${DB_PASSWORD:-changeme123}
       - JWT_SECRET=${JWT_SECRET:-your-super-secret-jwt-key-change-this}
@@ -28,9 +28,9 @@ services:
       - LOG_LEVEL=info
       # Feature flags for self-hosted deployment
       - DEPLOYMENT_MODE=self-hosted
-      - REACT_APP_DEPLOYMENT_MODE=self-hosted
-      - REACT_APP_SHOW_LANDING_PAGE=${REACT_APP_SHOW_LANDING_PAGE:-false}
-      - REACT_APP_MULTI_TENANT=${REACT_APP_MULTI_TENANT:-false}
+      - VITE_DEPLOYMENT_MODE=self-hosted
+      - VITE_SHOW_LANDING_PAGE=false
+      - VITE_MULTI_TENANT=false
       # License configuration (optional for self-hosted)
       - LICENSE_KEY=${LICENSE_KEY:-}
       - LICENSE_PUBLIC_KEY=${LICENSE_PUBLIC_KEY:-}
@@ -39,7 +39,7 @@ services:
       postgres:
         condition: service_healthy
     networks:
-      - enterprise-2fa
+      - windows-2fa
     volumes:
       - app_logs:/var/log/supervisor
       - ./config:/app/config:ro  # Optional: mount config files
@@ -47,10 +47,10 @@ services:
   # PostgreSQL database
   postgres:
     image: postgres:15-alpine
-    container_name: enterprise-2fa-db
+    container_name: 2fa-db
     restart: unless-stopped
     environment:
-      POSTGRES_DB: enterprise_2fa
+      POSTGRES_DB: 2fa
       POSTGRES_USER: twofa_user
       POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme123}
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
@@ -58,11 +58,10 @@ services:
       - "5432:5432"  # Exposed for external access (optional)
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./go-backend/database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     networks:
-      - enterprise-2fa
+      - windows-2fa
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U twofa_user -d enterprise_2fa"]
+      test: ["CMD-SHELL", "pg_isready -U twofa_user -d 2fa"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -76,5 +75,5 @@ volumes:
     driver: local
 
 networks:
-  enterprise-2fa:
+  windows-2fa:
     driver: bridge

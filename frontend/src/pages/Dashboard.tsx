@@ -307,7 +307,7 @@ export const Dashboard: React.FC = () => {
         }
       >
         <Table
-          dataSource={recentActivity.length > 0 ? recentActivity : mockRecentActivity}
+          dataSource={recentActivity && recentActivity.length > 0 ? recentActivity : mockRecentActivity}
           columns={activityColumns}
           pagination={false}
           size="middle"

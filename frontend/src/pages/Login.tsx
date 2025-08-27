@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Form, Input, Button, Card, Alert, Space, Typography } from 'antd';
 import { UserOutlined, LockOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../stores/authStore';
 
 const { Title, Text } = Typography;
@@ -14,6 +15,7 @@ export const Login: React.FC = () => {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
   const login = useAuthStore((state) => state.login);
 
   const handleSubmit = async (values: LoginForm) => {
@@ -22,7 +24,9 @@ export const Login: React.FC = () => {
 
     try {
       const success = await login(values.username, values.password);
-      if (!success) {
+      if (success) {
+        navigate('/dashboard');
+      } else {
         setError('Invalid username or password');
       }
     } catch (err) {

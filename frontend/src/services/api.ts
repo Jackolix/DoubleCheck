@@ -11,7 +11,7 @@ import type {
   DashboardStats
 } from '../types/api';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api/v1';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -29,7 +29,7 @@ api.interceptors.request.use((config) => {
   const machineGuid = localStorage.getItem('machine-guid');
   
   // For admin endpoints, use admin token
-  if (config.url?.includes('/admin/') || config.url?.includes('/users')) {
+  if (config.url?.includes('/admin/') || config.url?.includes('/users') || config.url?.includes('/machines')) {
     if (adminToken) {
       config.headers.Authorization = `Bearer ${adminToken}`;
     }
@@ -52,7 +52,10 @@ api.interceptors.response.use(
       localStorage.removeItem('admin-token');
       localStorage.removeItem('machine-token');
       localStorage.removeItem('machine-guid');
-      window.location.href = '/login';
+      localStorage.removeItem('auth-storage');
+      
+      // Reload page to reset auth state
+      window.location.reload();
     }
     return Promise.reject(error);
   }
@@ -653,6 +656,27 @@ export const apiService = {
       await api.delete(`/admin/tokens/manual/${id}`);
     } catch (error) {
       console.warn('Failed to delete manual token:', error);
+    }
+  },
+
+  // Setup endpoints (no auth required)
+  async checkSetupStatus(): Promise<{requires_setup: boolean}> {
+    try {
+      const response = await api.get('/setup/status');
+      return response.data;
+    } catch (error) {
+      console.error('Failed to check setup status:', error);
+      throw error;
+    }
+  },
+
+  async initializeSetup(setupData: {username: string, email: string, password: string}): Promise<any> {
+    try {
+      const response = await api.post('/setup/initialize', setupData);
+      return response.data;
+    } catch (error) {
+      console.error('Failed to initialize setup:', error);
+      throw error;
     }
   },
 };

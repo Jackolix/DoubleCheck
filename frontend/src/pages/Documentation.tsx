@@ -3,8 +3,6 @@ import {
   HomeOutlined,
   SettingOutlined,
   CloudOutlined,
-  DesktopOutlined,
-  SafetyOutlined,
   FileTextOutlined,
   GithubOutlined,
   ArrowLeftOutlined,
