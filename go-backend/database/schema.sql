@@ -46,8 +46,7 @@ CREATE TABLE users (
     require_2fa BOOLEAN DEFAULT true,
     locked_until TIMESTAMP,
     created_at TIMESTAMP DEFAULT NOW(),
-    updated_at TIMESTAMP DEFAULT NOW(),
-    UNIQUE(username, COALESCE(domain, ''))
+    updated_at TIMESTAMP DEFAULT NOW()
 );
 
 -- 2FA Methods table
@@ -213,19 +212,6 @@ INSERT INTO system_settings (key, value, description) VALUES
 ('lockout_duration_minutes', '30', 'Account lockout duration in minutes'),
 ('secret_expiry_days', '90', 'Client secret expiry duration in days');
 
--- Create default admin user (username: admin, password: admin123 - CHANGE THIS!)
--- Password hash for 'admin123' using bcrypt cost 10
-INSERT INTO admin_users (id, username, email, password_hash, role, is_enabled, created_at, updated_at)
-VALUES (
-    uuid_generate_v4(),
-    'admin',
-    'admin@localhost',
-    '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', -- bcrypt hash for 'admin123'
-    'super_admin',
-    true,
-    NOW(),
-    NOW()
-);
 
 -- Create default configuration template
 INSERT INTO config_templates (organization_id, name, description, config_json, is_default)

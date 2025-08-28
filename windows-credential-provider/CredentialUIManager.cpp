@@ -469,10 +469,24 @@ INT_PTR CALLBACK CredentialUIManager::QRRegistrationDialogProc(HWND hDlg, UINT m
             SetDlgItemTextW(hDlg, IDC_QR_SECRET_TEXT, pDialogData->response->secret.c_str());
 
             // Create and set QR code bitmap
+            OutputDebugStringW(L"[2FA-DEBUG] About to create QR code bitmap\n");
+            if (pDialogData->response->qr_code_data.empty()) {
+                OutputDebugStringW(L"[2FA-DEBUG] ERROR: qr_code_data is empty in response!\n");
+            } else {
+                std::wstring qrPreview = pDialogData->response->qr_code_data;
+                if (qrPreview.length() > 50) {
+                    qrPreview = qrPreview.substr(0, 50);
+                }
+                OutputDebugStringW((L"[2FA-DEBUG] QR code data length: " + std::to_wstring(pDialogData->response->qr_code_data.length()) + L", preview: " + qrPreview + L"\n").c_str());
+            }
+            
             pDialogData->hQRBitmap = NetworkService::GetInstance().CreateQRCodeBitmap(pDialogData->response->qr_code_data);
             if (pDialogData->hQRBitmap) {
+                OutputDebugStringW(L"[2FA-DEBUG] Successfully created QR bitmap, setting to image control\n");
                 HWND hQRImage = GetDlgItem(hDlg, IDC_QR_CODE_IMAGE);
                 SendMessage(hQRImage, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)pDialogData->hQRBitmap);
+            } else {
+                OutputDebugStringW(L"[2FA-DEBUG] Failed to create QR bitmap!\n");
             }
 
             return TRUE;

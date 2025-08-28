@@ -1,7 +1,9 @@
 package services
 
 import (
+	"encoding/base64"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -90,11 +92,16 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 
 // SetupTOTP initiates TOTP setup for a user
 func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetupResponse, error) {
+	log.Printf("SetupTOTP called for username='%s', domain='%s', deviceName='%s'", username, domain, deviceName)
+	
 	// Get or create user
 	user, err := as.getOrCreateUser(username, domain)
 	if err != nil {
+		log.Printf("Failed to get or create user: %v", err)
 		return nil, err
 	}
+	
+	log.Printf("User retrieved/created: ID=%s, Username=%s, Domain=%v", user.ID, user.Username, user.Domain)
 
 	// Check if user already has TOTP method
 	var existingMethod models.TwoFAMethod
@@ -104,17 +111,27 @@ func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetu
 	`, user.ID, models.MethodTypeTOTP)
 
 	if err == nil {
+		log.Printf("User already has TOTP method: %s", existingMethod.ID)
 		return &TOTPSetupResponse{
 			Success: false,
 			Error:   "METHOD_ALREADY_EXISTS",
 			Message: "User already has a TOTP method registered.",
 		}, nil
 	}
+	
+	log.Printf("No existing TOTP method found (error: %v), proceeding with setup", err)
 
 	// Generate TOTP secret
+	var accountName string
+	if domain != "" {
+		accountName = fmt.Sprintf("%s@%s", username, domain)
+	} else {
+		accountName = username
+	}
+	
 	key, err := totp.Generate(totp.GenerateOpts{
 		Issuer:      "Enterprise 2FA System",
-		AccountName: fmt.Sprintf("%s@%s", username, domain),
+		AccountName: accountName,
 		SecretSize:  32,
 	})
 	if err != nil {
@@ -154,10 +171,17 @@ func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetu
 
 	// Encode QR code as base64
 	qrCodeBase64 := fmt.Sprintf("data:image/png;base64,%s",
-		strings.TrimSpace(string(qrCode)))
+		base64.StdEncoding.EncodeToString(qrCode))
 
 	// Generate backup codes
 	backupCodes := as.generateBackupCodes()
+
+	log.Printf("TOTP setup successful for user %s, method ID: %s", user.Username, methodID.String())
+	qrPreview := qrCodeBase64
+	if len(qrPreview) > 100 {
+		qrPreview = qrPreview[:100]
+	}
+	log.Printf("QR code data length: %d, starts with: %s", len(qrCodeBase64), qrPreview)
 
 	return &TOTPSetupResponse{
 		Success:     true,

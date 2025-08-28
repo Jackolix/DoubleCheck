@@ -52,11 +52,51 @@ func InitDatabase() error {
 	log.Println("Database connection established successfully")
 	
 	// Run migrations if needed
+	log.Println("Starting database migrations...")
 	if err := runMigrations(); err != nil {
-		log.Printf("Warning: Migration failed: %v", err)
+		log.Printf("ERROR: Migration failed: %v", err)
 		// Don't fail startup for migration errors, just log them
+	} else {
+		log.Println("Database migrations completed successfully")
 	}
 	
+	return nil
+}
+
+// InitDatabaseWithoutMigrations initializes the database connection without running migrations
+func InitDatabaseWithoutMigrations() error {
+	// Get database configuration from environment variables
+	dbHost := GetEnvOrDefault("DB_HOST", "localhost")
+	dbPort := GetEnvOrDefault("DB_PORT", "5432")
+	dbUser := GetEnvOrDefault("DB_USERNAME", GetEnvOrDefault("DB_USER", "postgres"))
+	dbPassword := GetEnvOrDefault("DB_PASSWORD", "password")
+	dbName := GetEnvOrDefault("DB_NAME", "twofa_db")
+	sslMode := GetEnvOrDefault("DB_SSL_MODE", "disable")
+
+	// Build connection string
+	connStr := fmt.Sprintf(
+		"host=%s port=%s user=%s password=%s dbname=%s sslmode=%s",
+		dbHost, dbPort, dbUser, dbPassword, dbName, sslMode,
+	)
+
+	// Connect to database
+	var err error
+	DB, err = sqlx.Connect("postgres", connStr)
+	if err != nil {
+		return fmt.Errorf("failed to connect to database: %v", err)
+	}
+
+	// Configure connection pool
+	DB.SetMaxOpenConns(25)
+	DB.SetMaxIdleConns(25)
+	DB.SetConnMaxLifetime(5 * time.Minute)
+
+	// Test the connection
+	if err := DB.Ping(); err != nil {
+		return fmt.Errorf("failed to ping database: %v", err)
+	}
+
+	log.Println("Database connection established successfully (no migrations)")
 	return nil
 }
 
@@ -202,32 +242,14 @@ func CleanupExpiredData() error {
 
 // runMigrations checks if migrations need to be run and executes them
 func runMigrations() error {
-	// First check if tables exist, if not, run initial schema creation
-	var adminUsersExists bool
-	err := DB.Get(&adminUsersExists, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.tables 
-			WHERE table_name = 'admin_users'
-			AND table_schema = 'public'
-		)
-	`)
-	
-	if err != nil {
-		return fmt.Errorf("failed to check for admin_users table: %v", err)
-	}
-	
-	if !adminUsersExists {
-		log.Println("Running initial schema creation...")
-		if err := createInitialSchema(); err != nil {
-			return fmt.Errorf("failed to create initial schema: %v", err)
-		}
-		log.Println("Initial schema created successfully")
-		return nil
+	// Check and create all required tables
+	if err := ensureAllTablesExist(); err != nil {
+		return fmt.Errorf("failed to ensure all tables exist: %v", err)
 	}
 	
 	// Check if the old columns still exist (existing migration)
 	var columnExists bool
-	err = DB.Get(&columnExists, `
+	err := DB.Get(&columnExists, `
 		SELECT EXISTS (
 			SELECT 1 FROM information_schema.columns 
 			WHERE table_name = 'users' 
@@ -576,6 +598,15 @@ CREATE TABLE IF NOT EXISTS ad_sync_config (
 -- AD Sync indexes
 CREATE INDEX IF NOT EXISTS idx_ad_sync_jobs_started_at ON ad_sync_jobs(started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ad_sync_jobs_status ON ad_sync_jobs(status);
+
+-- System settings table
+CREATE TABLE IF NOT EXISTS system_settings (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    key VARCHAR(255) UNIQUE NOT NULL,
+    value JSONB NOT NULL,
+    description TEXT,
+    updated_at TIMESTAMP DEFAULT NOW()
+);
 `
 
 	// Execute the schema
@@ -641,6 +672,32 @@ CREATE INDEX IF NOT EXISTS idx_ad_sync_jobs_status ON ad_sync_jobs(status);
 	}`)
 	if err != nil {
 		log.Printf("Warning: failed to insert default config template: %v", err)
+	}
+
+	// Insert default system settings
+	systemSettings := []struct {
+		key   string
+		value string
+		desc  string
+	}{
+		{"auto_registration_enabled", "true", "Allow automatic machine registration"},
+		{"deploy_token_enabled", "true", "Allow deploy token registration"},
+		{"manual_token_enabled", "true", "Allow manual token registration"},
+		{"2fa_enforcement", `"all_users"`, "2FA enforcement mode: all_users, registered_only, disabled"},
+		{"offline_cache_hours", "72", "Default offline cache duration in hours"},
+		{"max_failed_attempts", "3", "Maximum failed authentication attempts before lockout"},
+		{"lockout_duration_minutes", "30", "Account lockout duration in minutes"},
+		{"secret_expiry_days", "90", "Client secret expiry duration in days"},
+	}
+
+	for _, setting := range systemSettings {
+		_, err = DB.Exec(`
+			INSERT INTO system_settings (key, value, description) VALUES ($1, $2, $3)
+			ON CONFLICT (key) DO NOTHING
+		`, setting.key, setting.value, setting.desc)
+		if err != nil {
+			log.Printf("Warning: failed to insert system setting %s: %v", setting.key, err)
+		}
 	}
 
 	return nil
@@ -804,6 +861,779 @@ func createConfigTables() error {
 	}`)
 	if err != nil {
 		log.Printf("Warning: failed to insert default config template: %v", err)
+	}
+
+	return nil
+}
+
+// ForceRebuildDatabase completely rebuilds the database schema (use with caution!)
+func ForceRebuildDatabase() error {
+	log.Println("WARNING: Force rebuilding entire database schema...")
+	
+	// Enable UUID extension first
+	_, err := DB.Exec("CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\";")
+	if err != nil {
+		log.Printf("Warning: failed to create UUID extension: %v", err)
+	}
+	
+	// First update existing tables to match the schema
+	if err := updateExistingTables(); err != nil {
+		return fmt.Errorf("failed to update existing tables: %v", err)
+	}
+	
+	// Then call our comprehensive migration system
+	return ensureAllTablesExist()
+}
+
+// updateExistingTables adds missing columns to existing tables
+func updateExistingTables() error {
+	log.Println("Updating existing tables with missing columns...")
+
+	// Define column updates for each table
+	updates := []struct {
+		table  string
+		column string
+		definition string
+	}{
+		// Organizations table updates
+		{"organizations", "settings", "JSONB DEFAULT '{}'"},
+		
+		// Machines table updates
+		{"machines", "organization_id", "UUID REFERENCES organizations(id)"},
+		{"machines", "ip_address", "INET"},
+		{"machines", "os_version", "VARCHAR(100)"},
+		{"machines", "credential_provider_version", "VARCHAR(50)"},
+		{"machines", "client_secret_hash", "VARCHAR(255)"},
+		{"machines", "secret_expires_at", "TIMESTAMP"},
+		{"machines", "last_seen", "TIMESTAMP"},
+		{"machines", "registration_method", "VARCHAR(50) DEFAULT 'automatic'"},
+		{"machines", "settings", "JSONB DEFAULT '{}'"},
+		{"machines", "updated_at", "TIMESTAMP DEFAULT NOW()"},
+		
+		// Users table updates
+		{"users", "organization_id", "UUID REFERENCES organizations(id)"},
+		{"users", "display_name", "VARCHAR(255)"},
+		{"users", "email", "VARCHAR(255)"},
+		{"users", "user_sid", "VARCHAR(255)"},
+		{"users", "locked_until", "TIMESTAMP"},
+		{"users", "updated_at", "TIMESTAMP DEFAULT NOW()"},
+		
+		// User 2FA methods table updates
+		{"user_2fa_methods", "name", "VARCHAR(255)"},
+		{"user_2fa_methods", "secret_encrypted", "TEXT"},
+		{"user_2fa_methods", "yubikey_public_id", "VARCHAR(255)"},
+		{"user_2fa_methods", "backup_codes_encrypted", "TEXT"},
+		{"user_2fa_methods", "is_primary", "BOOLEAN DEFAULT false"},
+		{"user_2fa_methods", "last_used", "TIMESTAMP"},
+		{"user_2fa_methods", "updated_at", "TIMESTAMP DEFAULT NOW()"},
+		
+		// Auth attempts table updates
+		{"auth_attempts", "attempt_type", "VARCHAR(50) DEFAULT 'password'"},
+		{"auth_attempts", "method_used", "VARCHAR(50)"},
+		{"auth_attempts", "session_id", "VARCHAR(255)"},
+		
+		// Offline OTP cache table updates
+		{"offline_otp_cache", "machine_id", "UUID REFERENCES machines(id) ON DELETE CASCADE"},
+		{"offline_otp_cache", "otp_hash", "VARCHAR(255) DEFAULT ''"},
+		{"offline_otp_cache", "valid_until", "TIMESTAMP DEFAULT NOW()"},
+		{"offline_otp_cache", "used_at", "TIMESTAMP"},
+		
+		// Config templates table updates
+		{"config_templates", "organization_id", "UUID REFERENCES organizations(id)"},
+		{"config_templates", "description", "TEXT"},
+		{"config_templates", "config_json", "JSONB DEFAULT '{}'"},
+		{"config_templates", "is_default", "BOOLEAN DEFAULT false"},
+		{"config_templates", "updated_at", "TIMESTAMP DEFAULT NOW()"},
+		
+		// Machine configs table updates
+		{"machine_configs", "template_id", "UUID REFERENCES config_templates(id)"},
+		{"machine_configs", "config_json", "JSONB DEFAULT '{}'"},
+		{"machine_configs", "version", "INTEGER DEFAULT 1"},
+		{"machine_configs", "deployed_at", "TIMESTAMP"},
+		{"machine_configs", "is_active", "BOOLEAN DEFAULT true"},
+		
+		// Admin sessions table updates
+		{"admin_sessions", "ip_address", "INET"},
+		{"admin_sessions", "user_agent", "TEXT"},
+		
+		// System settings table updates
+		{"system_settings", "description", "TEXT"},
+		{"system_settings", "updated_at", "TIMESTAMP DEFAULT NOW()"},
+	}
+
+	// Apply each column addition
+	for _, update := range updates {
+		if err := addColumnIfNotExists(update.table, update.column, update.definition); err != nil {
+			log.Printf("Warning: failed to add column %s.%s: %v", update.table, update.column, err)
+		}
+	}
+
+	// Remove old columns that might conflict
+	if err := removeOldColumns(); err != nil {
+		log.Printf("Warning: failed to remove old columns: %v", err)
+	}
+
+	log.Println("Table schema updates completed")
+	return nil
+}
+
+// removeOldColumns removes old columns that might conflict with new schema
+func removeOldColumns() error {
+	log.Println("Removing old conflicting columns...")
+
+	// Define columns to remove
+	columnsToRemove := []struct {
+		table  string
+		column string
+	}{
+		// Remove old client_secret column if it exists (we use client_secret_hash now)
+		{"machines", "client_secret"},
+		// Remove old secret column from user_2fa_methods (we use secret_encrypted now)
+		{"user_2fa_methods", "secret"},
+		// Remove old backup_codes column from user_2fa_methods (we use backup_codes_encrypted now)
+		{"user_2fa_methods", "backup_codes"},
+		// Remove any other old columns that might conflict
+		{"offline_otp_cache", "otp_code"}, // We use otp_hash now
+		{"offline_otp_cache", "expires_at"}, // We use valid_until now
+	}
+
+	// Remove each column
+	for _, col := range columnsToRemove {
+		if err := dropColumnIfExists(col.table, col.column); err != nil {
+			log.Printf("Warning: failed to drop column %s.%s: %v", col.table, col.column, err)
+		}
+	}
+
+	return nil
+}
+
+// dropColumnIfExists drops a column from a table if it exists
+func dropColumnIfExists(tableName, columnName string) error {
+	// Check if column exists
+	var exists bool
+	err := DB.Get(&exists, `
+		SELECT EXISTS (
+			SELECT 1 FROM information_schema.columns 
+			WHERE table_name = $1 
+			AND column_name = $2
+			AND table_schema = 'public'
+		)
+	`, tableName, columnName)
+	
+	if err != nil {
+		return fmt.Errorf("failed to check column existence: %v", err)
+	}
+	
+	if exists {
+		log.Printf("Dropping old column: %s.%s", tableName, columnName)
+		_, err = DB.Exec(fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", tableName, columnName))
+		if err != nil {
+			return fmt.Errorf("failed to drop column: %v", err)
+		}
+	}
+	
+	return nil
+}
+
+// addColumnIfNotExists adds a column to a table if it doesn't already exist
+func addColumnIfNotExists(tableName, columnName, columnDefinition string) error {
+	// Check if column exists
+	var exists bool
+	err := DB.Get(&exists, `
+		SELECT EXISTS (
+			SELECT 1 FROM information_schema.columns 
+			WHERE table_name = $1 
+			AND column_name = $2
+			AND table_schema = 'public'
+		)
+	`, tableName, columnName)
+	
+	if err != nil {
+		return fmt.Errorf("failed to check column existence: %v", err)
+	}
+	
+	if !exists {
+		log.Printf("Adding missing column: %s.%s", tableName, columnName)
+		_, err = DB.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", tableName, columnName, columnDefinition))
+		if err != nil {
+			return fmt.Errorf("failed to add column: %v", err)
+		}
+	}
+	
+	return nil
+}
+
+// ensureAllTablesExist checks for each table individually and creates any that are missing
+func ensureAllTablesExist() error {
+	log.Println("Checking database schema completeness...")
+
+	// Define all required tables and their creation functions
+	tables := map[string]func() error{
+		"organizations":               createOrganizationsTable,
+		"admin_users":                createAdminUsersTable,
+		"admin_sessions":             createAdminSessionsTable,
+		"machines":                   createMachinesTable,
+		"users":                      createUsersTable,
+		"user_2fa_methods":           createUser2FAMethodsTable,
+		"auth_attempts":              createAuthAttemptsTable,
+		"offline_otp_cache":          createOfflineOTPCacheTable,
+		"deploy_tokens":              createDeployTokensTable,
+		"manual_tokens":              createManualTokensTable,
+		"config_templates":           createConfigTemplatesTable,
+		"machine_configs":            createMachineConfigsTable,
+		"system_settings":            createSystemSettingsTable,
+		"ad_sync_jobs":              createADSyncJobsTable,
+		"ad_sync_config":            createADSyncConfigTable,
+	}
+
+	// Check each table and create if missing
+	for tableName, createFunc := range tables {
+		exists, err := tableExists(tableName)
+		if err != nil {
+			return fmt.Errorf("failed to check if table %s exists: %v", tableName, err)
+		}
+		
+		if !exists {
+			log.Printf("Creating missing table: %s", tableName)
+			if err := createFunc(); err != nil {
+				return fmt.Errorf("failed to create table %s: %v", tableName, err)
+			}
+			log.Printf("Successfully created table: %s", tableName)
+		} else {
+			log.Printf("Table already exists: %s", tableName)
+		}
+	}
+
+	// Create indexes
+	if err := createIndexes(); err != nil {
+		return fmt.Errorf("failed to create indexes: %v", err)
+	}
+
+	// Insert default data
+	if err := insertDefaultData(); err != nil {
+		return fmt.Errorf("failed to insert default data: %v", err)
+	}
+
+	// Ensure default organization exists (critical for machine registration)
+	if err := ensureDefaultOrganizationExists(); err != nil {
+		return fmt.Errorf("failed to ensure default organization exists: %v", err)
+	}
+
+	log.Println("Database schema check completed successfully")
+	return nil
+}
+
+// tableExists checks if a specific table exists in the database
+func tableExists(tableName string) (bool, error) {
+	var exists bool
+	err := DB.Get(&exists, `
+		SELECT EXISTS (
+			SELECT 1 FROM information_schema.tables 
+			WHERE table_name = $1
+			AND table_schema = 'public'
+		)
+	`, tableName)
+	return exists, err
+}
+
+// Individual table creation functions
+
+func createOrganizationsTable() error {
+	// Ensure UUID extension exists
+	_, err := DB.Exec("CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\";")
+	if err != nil {
+		log.Printf("Warning: failed to create UUID extension: %v", err)
+	}
+	
+	_, err = DB.Exec(`
+		CREATE TABLE IF NOT EXISTS organizations (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			name VARCHAR(255) NOT NULL,
+			domain VARCHAR(255) UNIQUE,
+			settings JSONB DEFAULT '{}',
+			created_at TIMESTAMP DEFAULT NOW(),
+			updated_at TIMESTAMP DEFAULT NOW()
+		);
+	`)
+	return err
+}
+
+func createAdminUsersTable() error {
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS admin_users (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			username VARCHAR(255) UNIQUE NOT NULL,
+			email VARCHAR(255) UNIQUE NOT NULL,
+			password_hash VARCHAR(255) NOT NULL,
+			role VARCHAR(50) DEFAULT 'operator',
+			is_enabled BOOLEAN DEFAULT true,
+			last_login TIMESTAMP,
+			created_at TIMESTAMP DEFAULT NOW(),
+			updated_at TIMESTAMP DEFAULT NOW()
+		);
+	`)
+	return err
+}
+
+func createAdminSessionsTable() error {
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS admin_sessions (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			admin_id UUID REFERENCES admin_users(id) ON DELETE CASCADE,
+			token_hash VARCHAR(255) UNIQUE NOT NULL,
+			expires_at TIMESTAMP NOT NULL,
+			created_at TIMESTAMP DEFAULT NOW(),
+			ip_address INET,
+			user_agent TEXT
+		);
+	`)
+	return err
+}
+
+func createMachinesTable() error {
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS machines (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			organization_id UUID REFERENCES organizations(id),
+			machine_guid VARCHAR(255) UNIQUE NOT NULL,
+			hostname VARCHAR(255) NOT NULL,
+			ip_address INET,
+			os_version VARCHAR(100),
+			credential_provider_version VARCHAR(50),
+			client_secret_hash VARCHAR(255),
+			secret_expires_at TIMESTAMP,
+			last_seen TIMESTAMP,
+			is_enabled BOOLEAN DEFAULT true,
+			registration_method VARCHAR(50) DEFAULT 'automatic',
+			settings JSONB DEFAULT '{}',
+			created_at TIMESTAMP DEFAULT NOW(),
+			updated_at TIMESTAMP DEFAULT NOW()
+		);
+	`)
+	return err
+}
+
+func createUsersTable() error {
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS users (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			organization_id UUID REFERENCES organizations(id),
+			username VARCHAR(255) NOT NULL,
+			domain VARCHAR(255),
+			display_name VARCHAR(255),
+			email VARCHAR(255),
+			user_sid VARCHAR(255),
+			is_enabled BOOLEAN DEFAULT true,
+			require_2fa BOOLEAN DEFAULT true,
+			locked_until TIMESTAMP,
+			created_at TIMESTAMP DEFAULT NOW(),
+			updated_at TIMESTAMP DEFAULT NOW(),
+			UNIQUE(username, COALESCE(domain, ''))
+		);
+	`)
+	return err
+}
+
+func createUser2FAMethodsTable() error {
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS user_2fa_methods (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+			method_type VARCHAR(50) NOT NULL,
+			name VARCHAR(255),
+			secret_encrypted TEXT,
+			yubikey_public_id VARCHAR(255),
+			backup_codes_encrypted TEXT,
+			is_primary BOOLEAN DEFAULT false,
+			is_enabled BOOLEAN DEFAULT true,
+			last_used TIMESTAMP,
+			created_at TIMESTAMP DEFAULT NOW(),
+			updated_at TIMESTAMP DEFAULT NOW()
+		);
+	`)
+	return err
+}
+
+func createAuthAttemptsTable() error {
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS auth_attempts (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			user_id UUID REFERENCES users(id),
+			machine_id UUID REFERENCES machines(id),
+			attempt_type VARCHAR(50) NOT NULL,
+			method_used VARCHAR(50),
+			success BOOLEAN NOT NULL,
+			failure_reason VARCHAR(255),
+			ip_address INET,
+			user_agent TEXT,
+			session_id VARCHAR(255),
+			timestamp TIMESTAMP DEFAULT NOW()
+		);
+	`)
+	return err
+}
+
+func createOfflineOTPCacheTable() error {
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS offline_otp_cache (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+			machine_id UUID REFERENCES machines(id) ON DELETE CASCADE,
+			otp_hash VARCHAR(255) NOT NULL,
+			valid_until TIMESTAMP NOT NULL,
+			used_at TIMESTAMP,
+			created_at TIMESTAMP DEFAULT NOW(),
+			UNIQUE(user_id, machine_id, otp_hash)
+		);
+	`)
+	return err
+}
+
+func createDeployTokensTable() error {
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS deploy_tokens (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			token_hash VARCHAR(255) UNIQUE NOT NULL,
+			name VARCHAR(255) NOT NULL,
+			max_uses INTEGER,
+			used_count INTEGER DEFAULT 0,
+			expires_at TIMESTAMP,
+			is_enabled BOOLEAN DEFAULT true,
+			created_by VARCHAR(255),
+			created_at TIMESTAMP DEFAULT NOW()
+		);
+	`)
+	return err
+}
+
+func createManualTokensTable() error {
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS manual_tokens (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			token_hash VARCHAR(255) UNIQUE NOT NULL,
+			machine_guid VARCHAR(255) NOT NULL,
+			expires_at TIMESTAMP,
+			is_used BOOLEAN DEFAULT false,
+			used_at TIMESTAMP,
+			created_by VARCHAR(255),
+			created_at TIMESTAMP DEFAULT NOW()
+		);
+	`)
+	return err
+}
+
+func createConfigTemplatesTable() error {
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS config_templates (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			organization_id UUID REFERENCES organizations(id),
+			name VARCHAR(255) NOT NULL,
+			description TEXT,
+			config_json JSONB NOT NULL,
+			is_default BOOLEAN DEFAULT false,
+			created_at TIMESTAMP DEFAULT NOW(),
+			updated_at TIMESTAMP DEFAULT NOW()
+		);
+	`)
+	return err
+}
+
+func createMachineConfigsTable() error {
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS machine_configs (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			machine_id UUID REFERENCES machines(id) ON DELETE CASCADE,
+			template_id UUID REFERENCES config_templates(id),
+			config_json JSONB NOT NULL,
+			version INTEGER DEFAULT 1,
+			deployed_at TIMESTAMP,
+			is_active BOOLEAN DEFAULT true,
+			created_at TIMESTAMP DEFAULT NOW()
+		);
+	`)
+	return err
+}
+
+func createADSyncJobsTable() error {
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS ad_sync_jobs (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			sync_mode VARCHAR(50) NOT NULL,
+			status VARCHAR(50) NOT NULL DEFAULT 'running',
+			started_at TIMESTAMP DEFAULT NOW(),
+			completed_at TIMESTAMP,
+			duration_seconds INTEGER,
+			users_found INTEGER DEFAULT 0,
+			users_created INTEGER DEFAULT 0,
+			users_updated INTEGER DEFAULT 0,
+			errors_count INTEGER DEFAULT 0,
+			error_details TEXT[],
+			config_snapshot JSONB,
+			created_at TIMESTAMP DEFAULT NOW()
+		);
+	`)
+	return err
+}
+
+func createADSyncConfigTable() error {
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS ad_sync_config (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			config_name VARCHAR(100) UNIQUE NOT NULL DEFAULT 'default',
+			config_data JSONB NOT NULL,
+			is_active BOOLEAN DEFAULT true,
+			created_by VARCHAR(255),
+			created_at TIMESTAMP DEFAULT NOW(),
+			updated_at TIMESTAMP DEFAULT NOW()
+		);
+	`)
+	return err
+}
+
+// createIndexes creates all necessary indexes
+func createIndexes() error {
+	indexes := []string{
+		"CREATE INDEX IF NOT EXISTS idx_auth_attempts_timestamp ON auth_attempts (timestamp);",
+		"CREATE INDEX IF NOT EXISTS idx_auth_attempts_user_machine ON auth_attempts (user_id, machine_id);",
+		"CREATE INDEX IF NOT EXISTS idx_machines_organization ON machines (organization_id);",
+		"CREATE INDEX IF NOT EXISTS idx_machines_guid ON machines (machine_guid);",
+		"CREATE INDEX IF NOT EXISTS idx_users_organization ON users (organization_id);",
+		"CREATE INDEX IF NOT EXISTS idx_users_username_domain ON users (username, domain);",
+		"CREATE INDEX IF NOT EXISTS idx_offline_cache_user_machine ON offline_otp_cache (user_id, machine_id);",
+		"CREATE INDEX IF NOT EXISTS idx_offline_cache_valid_until ON offline_otp_cache (valid_until);",
+		"CREATE INDEX IF NOT EXISTS idx_2fa_methods_user ON user_2fa_methods (user_id);",
+		"CREATE INDEX IF NOT EXISTS idx_deploy_tokens_hash ON deploy_tokens (token_hash);",
+		"CREATE INDEX IF NOT EXISTS idx_manual_tokens_hash ON manual_tokens (token_hash);",
+		"CREATE INDEX IF NOT EXISTS idx_manual_tokens_machine ON manual_tokens (machine_guid);",
+		"CREATE INDEX IF NOT EXISTS idx_admin_users_username ON admin_users (username);",
+		"CREATE INDEX IF NOT EXISTS idx_admin_sessions_admin_id ON admin_sessions (admin_id);",
+		"CREATE INDEX IF NOT EXISTS idx_admin_sessions_token_hash ON admin_sessions (token_hash);",
+		"CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires_at ON admin_sessions (expires_at);",
+		"CREATE INDEX IF NOT EXISTS idx_ad_sync_jobs_started_at ON ad_sync_jobs(started_at DESC);",
+		"CREATE INDEX IF NOT EXISTS idx_ad_sync_jobs_status ON ad_sync_jobs(status);",
+	}
+
+	for _, indexSQL := range indexes {
+		if _, err := DB.Exec(indexSQL); err != nil {
+			log.Printf("Warning: failed to create index: %v", err)
+		}
+	}
+
+	return nil
+}
+
+// insertDefaultData inserts default data into tables that need it
+func insertDefaultData() error {
+	// Ensure UUID extension is available
+	_, err := DB.Exec("CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\";")
+	if err != nil {
+		log.Printf("Warning: failed to create UUID extension: %v", err)
+	}
+
+	// Insert default organization
+	_, err = DB.Exec(`
+		INSERT INTO organizations (id, name, domain, settings) 
+		VALUES (
+			uuid_generate_v4(),
+			'Default Organization',
+			'default.local',
+			'{"auto_registration_enabled": true, "2fa_enforcement": "all_users", "offline_cache_hours": 72}'
+		)
+		ON CONFLICT (domain) DO NOTHING
+	`)
+	if err != nil {
+		log.Printf("Warning: failed to insert default organization: %v", err)
+	} else {
+		log.Println("Default organization created successfully")
+	}
+
+	// Insert default admin user (username: admin, password: admin123 - CHANGE THIS!)
+	_, err = DB.Exec(`
+		INSERT INTO admin_users (id, username, email, password_hash, role, is_enabled, created_at, updated_at)
+		VALUES (
+			uuid_generate_v4(),
+			'admin',
+			'admin@localhost',
+			'$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi',
+			'super_admin',
+			true,
+			NOW(),
+			NOW()
+		)
+		ON CONFLICT (username) DO NOTHING
+	`)
+	if err != nil {
+		log.Printf("Warning: failed to insert default admin user: %v", err)
+	} else {
+		log.Println("Default admin user ensured (username: admin, password: admin123)")
+	}
+
+	// Insert default system settings (already implemented in createSystemSettingsTable)
+
+	// Insert default AD sync config
+	_, err = DB.Exec(`
+		INSERT INTO ad_sync_config (config_name, config_data, is_active) VALUES (
+			'default',
+			$1,
+			true
+		) ON CONFLICT (config_name) DO NOTHING
+	`, `{
+		"enabled": false,
+		"sync_mode": "ldap",
+		"schedule": "0 */6 * * *",
+		"ldap_server": "",
+		"ldap_port": 389,
+		"ldap_base_dn": "",
+		"ldap_bind_user": "",
+		"ldap_bind_pass": "",
+		"ldap_filter": "(&(objectClass=user)(!(objectClass=computer))(!(userAccountControl:1.2.840.113556.1.4.803:=2)))",
+		"ldap_tls_skip_verify": false,
+		"entra_tenant_id": "",
+		"entra_client_id": "",
+		"entra_client_secret": "",
+		"entra_filter": "",
+		"entra_group_id": "",
+		"entra_group_name": "",
+		"attribute_map": {
+			"username": "sAMAccountName",
+			"domain": "",
+			"display_name": "displayName",
+			"email": "mail",
+			"user_sid": "objectSid",
+			"department": "department",
+			"title": "title"
+		}
+	}`)
+	if err != nil {
+		log.Printf("Warning: failed to insert default AD sync config: %v", err)
+	}
+
+	// Insert default config template
+	_, err = DB.Exec(`
+		INSERT INTO config_templates (organization_id, name, description, config_json, is_default)
+		SELECT 
+			id,
+			'Default Configuration',
+			'Default configuration template for all machines',
+			'{
+				"server": {
+					"endpoint": "https://localhost:8443/api/v1",
+					"timeout_seconds": 30,
+					"retry_attempts": 3,
+					"tls_verify": true,
+					"port": 8443,
+					"protocol": "https"
+				},
+				"2fa": {
+					"enabled": true,
+					"enforcement_mode": "all_users",
+					"require_for_rdp": true
+				},
+				"offline": {
+					"enabled": true,
+					"cache_duration_hours": 72,
+					"max_cached_codes": 50
+				},
+				"logging": {
+					"level": "info",
+					"local_file": "C:\\ProgramData\\YourCompany\\2FA\\logs\\credprov.log",
+					"send_to_server": true,
+					"buffer_size": 100
+				}
+			}',
+			true
+		FROM organizations 
+		WHERE domain = 'default.local'
+		LIMIT 1
+		ON CONFLICT DO NOTHING
+	`)
+	if err != nil {
+		log.Printf("Warning: failed to insert default config template: %v", err)
+	}
+
+	return nil
+}
+
+// ensureDefaultOrganizationExists specifically ensures the default organization exists
+func ensureDefaultOrganizationExists() error {
+	// Check if default organization exists
+	var count int
+	err := DB.Get(&count, "SELECT COUNT(*) FROM organizations WHERE domain = 'default.local'")
+	if err != nil {
+		return fmt.Errorf("failed to check for default organization: %v", err)
+	}
+	
+	if count == 0 {
+		log.Println("Default organization missing, creating it now...")
+		
+		// Ensure UUID extension is available
+		_, err := DB.Exec("CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\";")
+		if err != nil {
+			log.Printf("Warning: failed to create UUID extension: %v", err)
+		}
+		
+		// Insert default organization
+		_, err = DB.Exec(`
+			INSERT INTO organizations (id, name, domain, settings) 
+			VALUES (
+				uuid_generate_v4(),
+				'Default Organization',
+				'default.local',
+				'{"auto_registration_enabled": true, "2fa_enforcement": "all_users", "offline_cache_hours": 72}'
+			)
+		`)
+		if err != nil {
+			return fmt.Errorf("failed to create default organization: %v", err)
+		}
+		
+		log.Println("Default organization created successfully")
+	} else {
+		log.Println("Default organization already exists")
+	}
+	
+	return nil
+}
+
+// createSystemSettingsTable creates just the system_settings table with default values
+func createSystemSettingsTable() error {
+	// Create the table
+	_, err := DB.Exec(`
+		CREATE TABLE IF NOT EXISTS system_settings (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			key VARCHAR(255) UNIQUE NOT NULL,
+			value JSONB NOT NULL,
+			description TEXT,
+			updated_at TIMESTAMP DEFAULT NOW()
+		);
+	`)
+	if err != nil {
+		return fmt.Errorf("failed to create system_settings table: %v", err)
+	}
+
+	// Insert default system settings
+	systemSettings := []struct {
+		key   string
+		value string
+		desc  string
+	}{
+		{"auto_registration_enabled", "true", "Allow automatic machine registration"},
+		{"deploy_token_enabled", "true", "Allow deploy token registration"},
+		{"manual_token_enabled", "true", "Allow manual token registration"},
+		{"2fa_enforcement", `"all_users"`, "2FA enforcement mode: all_users, registered_only, disabled"},
+		{"offline_cache_hours", "72", "Default offline cache duration in hours"},
+		{"max_failed_attempts", "3", "Maximum failed authentication attempts before lockout"},
+		{"lockout_duration_minutes", "30", "Account lockout duration in minutes"},
+		{"secret_expiry_days", "90", "Client secret expiry duration in days"},
+	}
+
+	for _, setting := range systemSettings {
+		_, err = DB.Exec(`
+			INSERT INTO system_settings (key, value, description) VALUES ($1, $2, $3)
+			ON CONFLICT (key) DO NOTHING
+		`, setting.key, setting.value, setting.desc)
+		if err != nil {
+			log.Printf("Warning: failed to insert system setting %s: %v", setting.key, err)
+		}
 	}
 
 	return nil

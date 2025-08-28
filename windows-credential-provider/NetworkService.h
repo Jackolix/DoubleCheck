@@ -179,6 +179,7 @@ private:
     
     // Utility methods
     std::wstring UrlEncode(const std::wstring& value);
+    std::wstring EscapeJsonString(const std::wstring& str);
     std::wstring GetMachineGuid();
     void LogNetworkRequest(const std::wstring& method, const std::wstring& path, const std::wstring& status);
 

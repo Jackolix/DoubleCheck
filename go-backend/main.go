@@ -23,6 +23,30 @@ import (
 )
 
 func main() {
+	// Check for command line arguments
+	if len(os.Args) > 1 && os.Args[1] == "--rebuild-db" {
+		log.Println("Force rebuilding database schema...")
+		
+		// Load environment variables
+		if err := godotenv.Load(); err != nil {
+			log.Println("No .env file found, using environment variables")
+		}
+		
+		// Initialize database connection only (no migrations)
+		if err := database.InitDatabaseWithoutMigrations(); err != nil {
+			log.Fatalf("Failed to initialize database: %v", err)
+		}
+		defer database.CloseDatabase()
+		
+		// Force rebuild
+		if err := database.ForceRebuildDatabase(); err != nil {
+			log.Fatalf("Failed to rebuild database: %v", err)
+		}
+		
+		log.Println("Database rebuild completed successfully!")
+		return
+	}
+
 	// Load environment variables
 	if err := godotenv.Load(); err != nil {
 		log.Println("No .env file found, using environment variables")
@@ -427,18 +451,31 @@ func handleUserStatus(authService *services.AuthService) http.HandlerFunc {
 
 func handleSetupTOTP(authService *services.AuthService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		log.Printf("handleSetupTOTP: Handler called")
+		
+		machine := r.Context().Value("machine").(*models.Machine)
+		log.Printf("handleSetupTOTP: Machine context retrieved: %s", machine.MachineGUID)
+
 		var req struct {
 			Username   string `json:"username"`
 			Domain     string `json:"domain"`
 			DeviceName string `json:"device_name"`
 		}
 
+		log.Printf("handleSetupTOTP: About to decode JSON request body")
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			log.Printf("handleSetupTOTP: JSON decode error: %v", err)
 			http.Error(w, "Invalid JSON", http.StatusBadRequest)
 			return
 		}
+		
+		log.Printf("handleSetupTOTP: JSON decoded successfully: username='%s', domain='%s', device_name='%s'", req.Username, req.Domain, req.DeviceName)
 
-		log.Printf("TOTP setup request for %s@%s with device %s", req.Username, req.Domain, req.DeviceName)
+		if req.Domain != "" {
+			log.Printf("TOTP setup request for %s@%s with device %s from machine %s", req.Username, req.Domain, req.DeviceName, machine.MachineGUID)
+		} else {
+			log.Printf("TOTP setup request for %s with device %s from machine %s", req.Username, req.DeviceName, machine.MachineGUID)
+		}
 
 		response, err := authService.SetupTOTP(req.Username, req.Domain, req.DeviceName)
 		if err != nil {
@@ -458,6 +495,8 @@ func handleSetupTOTP(authService *services.AuthService) http.HandlerFunc {
 
 func handleVerifyTOTPSetup(authService *services.AuthService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		machine := r.Context().Value("machine").(*models.Machine)
+
 		var req struct {
 			SetupToken       string `json:"setup_token"`
 			VerificationCode string `json:"verification_code"`
@@ -469,7 +508,7 @@ func handleVerifyTOTPSetup(authService *services.AuthService) http.HandlerFunc {
 			return
 		}
 
-		log.Printf("TOTP verification for method %s with code %s", req.MethodID, req.VerificationCode)
+		log.Printf("TOTP verification for method %s with code %s from machine %s", req.MethodID, req.VerificationCode, machine.MachineGUID)
 
 		response, err := authService.VerifyTOTPSetup(req.SetupToken, req.VerificationCode, req.MethodID)
 		if err != nil {
@@ -833,7 +872,7 @@ func authMiddleware(machineService *services.MachineService) mux.MiddlewareFunc 
 			}
 
 			// Check if this is a client/machine authentication endpoint
-			if strings.HasPrefix(r.URL.Path, "/client/") || r.URL.Path == "/machines/config" || r.URL.Path == "/machines/heartbeat" || r.URL.Path == "/machines/logs" {
+			if strings.HasPrefix(r.URL.Path, "/client/") || strings.HasPrefix(r.URL.Path, "/auth/") || r.URL.Path == "/machines/config" || r.URL.Path == "/machines/heartbeat" || r.URL.Path == "/machines/logs" {
 				// Machine authentication required
 				authHeader := r.Header.Get("Authorization")
 				if authHeader == "" {

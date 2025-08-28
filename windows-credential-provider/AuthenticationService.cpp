@@ -448,6 +448,13 @@ bool AuthenticationService::ParseTOTPSetupResponse(const std::string& response, 
         result.methodId = j.value("method_id", "");
         result.secret = j.value("secret", "");
         result.qrCodeData = j.value("qr_code_image", "");
+        
+        // Debug log to see what we got
+        if (result.qrCodeData.empty()) {
+            OutputDebugStringA("[2FA-DEBUG] qr_code_image field is empty in JSON response\n");
+        } else {
+            OutputDebugStringA(("[2FA-DEBUG] qr_code_image field length: " + std::to_string(result.qrCodeData.length()) + "\n").c_str());
+        }
         result.qrCodeUri = j.value("qr_code_uri", "");
         result.setupToken = j.value("setup_token", "");
         result.errorCode = j.value("error", "");

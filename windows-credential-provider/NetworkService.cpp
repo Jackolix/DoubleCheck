@@ -188,8 +188,11 @@ bool NetworkService::SendHeartbeat(const std::wstring& machineGuid, const std::w
         return false;
     }
 
-    std::wstring jsonRequest = L"{\"machine_guid\":\"" + machineGuid + 
-                              L"\",\"status\":\"" + status + L"\"}";
+    std::wstring escapedMachineGuid = EscapeJsonString(machineGuid);
+    std::wstring escapedStatus = EscapeJsonString(status);
+    
+    std::wstring jsonRequest = L"{\"machine_guid\":\"" + escapedMachineGuid + 
+                              L"\",\"status\":\"" + escapedStatus + L"\"}";
     std::wstring jsonResponse;
     
     std::wstring path = serverPath_ + L"/machines/heartbeat";
@@ -222,6 +225,36 @@ bool NetworkService::CheckUserStatus(const UserStatusRequest& request, UserStatu
     }
 }
 
+// Helper function to escape JSON strings
+std::wstring NetworkService::EscapeJsonString(const std::wstring& str) {
+    std::wstring escaped;
+    escaped.reserve(str.length() * 2); // Reserve space to avoid frequent reallocations
+    
+    for (wchar_t c : str) {
+        switch (c) {
+            case L'"':  escaped += L"\\\""; break;
+            case L'\\': escaped += L"\\\\"; break;
+            case L'/':  escaped += L"\\/"; break;
+            case L'\b': escaped += L"\\b"; break;
+            case L'\f': escaped += L"\\f"; break;
+            case L'\n': escaped += L"\\n"; break;
+            case L'\r': escaped += L"\\r"; break;
+            case L'\t': escaped += L"\\t"; break;
+            default:
+                if (c < L'\x20') {
+                    // Control characters - escape as unicode
+                    wchar_t buffer[8];
+                    swprintf_s(buffer, L"\\u%04X", (unsigned int)c);
+                    escaped += buffer;
+                } else {
+                    escaped += c;
+                }
+                break;
+        }
+    }
+    return escaped;
+}
+
 bool NetworkService::RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRegistrationResponse& response) {
     OutputDebugStringW(L"[2FA-DEBUG] NetworkService::RegisterTOTP\n");
     
@@ -231,9 +264,14 @@ bool NetworkService::RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRe
         return false;
     }
 
-    std::wstring jsonRequest = L"{\"username\":\"" + request.username + 
-                              L"\",\"domain\":\"" + request.domain + 
-                              L"\",\"device_name\":\"" + request.device_name + L"\"}";
+    // Properly escape JSON strings
+    std::wstring escapedUsername = EscapeJsonString(request.username);
+    std::wstring escapedDomain = EscapeJsonString(request.domain);
+    std::wstring escapedDeviceName = EscapeJsonString(request.device_name);
+    
+    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername + 
+                              L"\",\"domain\":\"" + escapedDomain + 
+                              L"\",\"device_name\":\"" + escapedDeviceName + L"\"}";
     std::wstring jsonResponse;
     
     // Debug: Log the exact JSON being sent
@@ -258,11 +296,18 @@ bool NetworkService::VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegi
         return false;
     }
 
-    std::wstring jsonRequest = L"{\"username\":\"" + request.username + 
-                              L"\",\"domain\":\"" + request.domain + 
-                              L"\",\"otp_code\":\"" + request.otp_code + 
-                              L"\",\"setup_token\":\"" + request.setup_token + 
-                              L"\",\"method_id\":\"" + request.method_id + L"\"}";
+    // Properly escape JSON strings
+    std::wstring escapedUsername = EscapeJsonString(request.username);
+    std::wstring escapedDomain = EscapeJsonString(request.domain);
+    std::wstring escapedOtpCode = EscapeJsonString(request.otp_code);
+    std::wstring escapedSetupToken = EscapeJsonString(request.setup_token);
+    std::wstring escapedMethodId = EscapeJsonString(request.method_id);
+    
+    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername + 
+                              L"\",\"domain\":\"" + escapedDomain + 
+                              L"\",\"otp_code\":\"" + escapedOtpCode + 
+                              L"\",\"setup_token\":\"" + escapedSetupToken + 
+                              L"\",\"method_id\":\"" + escapedMethodId + L"\"}";
     std::wstring jsonResponse;
     
     std::wstring path = serverPath_ + L"/auth/user/verify-totp-setup";
@@ -404,24 +449,40 @@ bool NetworkService::SendHttpRequest(const std::wstring& path, const std::wstrin
             
             LogNetworkRequest(L"POST", path, std::to_wstring(statusCode));
 
-            // Read response data
+            // Read response data - handle large responses by reading in chunks
+            std::string responseData;
             DWORD bytesAvailable = 0;
-            if (WinHttpQueryDataAvailable(hRequest, &bytesAvailable) && bytesAvailable > 0) {
-                std::unique_ptr<char[]> buffer(new char[bytesAvailable + 1]);
-                DWORD bytesRead = 0;
-                
-                if (WinHttpReadData(hRequest, buffer.get(), bytesAvailable, &bytesRead)) {
-                    buffer[bytesRead] = '\0';
-                    
-                    // Convert response from UTF-8 to wide string
-                    int wideLength = MultiByteToWideChar(CP_UTF8, 0, buffer.get(), bytesRead, nullptr, 0);
-                    std::unique_ptr<wchar_t[]> wideBuffer(new wchar_t[wideLength + 1]);
-                    MultiByteToWideChar(CP_UTF8, 0, buffer.get(), bytesRead, wideBuffer.get(), wideLength);
-                    wideBuffer[wideLength] = L'\0';
-                    
-                    response = wideBuffer.get();
-                    success = (statusCode == 200);
+            
+            do {
+                if (!WinHttpQueryDataAvailable(hRequest, &bytesAvailable)) {
+                    break;
                 }
+                
+                if (bytesAvailable > 0) {
+                    std::unique_ptr<char[]> buffer(new char[bytesAvailable + 1]);
+                    DWORD bytesRead = 0;
+                    
+                    if (WinHttpReadData(hRequest, buffer.get(), bytesAvailable, &bytesRead)) {
+                        buffer[bytesRead] = '\0';
+                        responseData.append(buffer.get(), bytesRead);
+                        OutputDebugStringW((L"[2FA-DEBUG] Read " + std::to_wstring(bytesRead) + L" bytes, total: " + std::to_wstring(responseData.length()) + L"\n").c_str());
+                    } else {
+                        break;
+                    }
+                }
+            } while (bytesAvailable > 0);
+            
+            if (!responseData.empty()) {
+                // Convert response from UTF-8 to wide string
+                int wideLength = MultiByteToWideChar(CP_UTF8, 0, responseData.c_str(), -1, nullptr, 0);
+                std::unique_ptr<wchar_t[]> wideBuffer(new wchar_t[wideLength + 1]);
+                MultiByteToWideChar(CP_UTF8, 0, responseData.c_str(), -1, wideBuffer.get(), wideLength);
+                wideBuffer[wideLength] = L'\0';
+                
+                response = wideBuffer.get();
+                success = (statusCode == 200);
+                
+                OutputDebugStringW((L"[2FA-DEBUG] Full response length: " + std::to_wstring(response.length()) + L"\n").c_str());
             }
         }
     }
@@ -440,12 +501,12 @@ bool NetworkService::SendHttpRequest(const std::wstring& path, const std::wstrin
 std::wstring NetworkService::CreateJsonFromAuthRequest(const AuthRequest& request) {
     std::wostringstream json;
     json << L"{"
-         << L"\"machine_guid\":\"" << request.machine_guid << L"\","
-         << L"\"username\":\"" << request.username << L"\","
-         << L"\"domain\":\"" << request.domain << L"\","
-         << L"\"otp_code\":\"" << request.otp_code << L"\","
-         << L"\"method_type\":\"" << request.method_type << L"\","
-         << L"\"session_id\":\"" << request.session_id << L"\""
+         << L"\"machine_guid\":\"" << EscapeJsonString(request.machine_guid) << L"\","
+         << L"\"username\":\"" << EscapeJsonString(request.username) << L"\","
+         << L"\"domain\":\"" << EscapeJsonString(request.domain) << L"\","
+         << L"\"otp_code\":\"" << EscapeJsonString(request.otp_code) << L"\","
+         << L"\"method_type\":\"" << EscapeJsonString(request.method_type) << L"\","
+         << L"\"session_id\":\"" << EscapeJsonString(request.session_id) << L"\""
          << L"}";
     return json.str();
 }
@@ -453,11 +514,11 @@ std::wstring NetworkService::CreateJsonFromAuthRequest(const AuthRequest& reques
 std::wstring NetworkService::CreateJsonFromMachineRequest(const MachineRegistrationRequest& request) {
     std::wostringstream json;
     json << L"{"
-         << L"\"machine_guid\":\"" << request.machine_guid << L"\","
-         << L"\"hostname\":\"" << request.hostname << L"\","
-         << L"\"ip_address\":\"" << request.ip_address << L"\","
-         << L"\"os_version\":\"" << request.os_version << L"\","
-         << L"\"credential_provider_version\":\"" << request.credential_provider_version << L"\""
+         << L"\"machine_guid\":\"" << EscapeJsonString(request.machine_guid) << L"\","
+         << L"\"hostname\":\"" << EscapeJsonString(request.hostname) << L"\","
+         << L"\"ip_address\":\"" << EscapeJsonString(request.ip_address) << L"\","
+         << L"\"os_version\":\"" << EscapeJsonString(request.os_version) << L"\","
+         << L"\"credential_provider_version\":\"" << EscapeJsonString(request.credential_provider_version) << L"\""
          << L"}";
     return json.str();
 }
@@ -470,9 +531,9 @@ std::wstring NetworkService::CreateJsonFromUserStatusRequest(const UserStatusReq
     
     std::wostringstream json;
     json << L"{"
-         << L"\"machine_guid\":\"" << request.machine_guid << L"\","
-         << L"\"username\":\"" << request.username << L"\","
-         << L"\"domain\":\"" << request.domain << L"\""
+         << L"\"machine_guid\":\"" << EscapeJsonString(request.machine_guid) << L"\","
+         << L"\"username\":\"" << EscapeJsonString(request.username) << L"\","
+         << L"\"domain\":\"" << EscapeJsonString(request.domain) << L"\""
          << L"}";
          
     std::wstring jsonStr = json.str();
@@ -596,13 +657,16 @@ bool NetworkService::ParseTOTPResponse(const std::wstring& jsonResponse, TOTPReg
         }
         
         // Extract QR code data if present
-        size_t qrStart = jsonResponse.find(L"\"qr_code_data\":\"");
+        size_t qrStart = jsonResponse.find(L"\"qr_code_image\":\"");
         if (qrStart != std::wstring::npos) {
-            qrStart += 16; // Length of "\"qr_code_data\":\""
+            qrStart += 17; // Length of "\"qr_code_image\":\""
             size_t qrEnd = jsonResponse.find(L"\"", qrStart);
             if (qrEnd != std::wstring::npos) {
                 response.qr_code_data = jsonResponse.substr(qrStart, qrEnd - qrStart);
+                OutputDebugStringW((L"[2FA-DEBUG] Extracted QR code data length: " + std::to_wstring(response.qr_code_data.length()) + L"\n").c_str());
             }
+        } else {
+            OutputDebugStringW(L"[2FA-DEBUG] qr_code_image field not found in response\n");
         }
         
         // Extract secret if present
@@ -890,8 +954,15 @@ HBITMAP NetworkService::CreateQRCodeBitmap(const std::wstring& base64Data) {
     OutputDebugStringW(L"[2FA-DEBUG] NetworkService::CreateQRCodeBitmap\n");
     
     if (base64Data.empty()) {
+        OutputDebugStringW(L"[2FA-DEBUG] base64Data is empty!\n");
         return nullptr;
     }
+    
+    std::wstring preview = base64Data;
+    if (preview.length() > 100) {
+        preview = preview.substr(0, 100);
+    }
+    OutputDebugStringW((L"[2FA-DEBUG] base64Data length: " + std::to_wstring(base64Data.length()) + L", preview: " + preview + L"\n").c_str());
 
     try {
         // Extract base64 data after "data:image/png;base64,"
