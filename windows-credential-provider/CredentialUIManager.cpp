@@ -7,6 +7,9 @@
 #include "resource.h"
 #include "dll.h"
 #include <commctrl.h>
+#include <lm.h>
+
+#pragma comment(lib, "netapi32.lib")
 
 CredentialUIManager& CredentialUIManager::GetInstance()
 {
@@ -508,7 +511,7 @@ INT_PTR CALLBACK CredentialUIManager::QRRegistrationDialogProc(HWND hDlg, UINT m
                     return TRUE;
                 }
 
-                // Verify TOTP code with server - need to get setupToken and methodID from dialog data
+                // Verify TOTP code with server - get setupToken and methodID from response data
                 pDialogData = (decltype(pDialogData))GetWindowLongPtr(hDlg, DWLP_USER);
                 
                 TOTPVerificationRequest verifyRequest;
@@ -516,21 +519,15 @@ INT_PTR CALLBACK CredentialUIManager::QRRegistrationDialogProc(HWND hDlg, UINT m
                 verifyRequest.domain = pDialogData->domain;
                 verifyRequest.otp_code = szCode;
                 
-                // Try to get setup_token and method_id from the extended dialog data
-                if (sizeof(*pDialogData) > sizeof(TOTPRegistrationResponse*) + sizeof(std::wstring) * 2 + sizeof(HBITMAP) + sizeof(BOOL)) {
-                    // Extended DialogData structure exists
-                    struct ExtendedDialogData {
-                        TOTPRegistrationResponse* response;
-                        std::wstring username;
-                        std::wstring domain;
-                        HBITMAP hQRBitmap;
-                        BOOL verificationResult;
-                        std::wstring setupToken;
-                        std::wstring methodID;
-                    }* pExtendedData = reinterpret_cast<ExtendedDialogData*>(pDialogData);
+                // Get setup_token and method_id from the TOTP registration response
+                if (pDialogData->response) {
+                    verifyRequest.setup_token = pDialogData->response->setup_token;
+                    verifyRequest.method_id = pDialogData->response->method_id;
                     
-                    verifyRequest.setup_token = pExtendedData->setupToken;
-                    verifyRequest.method_id = pExtendedData->methodID;
+                    OutputDebugStringW((L"[2FA-DEBUG] Using setup_token: " + verifyRequest.setup_token + L"\n").c_str());
+                    OutputDebugStringW((L"[2FA-DEBUG] Using method_id: " + verifyRequest.method_id + L"\n").c_str());
+                } else {
+                    OutputDebugStringW(L"[2FA-DEBUG] ERROR: pDialogData->response is null!\n");
                 }
 
                 TOTPRegistrationResponse verifyResponse;
@@ -579,9 +576,25 @@ BOOL CredentialUIManager::ShowQRRegistrationDialog(HWND hwndParent, const std::w
     
     size_t backslashPos = username.find(L'\\');
     if (backslashPos != std::wstring::npos) {
-        // Format: DOMAIN\username
-        domain = username.substr(0, backslashPos);
+        // Format: DOMAIN\username - but check if this is really a domain
+        std::wstring providedDomain = username.substr(0, backslashPos);
         actualUsername = username.substr(backslashPos + 1);
+        
+        // Check if machine is in a domain or workgroup
+        PWSTR domainName = nullptr;
+        NETSETUP_JOIN_STATUS joinStatus;
+        NET_API_STATUS status = NetGetJoinInformation(nullptr, &domainName, &joinStatus);
+        
+        if (status == NERR_Success && joinStatus == NetSetupWorkgroupName) {
+            // Machine is in workgroup - ignore the "domain" prefix (it's just computer name)
+            domain = L"";
+            OutputDebugStringW((L"[2FA-DEBUG] Machine in workgroup, ignoring domain prefix '" + providedDomain + L"'\n").c_str());
+        } else {
+            // Machine is in domain - use the provided domain
+            domain = providedDomain;
+        }
+        
+        if (domainName) NetApiBufferFree(domainName);
     } else {
         // No domain prefix
         actualUsername = username;

@@ -97,6 +97,8 @@ type AuthAttempt struct {
 	ID            uuid.UUID  `json:"id" db:"id"`
 	UserID        *uuid.UUID `json:"user_id" db:"user_id"`
 	MachineID     *uuid.UUID `json:"machine_id" db:"machine_id"`
+	Username      string     `json:"username" db:"username"`
+	Domain        *string    `json:"domain" db:"domain"`
 	AttemptType   string     `json:"attempt_type" db:"attempt_type"`
 	MethodUsed    *string    `json:"method_used" db:"method_used"`
 	Success       bool       `json:"success" db:"success"`

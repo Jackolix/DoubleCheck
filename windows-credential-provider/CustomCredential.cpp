@@ -737,6 +737,9 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                     std::wstring username, domain;
                     ExtractUsernameAndDomain(username, domain);
                     
+                    std::wstring debugMsg = L"[2FA-DEBUG] User status check: extracted username='" + username + L"', domain='" + domain + L"'\n";
+                    OutputDebugStringW(debugMsg.c_str());
+                    
                     UserStatusRequest request;
                     request.machine_guid = config.GetMachineGUID();
                     request.username = username;

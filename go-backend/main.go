@@ -495,7 +495,10 @@ func handleSetupTOTP(authService *services.AuthService) http.HandlerFunc {
 
 func handleVerifyTOTPSetup(authService *services.AuthService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		log.Printf("handleVerifyTOTPSetup: Handler called")
+		
 		machine := r.Context().Value("machine").(*models.Machine)
+		log.Printf("handleVerifyTOTPSetup: Machine context retrieved: %s", machine.MachineGUID)
 
 		var req struct {
 			SetupToken       string `json:"setup_token"`
@@ -503,10 +506,14 @@ func handleVerifyTOTPSetup(authService *services.AuthService) http.HandlerFunc {
 			MethodID         string `json:"method_id"`
 		}
 
+		log.Printf("handleVerifyTOTPSetup: About to decode JSON request body")
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			log.Printf("handleVerifyTOTPSetup: JSON decode error: %v", err)
 			http.Error(w, "Invalid JSON", http.StatusBadRequest)
 			return
 		}
+		
+		log.Printf("handleVerifyTOTPSetup: JSON decoded successfully: verification_code='%s', method_id='%s', setup_token='%s'", req.VerificationCode, req.MethodID, req.SetupToken)
 
 		log.Printf("TOTP verification for method %s with code %s from machine %s", req.MethodID, req.VerificationCode, machine.MachineGUID)
 
@@ -517,8 +524,13 @@ func handleVerifyTOTPSetup(authService *services.AuthService) http.HandlerFunc {
 			return
 		}
 
+		log.Printf("VerifyTOTPSetup response: Success=%t, Message='%s', Error='%s'", response.Success, response.Message, response.Error)
+
 		if !response.Success {
+			log.Printf("TOTP verification failed - returning 400 status")
 			w.WriteHeader(http.StatusBadRequest)
+		} else {
+			log.Printf("TOTP verification successful - returning 200 status")
 		}
 
 		w.Header().Set("Content-Type", "application/json")

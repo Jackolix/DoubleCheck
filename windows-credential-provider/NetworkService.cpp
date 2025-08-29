@@ -305,10 +305,12 @@ bool NetworkService::VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegi
     
     std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername + 
                               L"\",\"domain\":\"" + escapedDomain + 
-                              L"\",\"otp_code\":\"" + escapedOtpCode + 
+                              L"\",\"verification_code\":\"" + escapedOtpCode + 
                               L"\",\"setup_token\":\"" + escapedSetupToken + 
                               L"\",\"method_id\":\"" + escapedMethodId + L"\"}";
     std::wstring jsonResponse;
+    
+    OutputDebugStringW((L"[2FA-DEBUG] TOTP verification JSON: " + jsonRequest + L"\n").c_str());
     
     std::wstring path = serverPath_ + L"/auth/user/verify-totp-setup";
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
@@ -677,6 +679,32 @@ bool NetworkService::ParseTOTPResponse(const std::wstring& jsonResponse, TOTPReg
             if (secretEnd != std::wstring::npos) {
                 response.secret = jsonResponse.substr(secretStart, secretEnd - secretStart);
             }
+        }
+        
+        // Extract setup_token if present
+        size_t setupTokenStart = jsonResponse.find(L"\"setup_token\":\"");
+        if (setupTokenStart != std::wstring::npos) {
+            setupTokenStart += 15; // Length of "\"setup_token\":\""
+            size_t setupTokenEnd = jsonResponse.find(L"\"", setupTokenStart);
+            if (setupTokenEnd != std::wstring::npos) {
+                response.setup_token = jsonResponse.substr(setupTokenStart, setupTokenEnd - setupTokenStart);
+                OutputDebugStringW((L"[2FA-DEBUG] Extracted setup_token: " + response.setup_token + L"\n").c_str());
+            }
+        } else {
+            OutputDebugStringW(L"[2FA-DEBUG] setup_token field not found in response\n");
+        }
+        
+        // Extract method_id if present
+        size_t methodIdStart = jsonResponse.find(L"\"method_id\":\"");
+        if (methodIdStart != std::wstring::npos) {
+            methodIdStart += 13; // Length of "\"method_id\":\""
+            size_t methodIdEnd = jsonResponse.find(L"\"", methodIdStart);
+            if (methodIdEnd != std::wstring::npos) {
+                response.method_id = jsonResponse.substr(methodIdStart, methodIdEnd - methodIdStart);
+                OutputDebugStringW((L"[2FA-DEBUG] Extracted method_id: " + response.method_id + L"\n").c_str());
+            }
+        } else {
+            OutputDebugStringW(L"[2FA-DEBUG] method_id field not found in response\n");
         }
         
         return true;

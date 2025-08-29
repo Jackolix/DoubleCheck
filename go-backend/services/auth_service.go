@@ -59,6 +59,8 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 		WHERE user_id = $1 AND is_enabled = true
 		ORDER BY is_primary DESC, created_at ASC
 	`, user.ID)
+	
+	log.Printf("CheckUserStatus: Looking for 2FA methods for user_id=%s", user.ID.String())
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user 2FA methods: %v", err)
 	}
@@ -76,6 +78,9 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 
 	hasRegisteredMethod := len(methods) > 0
 	requireSetup := user.Require2FA && !hasRegisteredMethod
+	
+	log.Printf("CheckUserStatus: user=%s@%s, methods_count=%d, hasRegisteredMethod=%t, require2FA=%t, requireSetup=%t", 
+		user.Username, user.Domain, len(methods), hasRegisteredMethod, user.Require2FA, requireSetup)
 
 	return &UserStatusResponse{
 		Success:             true,
@@ -101,7 +106,11 @@ func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetu
 		return nil, err
 	}
 	
-	log.Printf("User retrieved/created: ID=%s, Username=%s, Domain=%v", user.ID, user.Username, user.Domain)
+	domainStr := "nil"
+	if user.Domain != nil {
+		domainStr = *user.Domain
+	}
+	log.Printf("User retrieved/created: ID=%s, Username=%s, Domain=%s", user.ID, user.Username, domainStr)
 
 	// Check if user already has TOTP method
 	var existingMethod models.TwoFAMethod
@@ -468,6 +477,13 @@ func (as *AuthService) handleFailedOTPAttempt(user models.User) (*OTPValidationR
 func (as *AuthService) logAuthAttempt(userID, machineID uuid.UUID, attemptType, methodUsed string,
 	success bool, ipAddress, userAgent, sessionID *string, failureReason string) error {
 
+	// Get username for logging
+	var user models.User
+	err := database.DB.Get(&user, "SELECT username, domain FROM users WHERE id = $1", userID)
+	if err != nil {
+		return fmt.Errorf("failed to get user for auth attempt logging: %v", err)
+	}
+
 	var failureReasonPtr *string
 	if !success && failureReason != "" {
 		failureReasonPtr = &failureReason
@@ -477,6 +493,8 @@ func (as *AuthService) logAuthAttempt(userID, machineID uuid.UUID, attemptType, 
 		ID:            uuid.New(),
 		UserID:        &userID,
 		MachineID:     &machineID,
+		Username:      user.Username,
+		Domain:        user.Domain,
 		AttemptType:   attemptType,
 		MethodUsed:    &methodUsed,
 		Success:       success,
@@ -487,12 +505,12 @@ func (as *AuthService) logAuthAttempt(userID, machineID uuid.UUID, attemptType, 
 		Timestamp:     time.Now(),
 	}
 
-	_, err := database.DB.NamedExec(`
+	_, err = database.DB.NamedExec(`
 		INSERT INTO auth_attempts (
-			id, user_id, machine_id, attempt_type, method_used, success,
+			id, user_id, machine_id, username, domain, attempt_type, method_used, success,
 			failure_reason, ip_address, user_agent, session_id, timestamp
 		) VALUES (
-			:id, :user_id, :machine_id, :attempt_type, :method_used, :success,
+			:id, :user_id, :machine_id, :username, :domain, :attempt_type, :method_used, :success,
 			:failure_reason, :ip_address, :user_agent, :session_id, :timestamp
 		)
 	`, attempt)
