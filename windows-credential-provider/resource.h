@@ -44,6 +44,26 @@
 #define IDC_QR_VERIFY_BUTTON           406
 #define IDC_QR_CANCEL_BUTTON           407
 
+// YubiKey OATH Setup Dialogs
+#define IDD_YUBIKEY_SETUP_DIALOG        800
+#define IDC_YUBIKEY_HEADLINE            801
+#define IDC_YUBIKEY_INSTRUCTIONS        802
+#define IDC_YUBIKEY_DEVICE_NAME         803
+#define IDC_YUBIKEY_SLOT_COMBO          804
+#define IDC_YUBIKEY_ACCOUNT_NAME        805
+#define IDC_YUBIKEY_CONTINUE            806
+#define IDC_YUBIKEY_TOTP_RADIO          807
+#define IDC_YUBIKEY_HOTP_RADIO          808
+
+#define IDD_YUBIKEY_VERIFY_DIALOG       810
+#define IDC_YUBIKEY_ACCOUNT_DISPLAY     811
+#define IDC_YUBIKEY_SECRET_DISPLAY      812
+#define IDC_YUBIKEY_SLOT_DISPLAY        813
+#define IDC_YUBIKEY_CODE_INPUT          814
+#define IDC_YUBIKEY_VERIFY              815
+#define IDC_YUBIKEY_BACK                816
+#define IDC_YUBIKEY_GENERATE            817
+
 // Simple OTP Setup Dialog
 #define IDD_OTP_SETUP_DIALOG            700
 #define IDC_OTP_TITLE                   701

@@ -25,6 +25,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import apiService from '../services/api';
+import { QuickTest2FA } from '../components/QuickTest2FA';
 
 const { Title, Text } = Typography;
 
@@ -318,6 +319,9 @@ export const Dashboard: React.FC = () => {
       </Card>
 
       <Divider />
+
+      {/* Quick 2FA Testing */}
+      <QuickTest2FA />
 
       {/* Quick Actions */}
       <Card title="Quick Actions" size="small">

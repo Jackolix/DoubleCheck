@@ -62,6 +62,79 @@ BEGIN
     PUSHBUTTON      "Cancel", IDC_QR_CANCEL_BUTTON, 350, 20, 40, 20
 END
 
+// YubiKey OATH Setup Dialog
+IDD_YUBIKEY_SETUP_DIALOG DIALOGEX 0, 0, 420, 320
+STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
+EXSTYLE WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+CAPTION "YubiKey OATH Setup"
+FONT 9, "Segoe UI"
+BEGIN
+    // Header
+    LTEXT           "YubiKey OATH Setup", IDC_YUBIKEY_HEADLINE, 20, 15, 380, 20, SS_CENTER
+    
+    // Instructions
+    LTEXT           "Configure your YubiKey for OATH authentication:", IDC_YUBIKEY_INSTRUCTIONS, 20, 45, 380, 15, SS_LEFT
+    
+    // OATH Type Selection
+    GROUPBOX        "OATH Type", IDC_STATIC, 20, 65, 180, 45
+    AUTORADIOBUTTON "TOTP (Time-based)", IDC_YUBIKEY_TOTP_RADIO, 30, 80, 100, 12, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "HOTP (Counter-based)", IDC_YUBIKEY_HOTP_RADIO, 30, 95, 100, 12
+    
+    // Device name input
+    LTEXT           "Device Name:", IDC_STATIC, 220, 75, 80, 15, SS_LEFT
+    EDITTEXT        IDC_YUBIKEY_DEVICE_NAME, 305, 73, 95, 18, ES_AUTOHSCROLL
+    
+    // Slot selection
+    LTEXT           "YubiKey OATH Slot:", IDC_STATIC, 20, 125, 100, 15, SS_LEFT
+    COMBOBOX        IDC_YUBIKEY_SLOT_COMBO, 125, 123, 80, 200, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "(Slots 1-2 recommended)", IDC_STATIC, 215, 125, 120, 15, SS_LEFT
+    
+    // Setup instructions
+    GROUPBOX        "Setup Instructions", IDC_STATIC, 20, 150, 380, 120
+    LTEXT           "1. Install YubiKey Manager from Yubico's website", IDC_STATIC, 35, 170, 350, 15, SS_LEFT
+    LTEXT           "2. Insert your YubiKey", IDC_STATIC, 35, 190, 350, 15, SS_LEFT
+    LTEXT           "3. Open YubiKey Manager → Applications → OATH", IDC_STATIC, 35, 210, 350, 15, SS_LEFT
+    LTEXT           "4. Click 'Add Account' and enter:", IDC_STATIC, 35, 230, 350, 15, SS_LEFT
+    LTEXT           "   • Account Name: (your username)", IDC_YUBIKEY_ACCOUNT_NAME, 50, 245, 330, 15, SS_LEFT
+    LTEXT           "   • Secret Key: (will be shown after clicking Continue)", IDC_STATIC, 50, 260, 330, 15, SS_LEFT
+    
+    // Buttons
+    PUSHBUTTON      "Continue", IDC_YUBIKEY_CONTINUE, 200, 290, 80, 25, BS_DEFPUSHBUTTON
+    PUSHBUTTON      "Cancel", IDCANCEL, 290, 290, 80, 25
+END
+
+// YubiKey OATH Verification Dialog
+IDD_YUBIKEY_VERIFY_DIALOG DIALOGEX 0, 0, 420, 280
+STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
+EXSTYLE WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+CAPTION "YubiKey OATH Verification"
+FONT 9, "Segoe UI"
+BEGIN
+    // Header
+    LTEXT           "Configure YubiKey with this information:", IDC_STATIC, 20, 15, 380, 20, SS_CENTER
+    
+    // Configuration details
+    GROUPBOX        "YubiKey Manager Configuration", IDC_STATIC, 20, 35, 380, 120
+    LTEXT           "Account Name:", IDC_STATIC, 35, 55, 80, 15, SS_LEFT
+    LTEXT           "", IDC_YUBIKEY_ACCOUNT_DISPLAY, 125, 55, 260, 15, SS_LEFT
+    LTEXT           "Secret Key:", IDC_STATIC, 35, 75, 80, 15, SS_LEFT
+    LTEXT           "", IDC_YUBIKEY_SECRET_DISPLAY, 125, 75, 260, 15, SS_LEFT
+    LTEXT           "Slot:", IDC_STATIC, 35, 95, 80, 15, SS_LEFT
+    LTEXT           "", IDC_YUBIKEY_SLOT_DISPLAY, 125, 95, 260, 15, SS_LEFT
+    LTEXT           "Issuer:", IDC_STATIC, 35, 115, 80, 15, SS_LEFT
+    LTEXT           "Enterprise 2FA System (YubiKey)", IDC_STATIC, 125, 115, 260, 15, SS_LEFT
+    LTEXT           "Your YubiKey has been programmed. Click 'Generate Code' to get a verification code.", IDC_STATIC, 35, 135, 350, 15, SS_LEFT
+    
+    // Verification
+    LTEXT           "Click 'Generate Code' or enter code manually:", IDC_STATIC, 20, 170, 200, 15, SS_LEFT
+    EDITTEXT        IDC_YUBIKEY_CODE_INPUT, 230, 168, 80, 18, ES_CENTER | ES_NUMBER
+    PUSHBUTTON      "Generate Code", IDC_YUBIKEY_GENERATE, 320, 167, 80, 25
+    
+    PUSHBUTTON      "Verify & Complete", IDC_YUBIKEY_VERIFY, 200, 200, 100, 25, BS_DEFPUSHBUTTON
+    PUSHBUTTON      "Back", IDC_YUBIKEY_BACK, 120, 230, 60, 25
+    PUSHBUTTON      "Cancel", IDCANCEL, 290, 230, 80, 25
+END
+
 // Simple OTP Setup Dialog (used for both TOTP and HOTP)
 IDD_OTP_SETUP_DIALOG DIALOG 0, 0, 350, 250
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU

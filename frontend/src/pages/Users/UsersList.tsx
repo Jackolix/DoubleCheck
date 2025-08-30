@@ -25,10 +25,12 @@ import {
   UnlockOutlined,
   UserOutlined,
   MoreOutlined,
-  ExclamationCircleOutlined
+  ExclamationCircleOutlined,
+  SecurityScanOutlined
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
+import { useNavigate } from 'react-router-dom';
 import type { User } from '../../types/api';
 import apiService from '../../services/api';
 
@@ -37,6 +39,7 @@ const { Text } = Typography;
 
 
 export const UsersList: React.FC = () => {
+  const navigate = useNavigate();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [searchTerm, setSearchTerm] = useState('');
@@ -144,6 +147,12 @@ export const UsersList: React.FC = () => {
       icon: <EditOutlined />,
       label: 'Edit User',
       onClick: () => handleEdit(user),
+    },
+    {
+      key: '2fa',
+      icon: <SecurityScanOutlined />,
+      label: 'Manage 2FA',
+      onClick: () => navigate(`/users/${user.id}`),
     },
     {
       key: 'toggle',

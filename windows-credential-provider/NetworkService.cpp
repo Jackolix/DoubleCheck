@@ -322,6 +322,76 @@ bool NetworkService::VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegi
     }
 }
 
+bool NetworkService::VerifyYubiKeyOATH(const TOTPVerificationRequest& request, TOTPRegistrationResponse& response) {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::VerifyYubiKeyOATH\n");
+    
+    if (!initialized_ && !Initialize()) {
+        response.success = false;
+        response.message = L"Network service not initialized";
+        return false;
+    }
+
+    // Properly escape JSON strings
+    std::wstring escapedUsername = EscapeJsonString(request.username);
+    std::wstring escapedDomain = EscapeJsonString(request.domain);
+    std::wstring escapedOtpCode = EscapeJsonString(request.otp_code);
+    std::wstring escapedSetupToken = EscapeJsonString(request.setup_token);
+    std::wstring escapedMethodId = EscapeJsonString(request.method_id);
+    
+    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername + 
+                              L"\",\"domain\":\"" + escapedDomain + 
+                              L"\",\"verification_code\":\"" + escapedOtpCode + 
+                              L"\",\"setup_token\":\"" + escapedSetupToken + 
+                              L"\",\"method_id\":\"" + escapedMethodId + L"\"}";
+    std::wstring jsonResponse;
+    
+    OutputDebugStringW((L"[2FA-DEBUG] YubiKey OATH verification JSON: " + jsonRequest + L"\n").c_str());
+    
+    std::wstring path = serverPath_ + L"/auth/user/verify-totp-setup";
+    if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
+        return ParseTOTPResponse(jsonResponse, response);
+    } else {
+        response.success = false;
+        response.message = L"Network request failed";
+        return false;
+    }
+}
+
+bool NetworkService::RegisterYubiKeyOATH(const YubiKeyOATHRegistrationRequest& request, TOTPRegistrationResponse& response) {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::RegisterYubiKeyOATH\n");
+    
+    if (!initialized_ && !Initialize()) {
+        response.success = false;
+        response.message = L"Network service not initialized";
+        return false;
+    }
+
+    // Properly escape JSON strings
+    std::wstring escapedUsername = EscapeJsonString(request.username);
+    std::wstring escapedDomain = EscapeJsonString(request.domain);
+    std::wstring escapedDeviceName = EscapeJsonString(request.device_name);
+    std::wstring escapedOathType = EscapeJsonString(request.oath_type);
+    
+    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername + 
+                              L"\",\"domain\":\"" + escapedDomain + 
+                              L"\",\"device_name\":\"" + escapedDeviceName + 
+                              L"\",\"slot\":" + std::to_wstring(request.slot) + 
+                              L",\"oath_type\":\"" + escapedOathType + L"\"}";
+    std::wstring jsonResponse;
+    
+    // Debug: Log the exact JSON being sent
+    OutputDebugStringW((L"[2FA-DEBUG] YubiKey OATH setup JSON request: " + jsonRequest + L"\n").c_str());
+    
+    std::wstring path = serverPath_ + L"/auth/user/setup-yubikey-oath";
+    if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
+        return ParseTOTPResponse(jsonResponse, response);
+    } else {
+        response.success = false;
+        response.message = L"Network request failed";
+        return false;
+    }
+}
+
 bool NetworkService::CheckServerHealth() {
     ApplicationLogger& appLogger = ApplicationLogger::GetInstance();
     appLogger.LogDebug(L"Checking server health", L"NetworkService");

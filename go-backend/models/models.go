@@ -63,6 +63,7 @@ type TwoFAMethod struct {
 	IsPrimary            bool       `json:"is_primary" db:"is_primary"`
 	IsEnabled            bool       `json:"is_enabled" db:"is_enabled"`
 	LastUsed             *time.Time `json:"last_used" db:"last_used"`
+	HOTPCounter          *int64     `json:"hotp_counter,omitempty" db:"hotp_counter"` // For HOTP methods only
 	CreatedAt            time.Time  `json:"created_at" db:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at" db:"updated_at"`
 }
@@ -194,9 +195,12 @@ const (
 
 // MethodType constants
 const (
-	MethodTypeTOTP       = "totp"
-	MethodTypeYubikey    = "yubikey"
-	MethodTypeBackupCode = "backup_code"
+	MethodTypeTOTP           = "totp"
+	MethodTypeYubikey        = "yubikey"
+	MethodTypeYubiKeyOATH    = "yubikey_oath"      // Legacy - for backward compatibility
+	MethodTypeYubiKeyTOTP    = "yubikey_totp"      // YubiKey time-based OATH
+	MethodTypeYubiKeyHOTP    = "yubikey_hotp"      // YubiKey counter-based OATH
+	MethodTypeBackupCode     = "backup_code"
 )
 
 // AdminRole constants

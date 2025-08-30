@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <string>
 #include "NetworkService.h"
+#include "YubiKeyOATH.h"
 
 // Structure to pass data to dialog procedures
 struct DialogData {
@@ -38,11 +39,16 @@ public:
     BOOL ShowRegistrationFallback(HWND hwndParent, const std::wstring& username);
     BOOL ShowTOTPRegistration(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
     BOOL ShowQRRegistrationDialog(HWND hwndParent, const std::wstring& username);
+    BOOL ShowYubiKeyOATHSetup(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
     
     // Dialog procedures (static for use as callbacks)
     static INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
     static INT_PTR CALLBACK OTPSetupDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
     static INT_PTR CALLBACK QRRegistrationDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
+    
+    // YubiKey OATH dialog procedures
+    static INT_PTR CALLBACK YubiKeySetupDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
+    static INT_PTR CALLBACK YubiKeyVerifyDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
 
 private:
     CredentialUIManager() = default;

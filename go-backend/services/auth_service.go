@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/pquerna/otp/totp"
+	"github.com/pquerna/otp/hotp"
 	"github.com/skip2/go-qrcode"
 )
 
@@ -25,6 +26,8 @@ func NewAuthService() *AuthService {
 func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*UserStatusResponse, error) {
 	var user models.User
 	var err error
+	
+	log.Printf("CheckUserStatus: Input parameters - username='%s', domain='%s', machineGUID='%s'", username, domain, machineGUID)
 	
 	// Use the same domain matching logic as UserService
 	if domain == "" {
@@ -97,7 +100,27 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 
 // SetupTOTP initiates TOTP setup for a user
 func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetupResponse, error) {
-	log.Printf("SetupTOTP called for username='%s', domain='%s', deviceName='%s'", username, domain, deviceName)
+	return as.setupTOTP(username, domain, deviceName, models.MethodTypeTOTP)
+}
+
+// SetupYubiKeyOATH initiates YubiKey OATH-TOTP setup for a user (legacy method)
+func (as *AuthService) SetupYubiKeyOATH(username, domain, deviceName string) (*TOTPSetupResponse, error) {
+	return as.setupTOTP(username, domain, deviceName, models.MethodTypeYubiKeyOATH)
+}
+
+// SetupYubiKeyTOTP initiates YubiKey TOTP (time-based) setup for a user
+func (as *AuthService) SetupYubiKeyTOTP(username, domain, deviceName string) (*TOTPSetupResponse, error) {
+	return as.setupTOTP(username, domain, deviceName, models.MethodTypeYubiKeyTOTP)
+}
+
+// SetupYubiKeyHOTP initiates YubiKey HOTP (counter-based) setup for a user
+func (as *AuthService) SetupYubiKeyHOTP(username, domain, deviceName string) (*TOTPSetupResponse, error) {
+	return as.setupTOTP(username, domain, deviceName, models.MethodTypeYubiKeyHOTP)
+}
+
+// setupTOTP is the shared implementation for TOTP and YubiKey OATH setup
+func (as *AuthService) setupTOTP(username, domain, deviceName, methodType string) (*TOTPSetupResponse, error) {
+	log.Printf("Setup%s called for username='%s', domain='%s', deviceName='%s'", methodType, username, domain, deviceName)
 	
 	// Get or create user
 	user, err := as.getOrCreateUser(username, domain)
@@ -112,23 +135,23 @@ func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetu
 	}
 	log.Printf("User retrieved/created: ID=%s, Username=%s, Domain=%s", user.ID, user.Username, domainStr)
 
-	// Check if user already has TOTP method
+	// Check if user already has this method type
 	var existingMethod models.TwoFAMethod
 	err = database.DB.Get(&existingMethod, `
 		SELECT * FROM user_2fa_methods 
 		WHERE user_id = $1 AND method_type = $2 AND is_enabled = true
-	`, user.ID, models.MethodTypeTOTP)
+	`, user.ID, methodType)
 
 	if err == nil {
-		log.Printf("User already has TOTP method: %s", existingMethod.ID)
+		log.Printf("User already has %s method: %s", methodType, existingMethod.ID)
 		return &TOTPSetupResponse{
 			Success: false,
 			Error:   "METHOD_ALREADY_EXISTS",
-			Message: "User already has a TOTP method registered.",
+			Message: fmt.Sprintf("User already has a %s method registered.", methodType),
 		}, nil
 	}
 	
-	log.Printf("No existing TOTP method found (error: %v), proceeding with setup", err)
+	log.Printf("No existing %s method found (error: %v), proceeding with setup", methodType, err)
 
 	// Generate TOTP secret
 	var accountName string
@@ -138,10 +161,23 @@ func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetu
 		accountName = username
 	}
 	
+	var issuer string
+	if methodType == models.MethodTypeYubiKeyOATH {
+		issuer = "Enterprise 2FA System (YubiKey)"
+	} else {
+		issuer = "Enterprise 2FA System"
+	}
+	
+	// Use 20-byte secrets for YubiKey methods to match hardware limitations
+	secretSize := uint(32)
+	if methodType == models.MethodTypeYubiKeyOATH || methodType == models.MethodTypeYubiKeyTOTP || methodType == models.MethodTypeYubiKeyHOTP {
+		secretSize = uint(20)
+	}
+	
 	key, err := totp.Generate(totp.GenerateOpts{
-		Issuer:      "Enterprise 2FA System",
+		Issuer:      issuer,
 		AccountName: accountName,
-		SecretSize:  32,
+		SecretSize:  secretSize,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate TOTP secret: %v", err)
@@ -160,37 +196,49 @@ func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetu
 	// Store temporary setup data in memory or cache
 	// For now, we'll create the method record but mark it as disabled
 	methodID := uuid.New()
+	
+	// Initialize HOTP counter for YubiKey OATH methods
+	var hotpCounter *int64
+	if methodType == models.MethodTypeYubiKeyOATH {
+		initialCounter := int64(0)
+		hotpCounter = &initialCounter
+	}
+	
 	_, err = database.DB.Exec(`
 		INSERT INTO user_2fa_methods (
 			id, user_id, method_type, name, secret_encrypted, 
-			is_primary, is_enabled, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-	`, methodID, user.ID, models.MethodTypeTOTP, deviceName,
-		encryptedSecret, true, false, time.Now(), time.Now())
+			is_primary, is_enabled, hotp_counter, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+	`, methodID, user.ID, methodType, deviceName,
+		encryptedSecret, true, false, hotpCounter, time.Now(), time.Now())
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to create TOTP method: %v", err)
 	}
 
-	// Generate QR code
-	qrCode, err := qrcode.Encode(key.String(), qrcode.Medium, 256)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate QR code: %v", err)
+	var qrCodeBase64 string
+	// Generate QR code only for smartphone TOTP, not for YubiKey OATH
+	if methodType == models.MethodTypeTOTP {
+		qrCode, err := qrcode.Encode(key.String(), qrcode.Medium, 256)
+		if err != nil {
+			return nil, fmt.Errorf("failed to generate QR code: %v", err)
+		}
+		// Encode QR code as base64
+		qrCodeBase64 = fmt.Sprintf("data:image/png;base64,%s",
+			base64.StdEncoding.EncodeToString(qrCode))
 	}
-
-	// Encode QR code as base64
-	qrCodeBase64 := fmt.Sprintf("data:image/png;base64,%s",
-		base64.StdEncoding.EncodeToString(qrCode))
 
 	// Generate backup codes
 	backupCodes := as.generateBackupCodes()
 
-	log.Printf("TOTP setup successful for user %s, method ID: %s", user.Username, methodID.String())
-	qrPreview := qrCodeBase64
-	if len(qrPreview) > 100 {
-		qrPreview = qrPreview[:100]
+	log.Printf("%s setup successful for user %s, method ID: %s", methodType, user.Username, methodID.String())
+	if methodType == models.MethodTypeTOTP {
+		qrPreview := qrCodeBase64
+		if len(qrPreview) > 100 {
+			qrPreview = qrPreview[:100]
+		}
+		log.Printf("QR code data length: %d, starts with: %s", len(qrCodeBase64), qrPreview)
 	}
-	log.Printf("QR code data length: %d, starts with: %s", len(qrCodeBase64), qrPreview)
 
 	return &TOTPSetupResponse{
 		Success:     true,
@@ -204,13 +252,16 @@ func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetu
 	}, nil
 }
 
-// VerifyTOTPSetup completes TOTP setup verification
+// VerifyTOTPSetup completes TOTP setup verification (supports both TOTP and YubiKey OATH)
 func (as *AuthService) VerifyTOTPSetup(setupToken, verificationCode, methodID string) (*VerificationResponse, error) {
+	log.Printf("VerifyTOTPSetup: Starting verification for method ID %s", methodID)
+	
 	// For now, we'll skip setup token validation and directly verify the TOTP
 	// In production, validate the setup token properly
 
 	methodUUID, err := uuid.Parse(methodID)
 	if err != nil {
+		log.Printf("VerifyTOTPSetup: Invalid method ID format: %s", methodID)
 		return &VerificationResponse{
 			Success: false,
 			Error:   "INVALID_METHOD_ID",
@@ -218,45 +269,87 @@ func (as *AuthService) VerifyTOTPSetup(setupToken, verificationCode, methodID st
 		}, nil
 	}
 
-	// Get the TOTP method
+	// Get the method (TOTP, YubiKey HOTP, or YubiKey TOTP)
 	var method models.TwoFAMethod
 	err = database.DB.Get(&method, `
-		SELECT * FROM user_2fa_methods WHERE id = $1 AND method_type = $2
-	`, methodUUID, models.MethodTypeTOTP)
+		SELECT * FROM user_2fa_methods WHERE id = $1 AND method_type IN ($2, $3, $4, $5) AND is_enabled = false
+	`, methodUUID, models.MethodTypeTOTP, models.MethodTypeYubiKeyOATH, models.MethodTypeYubiKeyTOTP, models.MethodTypeYubiKeyHOTP)
 
 	if err != nil {
+		log.Printf("VerifyTOTPSetup: Method %s not found or database error: %v", methodID, err)
 		return &VerificationResponse{
 			Success: false,
 			Error:   "METHOD_NOT_FOUND",
 			Message: "2FA method not found.",
 		}, nil
 	}
+	
+	log.Printf("VerifyTOTPSetup: Found method type '%s' for verification", method.MethodType)
 
-	// Validate TOTP code
-	valid := totp.Validate(verificationCode, *method.SecretEncrypted)
+	// Validate verification code (TOTP for smartphone apps, HOTP for YubiKey OATH)
+	log.Printf("VerifyTOTPSetup: Validating verification code for method %s (type: %s)", methodID, method.MethodType)
+	
+	var valid bool
+	var validCounter *int64
+	
+	// Check if this is a counter-based method (HOTP)
+	if method.MethodType == models.MethodTypeYubiKeyOATH || method.MethodType == models.MethodTypeYubiKeyHOTP {
+		// YubiKey HOTP uses counter-based validation - try counters 0-9 for initial setup
+		log.Printf("VerifyTOTPSetup: Using HOTP validation for %s method", method.MethodType)
+		for counter := uint64(0); counter <= 9; counter++ {
+			valid = hotp.Validate(verificationCode, counter, *method.SecretEncrypted)
+			if valid {
+				counterValue := int64(counter)
+				validCounter = &counterValue
+				log.Printf("VerifyTOTPSetup: HOTP code valid at counter %d", counter)
+				break
+			}
+		}
+	} else {
+		// TOTP validation for smartphone apps and YubiKey TOTP
+		log.Printf("VerifyTOTPSetup: Using TOTP validation for %s method", method.MethodType)
+		valid = totp.Validate(verificationCode, *method.SecretEncrypted)
+	}
+	
 	if !valid {
+		log.Printf("VerifyTOTPSetup: Invalid verification code for method %s", methodID)
 		return &VerificationResponse{
 			Success: false,
 			Error:   "INVALID_VERIFICATION_CODE",
 			Message: "The verification code is incorrect. Please try again.",
 		}, nil
 	}
+	
+	log.Printf("VerifyTOTPSetup: Verification code valid for method %s", methodID)
 
-	// Enable the method
+	// Enable the method and update HOTP counter if applicable
 	now := time.Now()
-	_, err = database.DB.Exec(`
-		UPDATE user_2fa_methods 
-		SET is_enabled = true, last_used = $1, updated_at = $2 
-		WHERE id = $3
-	`, now, now, methodUUID)
-
-	if err != nil {
-		return nil, fmt.Errorf("failed to enable TOTP method: %v", err)
+	if (method.MethodType == models.MethodTypeYubiKeyOATH || method.MethodType == models.MethodTypeYubiKeyHOTP) && validCounter != nil {
+		// Update HOTP counter to prevent replay attacks
+		nextCounter := *validCounter + 1
+		_, err = database.DB.Exec(`
+			UPDATE user_2fa_methods 
+			SET is_enabled = true, last_used = $1, updated_at = $2, hotp_counter = $3
+			WHERE id = $4
+		`, now, now, nextCounter, methodUUID)
+	} else {
+		// TOTP methods (smartphone and YubiKey TOTP) - no counter needed
+		_, err = database.DB.Exec(`
+			UPDATE user_2fa_methods 
+			SET is_enabled = true, last_used = $1, updated_at = $2 
+			WHERE id = $3
+		`, now, now, methodUUID)
 	}
 
+	if err != nil {
+		log.Printf("VerifyTOTPSetup: Failed to enable method %s: %v", methodID, err)
+		return nil, fmt.Errorf("failed to enable method: %v", err)
+	}
+
+	log.Printf("VerifyTOTPSetup: Successfully verified and enabled method %s (%s)", methodID, method.MethodType)
 	return &VerificationResponse{
 		Success: true,
-		Message: "TOTP method successfully registered",
+		Message: fmt.Sprintf("%s method successfully registered", method.MethodType),
 	}, nil
 }
 
@@ -306,13 +399,36 @@ func (as *AuthService) ValidateOTP(req OTPValidationRequest) (*OTPValidationResp
 		return nil, fmt.Errorf("machine not found: %v", err)
 	}
 
-	// Get user's TOTP method
+	// Get user's 2FA method - try the requested method type first, then any compatible method
 	var method models.TwoFAMethod
+	var methodTypeToUse string
+	
+	// Map client method type to server method type
+	switch req.MethodType {
+	case models.MethodTypeYubiKeyOATH:
+		methodTypeToUse = models.MethodTypeYubiKeyOATH
+	case models.MethodTypeYubiKeyTOTP:
+		methodTypeToUse = models.MethodTypeYubiKeyTOTP
+	case models.MethodTypeYubiKeyHOTP:
+		methodTypeToUse = models.MethodTypeYubiKeyHOTP
+	default:
+		methodTypeToUse = models.MethodTypeTOTP
+	}
+	
 	err = database.DB.Get(&method, `
 		SELECT * FROM user_2fa_methods 
 		WHERE user_id = $1 AND method_type = $2 AND is_enabled = true
 		ORDER BY is_primary DESC LIMIT 1
-	`, user.ID, models.MethodTypeTOTP)
+	`, user.ID, methodTypeToUse)
+	
+	// If specific method not found, try finding any compatible method
+	if err != nil {
+		err = database.DB.Get(&method, `
+			SELECT * FROM user_2fa_methods 
+			WHERE user_id = $1 AND method_type IN ($2, $3, $4, $5) AND is_enabled = true
+			ORDER BY is_primary DESC LIMIT 1
+		`, user.ID, models.MethodTypeTOTP, models.MethodTypeYubiKeyOATH, models.MethodTypeYubiKeyTOTP, models.MethodTypeYubiKeyHOTP)
+	}
 
 	if err != nil {
 		return &OTPValidationResponse{
@@ -322,8 +438,34 @@ func (as *AuthService) ValidateOTP(req OTPValidationRequest) (*OTPValidationResp
 		}, nil
 	}
 
-	// Validate TOTP code
-	valid := totp.Validate(req.OTPCode, *method.SecretEncrypted)
+	// Validate OTP code (TOTP for smartphones/YubiKey TOTP, HOTP for YubiKey HOTP)
+	var valid bool
+	var validCounter *int64
+	
+	// Check if this is a counter-based method (HOTP)
+	if method.MethodType == models.MethodTypeYubiKeyOATH || method.MethodType == models.MethodTypeYubiKeyHOTP {
+		// YubiKey HOTP uses counter-based validation - check against current counter + look-ahead window
+		var currentCounter uint64 = 0
+		if method.HOTPCounter != nil {
+			currentCounter = uint64(*method.HOTPCounter)
+		}
+		
+		log.Printf("ValidateOTP: Using HOTP validation for %s method, current counter: %d", method.MethodType, currentCounter)
+		// Check current counter + look-ahead window of 10 to handle lost sync
+		for counter := currentCounter; counter <= currentCounter+10; counter++ {
+			valid = hotp.Validate(req.OTPCode, counter, *method.SecretEncrypted)
+			if valid {
+				counterValue := int64(counter)
+				validCounter = &counterValue
+				log.Printf("ValidateOTP: HOTP code valid at counter %d", counter)
+				break
+			}
+		}
+	} else {
+		// TOTP validation for smartphone methods and YubiKey TOTP
+		log.Printf("ValidateOTP: Using TOTP validation for %s method", method.MethodType)
+		valid = totp.Validate(req.OTPCode, *method.SecretEncrypted)
+	}
 
 	// Log authentication attempt
 	err = as.logAuthAttempt(user.ID, machine.ID, models.AttemptTypeOTP,
@@ -337,13 +479,27 @@ func (as *AuthService) ValidateOTP(req OTPValidationRequest) (*OTPValidationResp
 		return as.handleFailedOTPAttempt(user)
 	}
 
-	// Update method last used
+	// Update method last used and HOTP counter if applicable
 	now := time.Now()
-	_, err = database.DB.Exec(`
-		UPDATE user_2fa_methods SET last_used = $1 WHERE id = $2
-	`, now, method.ID)
-	if err != nil {
-		fmt.Printf("Failed to update method last_used: %v\n", err)
+	if (method.MethodType == models.MethodTypeYubiKeyOATH || method.MethodType == models.MethodTypeYubiKeyHOTP) && validCounter != nil {
+		// Update HOTP counter to prevent replay attacks and track usage
+		nextCounter := *validCounter + 1
+		_, err = database.DB.Exec(`
+			UPDATE user_2fa_methods SET last_used = $1, hotp_counter = $2 WHERE id = $3
+		`, now, nextCounter, method.ID)
+		if err != nil {
+			log.Printf("Failed to update method last_used and HOTP counter: %v\n", err)
+		} else {
+			log.Printf("Updated HOTP counter to %d for method %s", nextCounter, method.ID)
+		}
+	} else {
+		// TOTP methods (smartphone and YubiKey TOTP) - no counter needed
+		_, err = database.DB.Exec(`
+			UPDATE user_2fa_methods SET last_used = $1 WHERE id = $2
+		`, now, method.ID)
+		if err != nil {
+			log.Printf("Failed to update method last_used: %v\n", err)
+		}
 	}
 
 	// Generate offline codes
@@ -635,4 +791,103 @@ type OTPValidationResponse struct {
 type OfflineCode struct {
 	CodeHash   string    `json:"code_hash"`
 	ValidUntil time.Time `json:"valid_until"`
+}
+
+type TwoFAMethodInfo struct {
+	ID          string    `json:"id" db:"id"`
+	MethodType  string    `json:"method_type" db:"method_type"`
+	Name        string    `json:"name" db:"name"`
+	IsPrimary   bool      `json:"is_primary" db:"is_primary"`
+	IsEnabled   bool      `json:"is_enabled" db:"is_enabled"`
+	CreatedAt   time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at" db:"updated_at"`
+}
+
+// 2FA Management Methods
+func (as *AuthService) GetUser2FAMethods(userID string) ([]TwoFAMethodInfo, error) {
+	log.Printf("GetUser2FAMethods called for user ID: %s", userID)
+
+	var methods []TwoFAMethodInfo
+	err := database.DB.Select(&methods, `
+		SELECT 
+			id,
+			method_type,
+			name,
+			is_primary,
+			is_enabled,
+			created_at,
+			updated_at
+		FROM user_2fa_methods 
+		WHERE user_id = $1
+		ORDER BY created_at DESC
+	`, userID)
+
+	if err != nil {
+		log.Printf("Error fetching 2FA methods for user %s: %v", userID, err)
+		return nil, fmt.Errorf("failed to fetch 2FA methods: %v", err)
+	}
+
+	log.Printf("Found %d 2FA methods for user %s", len(methods), userID)
+	return methods, nil
+}
+
+func (as *AuthService) DeleteUser2FAMethod(userID, methodID string) error {
+	log.Printf("DeleteUser2FAMethod called for user ID: %s, method ID: %s", userID, methodID)
+
+	result, err := database.DB.Exec(`
+		DELETE FROM user_2fa_methods 
+		WHERE user_id = $1 AND id = $2
+	`, userID, methodID)
+
+	if err != nil {
+		log.Printf("Error deleting 2FA method %s for user %s: %v", methodID, userID, err)
+		return fmt.Errorf("failed to delete 2FA method: %v", err)
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		log.Printf("Error checking rows affected: %v", err)
+		return fmt.Errorf("failed to verify deletion: %v", err)
+	}
+
+	if rowsAffected == 0 {
+		log.Printf("No 2FA method found with ID %s for user %s", methodID, userID)
+		return fmt.Errorf("method not found")
+	}
+
+	log.Printf("Successfully deleted 2FA method %s for user %s", methodID, userID)
+	return nil
+}
+
+func (as *AuthService) SetUser2FAMethodEnabled(userID, methodID string, enabled bool) error {
+	log.Printf("SetUser2FAMethodEnabled called for user ID: %s, method ID: %s, enabled: %v", userID, methodID, enabled)
+
+	result, err := database.DB.Exec(`
+		UPDATE user_2fa_methods 
+		SET is_enabled = $1, updated_at = $2
+		WHERE user_id = $3 AND id = $4
+	`, enabled, time.Now(), userID, methodID)
+
+	if err != nil {
+		log.Printf("Error updating 2FA method %s for user %s: %v", methodID, userID, err)
+		return fmt.Errorf("failed to update 2FA method: %v", err)
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		log.Printf("Error checking rows affected: %v", err)
+		return fmt.Errorf("failed to verify update: %v", err)
+	}
+
+	if rowsAffected == 0 {
+		log.Printf("No 2FA method found with ID %s for user %s", methodID, userID)
+		return fmt.Errorf("method not found")
+	}
+
+	status := "disabled"
+	if enabled {
+		status = "enabled"
+	}
+	log.Printf("Successfully %s 2FA method %s for user %s", status, methodID, userID)
+	return nil
 }

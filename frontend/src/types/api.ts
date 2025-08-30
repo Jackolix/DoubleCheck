@@ -219,3 +219,24 @@ export interface EntraGroupsResponse {
   groups: EntraGroup[];
   count: number;
 }
+
+// 2FA Management types
+export interface TwoFAMethod {
+  id: string;
+  method_type: string;
+  name: string;
+  is_primary: boolean;
+  is_enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface User2FAMethodsResponse {
+  success: boolean;
+  methods: TwoFAMethod[];
+}
+
+export interface User2FAMethodActionResponse {
+  success: boolean;
+  message: string;
+}

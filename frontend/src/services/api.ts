@@ -293,6 +293,37 @@ export const apiService = {
     return response.data;
   },
 
+  async setupYubiKeyOATH(username: string, domain: string, deviceName: string, slot: number = 1): Promise<TOTPSetupResponse> {
+    const response = await api.post('/auth/user/setup-yubikey-oath', {
+      username,
+      domain,
+      device_name: deviceName,
+      slot
+    });
+    return response.data;
+  },
+
+  // 2FA Management
+  async getUser2FAMethods(userId: string): Promise<any> {
+    const response = await api.get(`/users/${userId}/2fa-methods`);
+    return response.data;
+  },
+
+  async deleteUser2FAMethod(userId: string, methodId: string): Promise<any> {
+    const response = await api.delete(`/users/${userId}/2fa-methods/${methodId}`);
+    return response.data;
+  },
+
+  async disableUser2FAMethod(userId: string, methodId: string): Promise<any> {
+    const response = await api.post(`/users/${userId}/2fa-methods/${methodId}/disable`);
+    return response.data;
+  },
+
+  async enableUser2FAMethod(userId: string, methodId: string): Promise<any> {
+    const response = await api.post(`/users/${userId}/2fa-methods/${methodId}/enable`);
+    return response.data;
+  },
+
   async validateOTP(request: OTPValidationRequest): Promise<OTPValidationResponse> {
     const response = await api.post('/auth/validate-otp', request);
     return response.data;

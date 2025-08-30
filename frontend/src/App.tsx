@@ -1,7 +1,7 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
-import { ConfigProvider, theme } from 'antd'
+import { ConfigProvider, theme, App as AntdApp } from 'antd'
 import { useAuthStore } from './stores/authStore'
 import { useThemeStore } from './stores/themeStore'
 import { useEffect, useState } from 'react'
@@ -9,6 +9,7 @@ import { AppLayout } from './components/layout/AppLayout'
 import { Login } from './pages/Login'
 import { Dashboard } from './pages/Dashboard'
 import { UsersList } from './pages/Users/UsersList'
+import { UserDetail } from './pages/Users/UserDetail'
 import { MachinesList } from './pages/Machines/MachinesList'
 import { MachineDetails } from './pages/Machines/MachineDetails'
 import { GlobalSettings } from './pages/Settings/GlobalSettings'
@@ -114,11 +115,13 @@ function App() {
               },
             }}
           >
-            <Router>
-              <Routes>
-                <Route path="*" element={<SetupWizard />} />
-              </Routes>
-            </Router>
+            <AntdApp>
+              <Router>
+                <Routes>
+                  <Route path="*" element={<SetupWizard />} />
+                </Routes>
+              </Router>
+            </AntdApp>
           </ConfigProvider>
           <ReactQueryDevtools initialIsOpen={false} />
         </QueryClientProvider>
@@ -142,7 +145,8 @@ function App() {
             },
           }}
         >
-          <Router>
+          <AntdApp>
+            <Router>
             {showLanding ? (
               <Routes>
                 <Route path="/" element={<LandingPage />} />
@@ -161,6 +165,7 @@ function App() {
                   <Route path="/" element={<Navigate to="/dashboard" />} />
                   <Route path="/dashboard" element={<Dashboard />} />
                   <Route path="/users" element={<UsersList />} />
+                  <Route path="/users/:userId" element={<UserDetail />} />
                   <Route path="/machines" element={<MachinesList />} />
                   <Route path="/machines/:id" element={<MachineDetails />} />
                   <Route path="/ad-sync" element={<ADSyncPage />} />
@@ -171,7 +176,8 @@ function App() {
                 </Routes>
               </AppLayout>
             )}
-          </Router>
+            </Router>
+          </AntdApp>
         </ConfigProvider>
         <ReactQueryDevtools initialIsOpen={false} />
       </QueryClientProvider>

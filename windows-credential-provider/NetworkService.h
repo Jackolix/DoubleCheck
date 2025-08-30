@@ -66,6 +66,15 @@ struct TOTPVerificationRequest {
     std::wstring method_id;
 };
 
+// YubiKey OATH Registration request
+struct YubiKeyOATHRegistrationRequest {
+    std::wstring username;
+    std::wstring domain;
+    std::wstring device_name;
+    int slot = 1; // YubiKey OATH slot (1-64)
+    std::wstring oath_type = L"hotp"; // "hotp" or "totp"
+};
+
 // User status request
 struct UserStatusRequest {
     std::wstring machine_guid;
@@ -140,6 +149,10 @@ public:
     bool RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRegistrationResponse& response);
     bool VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegistrationResponse& response);
     
+    // YubiKey OATH Registration methods
+    bool RegisterYubiKeyOATH(const YubiKeyOATHRegistrationRequest& request, TOTPRegistrationResponse& response);
+    bool VerifyYubiKeyOATH(const TOTPVerificationRequest& request, TOTPRegistrationResponse& response);
+    
     // QR Code helpers
     HBITMAP CreateQRCodeBitmap(const std::wstring& base64Data);
 
@@ -171,6 +184,7 @@ private:
     std::wstring CreateJsonFromAuthRequest(const AuthRequest& request);
     std::wstring CreateJsonFromMachineRequest(const MachineRegistrationRequest& request);
     std::wstring CreateJsonFromUserStatusRequest(const UserStatusRequest& request);
+    std::wstring CreateJsonFromYubiKeyOATHRequest(const YubiKeyOATHRegistrationRequest& request);
     bool ParseAuthResponse(const std::wstring& jsonResponse, AuthResponse& response);
     bool ParseMachineResponse(const std::wstring& jsonResponse, MachineRegistrationResponse& response);
     bool ParseTOTPResponse(const std::wstring& jsonResponse, TOTPRegistrationResponse& response);

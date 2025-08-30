@@ -94,8 +94,19 @@ func main() {
 	// Authentication endpoints
 	api.HandleFunc("/auth/user/status", handleUserStatus(authService)).Methods("POST")
 	api.HandleFunc("/auth/user/setup-totp", handleSetupTOTP(authService)).Methods("POST")
+	api.HandleFunc("/auth/user/setup-yubikey-oath", handleSetupYubiKeyOATH(authService)).Methods("POST")
 	api.HandleFunc("/auth/user/verify-totp-setup", handleVerifyTOTPSetup(authService)).Methods("POST")
 	api.HandleFunc("/auth/validate-otp", handleValidateOTP(authService)).Methods("POST")
+
+	// 2FA Management endpoints (admin)
+	api.HandleFunc("/users/{user_id}/2fa-methods", handleGetUser2FAMethods(authService)).Methods("GET")
+	api.HandleFunc("/users/{user_id}/2fa-methods", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}", handleDeleteUser2FAMethod(authService)).Methods("DELETE")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/disable", handleDisableUser2FAMethod(authService)).Methods("POST")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/disable", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/enable", handleEnableUser2FAMethod(authService)).Methods("POST")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/enable", handleOptions).Methods("OPTIONS")
 
 	// Admin authentication endpoints (no auth required)
 	api.HandleFunc("/admin/login", handleAdminLogin(adminService)).Methods("POST")
@@ -239,8 +250,13 @@ func main() {
 	fmt.Println("  Authentication:")
 	fmt.Println("    POST /api/v1/auth/user/status")
 	fmt.Println("    POST /api/v1/auth/user/setup-totp")
+	fmt.Println("    POST /api/v1/auth/user/setup-yubikey-oath")
 	fmt.Println("    POST /api/v1/auth/user/verify-totp-setup")
 	fmt.Println("    POST /api/v1/auth/validate-otp")
+	fmt.Println("    GET  /api/v1/users/{user_id}/2fa-methods")
+	fmt.Println("    DELETE /api/v1/users/{user_id}/2fa-methods/{method_id}")
+	fmt.Println("    POST /api/v1/users/{user_id}/2fa-methods/{method_id}/disable")
+	fmt.Println("    POST /api/v1/users/{user_id}/2fa-methods/{method_id}/enable")
 	fmt.Println("  Admin Authentication:")
 	fmt.Println("    POST /api/v1/admin/login")
 	fmt.Println("    POST /api/v1/admin/logout")
@@ -480,6 +496,85 @@ func handleSetupTOTP(authService *services.AuthService) http.HandlerFunc {
 		response, err := authService.SetupTOTP(req.Username, req.Domain, req.DeviceName)
 		if err != nil {
 			log.Printf("Error setting up TOTP: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		if !response.Success {
+			w.WriteHeader(http.StatusConflict)
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
+func handleSetupYubiKeyOATH(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		log.Printf("handleSetupYubiKeyOATH: Handler called")
+		
+		machine := r.Context().Value("machine").(*models.Machine)
+		log.Printf("handleSetupYubiKeyOATH: Machine context retrieved: %s", machine.MachineGUID)
+
+		var req struct {
+			Username   string `json:"username"`
+			Domain     string `json:"domain"`
+			DeviceName string `json:"device_name"`
+			Slot       int    `json:"slot,omitempty"`      // YubiKey OATH slot (1 or 2)
+			OathType   string `json:"oath_type,omitempty"` // "hotp" or "totp"
+		}
+
+		log.Printf("handleSetupYubiKeyOATH: About to decode JSON request body")
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			log.Printf("handleSetupYubiKeyOATH: JSON decode error: %v", err)
+			http.Error(w, "Invalid JSON", http.StatusBadRequest)
+			return
+		}
+		
+		// If no slot specified, default to slot 1
+		if req.Slot == 0 {
+			req.Slot = 1
+		}
+		
+		// If no oath type specified, default to HOTP for backward compatibility
+		if req.OathType == "" {
+			req.OathType = "hotp"
+		}
+		
+		// Validate slot number (YubiKey supports slots 1-64, but commonly 1-2)
+		if req.Slot < 1 || req.Slot > 64 {
+			http.Error(w, "Invalid slot number. Must be between 1 and 64", http.StatusBadRequest)
+			return
+		}
+		
+		// Validate oath type
+		if req.OathType != "hotp" && req.OathType != "totp" {
+			http.Error(w, "Invalid oath_type. Must be 'hotp' or 'totp'", http.StatusBadRequest)
+			return
+		}
+		
+		// Include slot in device name for identification
+		deviceName := fmt.Sprintf("%s (Slot %d)", req.DeviceName, req.Slot)
+		
+		log.Printf("handleSetupYubiKeyOATH: JSON decoded successfully: username='%s', domain='%s', device_name='%s', slot=%d, oath_type='%s'", req.Username, req.Domain, req.DeviceName, req.Slot, req.OathType)
+
+		if req.Domain != "" {
+			log.Printf("YubiKey OATH setup request for %s@%s with device %s slot %d (%s) from machine %s", req.Username, req.Domain, req.DeviceName, req.Slot, req.OathType, machine.MachineGUID)
+		} else {
+			log.Printf("YubiKey OATH setup request for %s with device %s slot %d (%s) from machine %s", req.Username, req.DeviceName, req.Slot, req.OathType, machine.MachineGUID)
+		}
+
+		// Call appropriate setup method based on oath_type
+		var response *services.TOTPSetupResponse
+		var err error
+		
+		if req.OathType == "totp" {
+			response, err = authService.SetupYubiKeyTOTP(req.Username, req.Domain, deviceName)
+		} else {
+			response, err = authService.SetupYubiKeyHOTP(req.Username, req.Domain, deviceName)
+		}
+		if err != nil {
+			log.Printf("Error setting up YubiKey OATH: %v", err)
 			http.Error(w, "Internal server error", http.StatusInternalServerError)
 			return
 		}
@@ -825,6 +920,138 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
+}
+
+// 2FA Management Handlers
+func handleGetUser2FAMethods(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		userID := vars["user_id"]
+
+		if userID == "" {
+			http.Error(w, "User ID is required", http.StatusBadRequest)
+			return
+		}
+
+		log.Printf("Getting 2FA methods for user ID: %s", userID)
+
+		methods, err := authService.GetUser2FAMethods(userID)
+		if err != nil {
+			log.Printf("Error getting 2FA methods: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		response := map[string]interface{}{
+			"success": true,
+			"methods": methods,
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
+func handleDeleteUser2FAMethod(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		userID := vars["user_id"]
+		methodID := vars["method_id"]
+
+		if userID == "" || methodID == "" {
+			http.Error(w, "User ID and Method ID are required", http.StatusBadRequest)
+			return
+		}
+
+		log.Printf("Deleting 2FA method %s for user %s", methodID, userID)
+
+		err := authService.DeleteUser2FAMethod(userID, methodID)
+		if err != nil {
+			log.Printf("Error deleting 2FA method: %v", err)
+			if err.Error() == "method not found" {
+				http.Error(w, "2FA method not found", http.StatusNotFound)
+			} else {
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+			}
+			return
+		}
+
+		response := map[string]interface{}{
+			"success": true,
+			"message": "2FA method deleted successfully",
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
+func handleDisableUser2FAMethod(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		userID := vars["user_id"]
+		methodID := vars["method_id"]
+
+		if userID == "" || methodID == "" {
+			http.Error(w, "User ID and Method ID are required", http.StatusBadRequest)
+			return
+		}
+
+		log.Printf("Disabling 2FA method %s for user %s", methodID, userID)
+
+		err := authService.SetUser2FAMethodEnabled(userID, methodID, false)
+		if err != nil {
+			log.Printf("Error disabling 2FA method: %v", err)
+			if err.Error() == "method not found" {
+				http.Error(w, "2FA method not found", http.StatusNotFound)
+			} else {
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+			}
+			return
+		}
+
+		response := map[string]interface{}{
+			"success": true,
+			"message": "2FA method disabled successfully",
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
+func handleEnableUser2FAMethod(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		userID := vars["user_id"]
+		methodID := vars["method_id"]
+
+		if userID == "" || methodID == "" {
+			http.Error(w, "User ID and Method ID are required", http.StatusBadRequest)
+			return
+		}
+
+		log.Printf("Enabling 2FA method %s for user %s", methodID, userID)
+
+		err := authService.SetUser2FAMethodEnabled(userID, methodID, true)
+		if err != nil {
+			log.Printf("Error enabling 2FA method: %v", err)
+			if err.Error() == "method not found" {
+				http.Error(w, "2FA method not found", http.StatusNotFound)
+			} else {
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+			}
+			return
+		}
+
+		response := map[string]interface{}{
+			"success": true,
+			"message": "2FA method enabled successfully",
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
 }
 
 func handleOptions(w http.ResponseWriter, r *http.Request) {
