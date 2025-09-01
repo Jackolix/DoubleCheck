@@ -40,6 +40,7 @@ public:
     BOOL ShowTOTPRegistration(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
     BOOL ShowQRRegistrationDialog(HWND hwndParent, const std::wstring& username);
     BOOL ShowYubiKeyOATHSetup(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
+    BOOL ShowYubiKeyOTPSetup(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
     
     // Dialog procedures (static for use as callbacks)
     static INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
@@ -49,6 +50,9 @@ public:
     // YubiKey OATH dialog procedures
     static INT_PTR CALLBACK YubiKeySetupDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
     static INT_PTR CALLBACK YubiKeyVerifyDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
+    
+    // YubiKey OTP dialog procedure (separate from OATH)
+    static INT_PTR CALLBACK YubiKeyOTPSetupDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
 
 private:
     CredentialUIManager() = default;

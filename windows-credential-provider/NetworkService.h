@@ -75,6 +75,29 @@ struct YubiKeyOATHRegistrationRequest {
     std::wstring oath_type = L"hotp"; // "hotp" or "totp"
 };
 
+// YubiKey OTP registration request (different from OATH)
+struct YubiKeyOTPSetupRequest {
+    std::wstring username;
+    std::wstring domain;
+    std::wstring device_name;
+    int slot = 1; // YubiKey OTP slot (1 or 2)
+    std::wstring method_type = L"otp"; // "otp" or "oath"
+};
+
+// YubiKey OTP setup response
+struct YubiKeyOTPSetupResponse {
+    bool success = false;
+    std::wstring message;
+    std::wstring error;
+    std::wstring setup_token;
+    std::wstring method_id;
+    std::wstring aes_key;      // 32-char hex string
+    std::wstring private_id;   // 12-char hex string
+    std::wstring public_id;    // Will be set after programming
+    int slot = 1;              // YubiKey slot (1 or 2)
+    std::wstring method_type = L"otp"; // "otp" or "oath"
+};
+
 // User status request
 struct UserStatusRequest {
     std::wstring machine_guid;
@@ -99,6 +122,18 @@ struct UserStatusResponse {
     // Enforcement configuration
     std::wstring enforcement_mode = L"all_users"; // "all_users", "registered_only", "disabled"
     bool allow_fallback = true;
+    
+    // Smart login flow controls
+    bool show_otp_field = true;         // Whether to show OTP input field
+    bool seamless_auth = false;         // Skip OTP field entirely
+    std::wstring primary_method_type;   // Type of user's primary method
+};
+
+// Seamless YubiKey authentication request
+struct SeamlessAuthRequest {
+    std::wstring username;
+    std::wstring domain;
+    std::wstring otp_code;  // Generated OATH code from client-side YubiKey
 };
 
 // Machine registration request
@@ -144,6 +179,9 @@ public:
     
     // User status check
     bool CheckUserStatus(const UserStatusRequest& request, UserStatusResponse& response);
+    
+    // Seamless YubiKey authentication
+    bool SeamlessYubiKeyAuth(const SeamlessAuthRequest& request, AuthResponse& response);
 
     // TOTP Registration methods
     bool RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRegistrationResponse& response);
@@ -152,6 +190,9 @@ public:
     // YubiKey OATH Registration methods
     bool RegisterYubiKeyOATH(const YubiKeyOATHRegistrationRequest& request, TOTPRegistrationResponse& response);
     bool VerifyYubiKeyOATH(const TOTPVerificationRequest& request, TOTPRegistrationResponse& response);
+    
+    // YubiKey OTP methods (different from OATH)
+    bool SetupYubiKeyOTP(const YubiKeyOTPSetupRequest& request, YubiKeyOTPSetupResponse& response);
     
     // QR Code helpers
     HBITMAP CreateQRCodeBitmap(const std::wstring& base64Data);
@@ -188,6 +229,7 @@ private:
     bool ParseAuthResponse(const std::wstring& jsonResponse, AuthResponse& response);
     bool ParseMachineResponse(const std::wstring& jsonResponse, MachineRegistrationResponse& response);
     bool ParseTOTPResponse(const std::wstring& jsonResponse, TOTPRegistrationResponse& response);
+    bool ParseYubiKeyOTPResponse(const std::wstring& jsonResponse, YubiKeyOTPSetupResponse& response);
     bool ParseUserStatusResponse(const std::wstring& jsonResponse, UserStatusResponse& response);
     void ParseServerConfig(const std::wstring& jsonResponse, size_t configStart, MachineRegistrationResponse& response);
     

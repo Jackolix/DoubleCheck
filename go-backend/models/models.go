@@ -64,6 +64,13 @@ type TwoFAMethod struct {
 	IsEnabled            bool       `json:"is_enabled" db:"is_enabled"`
 	LastUsed             *time.Time `json:"last_used" db:"last_used"`
 	HOTPCounter          *int64     `json:"hotp_counter,omitempty" db:"hotp_counter"` // For HOTP methods only
+	// YubiKey OTP specific fields
+	YubikeyAESKey        *string    `json:"-" db:"yubikey_aes_key"`        // AES-128 key for YubiKey OTP validation
+	YubikeyPrivateID     *string    `json:"-" db:"yubikey_private_id"`     // Private ID for YubiKey OTP validation
+	YubikeyUsageCounter  *int64     `json:"-" db:"yubikey_usage_counter"`  // Usage counter for YubiKey OTP
+	YubikeySessionCounter *int64    `json:"-" db:"yubikey_session_counter"` // Session counter for YubiKey OTP
+	YubikeySlot          *int       `json:"yubikey_slot,omitempty" db:"yubikey_slot"` // YubiKey slot (1 or 2)
+	YubikeyMethodType    *string    `json:"yubikey_method_type,omitempty" db:"yubikey_method_type"` // "otp" or "oath"
 	CreatedAt            time.Time  `json:"created_at" db:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at" db:"updated_at"`
 }
@@ -200,6 +207,7 @@ const (
 	MethodTypeYubiKeyOATH    = "yubikey_oath"      // Legacy - for backward compatibility
 	MethodTypeYubiKeyTOTP    = "yubikey_totp"      // YubiKey time-based OATH
 	MethodTypeYubiKeyHOTP    = "yubikey_hotp"      // YubiKey counter-based OATH
+	MethodTypeYubiKeyOTP     = "yubikey_otp"       // YubiKey OTP (button press, AES validation)
 	MethodTypeBackupCode     = "backup_code"
 )
 
@@ -280,4 +288,27 @@ func (a *AdminUser) CanViewUsers() bool {
 // AdminSession helper methods
 func (s *AdminSession) IsExpired() bool {
 	return s.ExpiresAt.Before(time.Now())
+}
+
+// OrganizationPolicies represents policy settings for an organization
+type OrganizationPolicies struct {
+	RequireYubiKeyOTP   bool     `json:"require_yubikey_otp"`   // Force YubiKey OTP over OATH
+	AllowedMethods      []string `json:"allowed_methods"`       // Control which methods users can register
+	RequirePhysicalMFA  bool     `json:"require_physical_mfa"`  // Require physical device (no smartphone TOTP)
+	AutoEnrollYubiKey   bool     `json:"auto_enroll_yubikey"`   // Auto-enroll detected YubiKeys
+}
+
+// Organization helper methods
+func (o *Organization) GetPolicies() (*OrganizationPolicies, error) {
+	var policies OrganizationPolicies
+	if o.Settings == "" {
+		// Return defaults
+		policies.AllowedMethods = []string{MethodTypeTOTP, MethodTypeYubiKeyTOTP, MethodTypeYubiKeyHOTP, MethodTypeYubiKeyOTP}
+		return &policies, nil
+	}
+	
+	// Parse JSON settings - in production this would use json.Unmarshal
+	// For now return defaults
+	policies.AllowedMethods = []string{MethodTypeTOTP, MethodTypeYubiKeyTOTP, MethodTypeYubiKeyHOTP, MethodTypeYubiKeyOTP}
+	return &policies, nil
 }

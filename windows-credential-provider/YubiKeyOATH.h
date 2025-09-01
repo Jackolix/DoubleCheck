@@ -52,6 +52,15 @@ namespace YubiKeyOATH {
         DWORD counter;      // For HOTP
         bool touch_required;
     };
+
+    // YubiKey OTP Configuration (different from OATH)
+    struct OTPCredential {
+        std::vector<BYTE> aes_key;      // 16-byte AES-128 key
+        std::vector<BYTE> private_id;   // 6-byte private ID
+        std::string public_id;          // 6-byte public ID (ModHex encoded)
+        BYTE slot;                      // YubiKey slot (1 or 2)
+        bool short_press;               // Short press vs long press
+    };
     
     class YubiKeyInterface {
     private:
@@ -67,6 +76,7 @@ namespace YubiKeyOATH {
         std::vector<BYTE> BuildPutAPDU(const OATHCredential& cred);
         std::vector<BYTE> BuildCalculateAPDU(const std::string& name, const BYTE* challenge = nullptr, DWORD challengeLen = 0);
         bool ParseOATHResponse(const BYTE* response, DWORD respLen, std::string& result);
+        WORD GetStatusWord(const BYTE* response, DWORD respLen);
         
     public:
         YubiKeyInterface();
@@ -93,6 +103,11 @@ namespace YubiKeyOATH {
         std::string CalculateTOTP(const std::string& name);
         std::string CalculateTOTPWithTime(const std::string& name, time_t timestamp);
         bool ValidateCode(const std::string& name, const std::string& code);
+
+        // YubiKey OTP operations (different from OATH)
+        bool ProgramOTPSlot(const OTPCredential& credential);
+        std::string GetOTPPublicID(BYTE slot);
+        bool DeleteOTPSlot(BYTE slot);
         
         // Utility methods
         static std::vector<BYTE> GenerateSecret(size_t length = 20);

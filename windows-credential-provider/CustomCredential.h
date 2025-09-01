@@ -103,6 +103,10 @@ private:
     BOOL ValidatePassword(PCWSTR pwzPassword);
     BOOL ValidateOtpCode(PCWSTR pwzOtpCode);
     HRESULT SwitchToOtpStep();
+    HRESULT SwitchToSmartOtpStep();
+    HRESULT PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr, 
+                                       PWSTR* ppwszOptionalStatusText, 
+                                       CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
 
     // Post-login helper
     void SetPostLogin2FARequired();
@@ -142,6 +146,9 @@ private:
     HBITMAP                                 _hQRCodeBitmap;
     std::string                             _setupToken;
     std::string                             _methodID;
+    
+    // Smart login flow state
+    UserStatusResponse                      _smartLoginFlow;
     
     // Parent window handle for dialogs
     HWND                                    _hwndParent;

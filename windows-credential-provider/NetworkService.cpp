@@ -225,6 +225,29 @@ bool NetworkService::CheckUserStatus(const UserStatusRequest& request, UserStatu
     }
 }
 
+bool NetworkService::SeamlessYubiKeyAuth(const SeamlessAuthRequest& request, AuthResponse& response) {
+    OutputDebugStringW(L"[2FA-DEBUG] SeamlessYubiKeyAuth called\n");
+    
+    // Build JSON request
+    std::wstring jsonData = L"{"
+        L"\"username\":\"" + EscapeJsonString(request.username) + L"\","
+        L"\"domain\":\"" + EscapeJsonString(request.domain) + L"\","
+        L"\"otp_code\":\"" + EscapeJsonString(request.otp_code) + L"\""
+        L"}";
+    
+    std::wstring path = serverPath_ + L"/auth/seamless-yubikey";
+    std::wstring responseStr;
+    
+    if (SendHttpRequest(path, jsonData, responseStr)) {
+        OutputDebugStringW((L"[2FA-DEBUG] Seamless auth response: " + responseStr + L"\n").c_str());
+        return ParseAuthResponse(responseStr, response);
+    } else {
+        response.success = false;
+        response.message = L"Network request failed for seamless authentication";
+        return false;
+    }
+}
+
 // Helper function to escape JSON strings
 std::wstring NetworkService::EscapeJsonString(const std::wstring& str) {
     std::wstring escaped;
@@ -852,6 +875,29 @@ bool NetworkService::ParseUserStatusResponse(const std::wstring& jsonResponse, U
             response.allow_fallback = false;
         }
         
+        // Extract smart login flow fields
+        if (jsonResponse.find(L"\"show_otp_field\":true") != std::wstring::npos) {
+            response.show_otp_field = true;
+        } else if (jsonResponse.find(L"\"show_otp_field\":false") != std::wstring::npos) {
+            response.show_otp_field = false;
+        }
+        
+        if (jsonResponse.find(L"\"seamless_auth\":true") != std::wstring::npos) {
+            response.seamless_auth = true;
+        } else if (jsonResponse.find(L"\"seamless_auth\":false") != std::wstring::npos) {
+            response.seamless_auth = false;
+        }
+        
+        // Extract primary_method_type
+        size_t methodStart = jsonResponse.find(L"\"primary_method_type\":\"");
+        if (methodStart != std::wstring::npos) {
+            methodStart += 23; // Length of "\"primary_method_type\":\""
+            size_t methodEnd = jsonResponse.find(L"\"", methodStart);
+            if (methodEnd != std::wstring::npos) {
+                response.primary_method_type = jsonResponse.substr(methodStart, methodEnd - methodStart);
+            }
+        }
+        
         return true;
     } else {
         response.success = false;
@@ -1162,4 +1208,128 @@ bool NetworkService::SendLogsToServer(const std::wstring& jsonLogs) {
         OutputDebugStringW(L"[2FA-DEBUG] Failed to send logs to server\n");
         return false;
     }
+}
+
+bool NetworkService::SetupYubiKeyOTP(const YubiKeyOTPSetupRequest& request, YubiKeyOTPSetupResponse& response) {
+    OutputDebugStringW(L"[2FA-DEBUG] SetupYubiKeyOTP called\n");
+    
+    if (!initialized_ && !Initialize()) {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to initialize NetworkService for YubiKey OTP setup\n");
+        return false;
+    }
+
+    // Build JSON request
+    std::wstring jsonData = L"{";
+    jsonData += L"\"username\":\"" + EscapeJsonString(request.username) + L"\",";
+    jsonData += L"\"domain\":\"" + EscapeJsonString(request.domain) + L"\",";
+    jsonData += L"\"device_name\":\"" + EscapeJsonString(request.device_name) + L"\",";
+    jsonData += L"\"slot\":" + std::to_wstring(request.slot) + L",";
+    jsonData += L"\"method_type\":\"" + EscapeJsonString(request.method_type) + L"\"";
+    jsonData += L"}";
+
+    std::wstring jsonResponse;
+    std::wstring path = serverPath_ + L"/auth/user/setup-yubikey-otp";
+    
+    if (!SendHttpRequest(path, jsonData, jsonResponse)) {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to send YubiKey OTP setup request\n");
+        return false;
+    }
+
+    return ParseYubiKeyOTPResponse(jsonResponse, response);
+}
+
+bool NetworkService::ParseYubiKeyOTPResponse(const std::wstring& jsonResponse, YubiKeyOTPSetupResponse& response) {
+    OutputDebugStringW((L"[2FA-DEBUG] Parsing YubiKey OTP response: " + jsonResponse + L"\n").c_str());
+    
+    // Simple JSON parsing for YubiKey OTP response
+    response.success = jsonResponse.find(L"\"success\":true") != std::wstring::npos;
+    
+    // Extract message
+    size_t msgStart = jsonResponse.find(L"\"message\":\"");
+    if (msgStart != std::wstring::npos) {
+        msgStart += 11; // Skip "message":"
+        size_t msgEnd = jsonResponse.find(L"\"", msgStart);
+        if (msgEnd != std::wstring::npos) {
+            response.message = jsonResponse.substr(msgStart, msgEnd - msgStart);
+        }
+    }
+    
+    // Extract error
+    size_t errStart = jsonResponse.find(L"\"error\":\"");
+    if (errStart != std::wstring::npos) {
+        errStart += 9; // Skip "error":"
+        size_t errEnd = jsonResponse.find(L"\"", errStart);
+        if (errEnd != std::wstring::npos) {
+            response.error = jsonResponse.substr(errStart, errEnd - errStart);
+        }
+    }
+    
+    // Extract setup_token
+    size_t tokenStart = jsonResponse.find(L"\"setup_token\":\"");
+    if (tokenStart != std::wstring::npos) {
+        tokenStart += 15; // Skip "setup_token":"
+        size_t tokenEnd = jsonResponse.find(L"\"", tokenStart);
+        if (tokenEnd != std::wstring::npos) {
+            response.setup_token = jsonResponse.substr(tokenStart, tokenEnd - tokenStart);
+        }
+    }
+    
+    // Extract method_id
+    size_t methodStart = jsonResponse.find(L"\"method_id\":\"");
+    if (methodStart != std::wstring::npos) {
+        methodStart += 13; // Skip "method_id":"
+        size_t methodEnd = jsonResponse.find(L"\"", methodStart);
+        if (methodEnd != std::wstring::npos) {
+            response.method_id = jsonResponse.substr(methodStart, methodEnd - methodStart);
+        }
+    }
+    
+    // Extract aes_key
+    size_t aesStart = jsonResponse.find(L"\"aes_key\":\"");
+    if (aesStart != std::wstring::npos) {
+        aesStart += 11; // Skip "aes_key":"
+        size_t aesEnd = jsonResponse.find(L"\"", aesStart);
+        if (aesEnd != std::wstring::npos) {
+            response.aes_key = jsonResponse.substr(aesStart, aesEnd - aesStart);
+        }
+    }
+    
+    // Extract private_id
+    size_t privStart = jsonResponse.find(L"\"private_id\":\"");
+    if (privStart != std::wstring::npos) {
+        privStart += 14; // Skip "private_id":"
+        size_t privEnd = jsonResponse.find(L"\"", privStart);
+        if (privEnd != std::wstring::npos) {
+            response.private_id = jsonResponse.substr(privStart, privEnd - privStart);
+        }
+    }
+    
+    // Extract slot
+    size_t slotStart = jsonResponse.find(L"\"slot\":");
+    if (slotStart != std::wstring::npos) {
+        slotStart += 7; // Skip "slot":
+        size_t slotEnd = jsonResponse.find_first_of(L",}", slotStart);
+        if (slotEnd != std::wstring::npos) {
+            std::wstring slotStr = jsonResponse.substr(slotStart, slotEnd - slotStart);
+            response.slot = _wtoi(slotStr.c_str());
+        }
+    }
+    
+    // Extract method_type
+    size_t typeStart = jsonResponse.find(L"\"method_type\":\"");
+    if (typeStart != std::wstring::npos) {
+        typeStart += 15; // Skip "method_type":"
+        size_t typeEnd = jsonResponse.find(L"\"", typeStart);
+        if (typeEnd != std::wstring::npos) {
+            response.method_type = jsonResponse.substr(typeStart, typeEnd - typeStart);
+        }
+    }
+    
+    std::wstring debugMsg = L"[2FA-DEBUG] YubiKey OTP response parsed: success=";
+    debugMsg += response.success ? L"true" : L"false";
+    debugMsg += L", slot=" + std::to_wstring(response.slot);
+    debugMsg += L", method_type=" + response.method_type;
+    debugMsg += L"\n";
+    OutputDebugStringW(debugMsg.c_str());
+    return true;
 }

@@ -17,6 +17,7 @@
 // Enhanced OTP setup controls
 #define IDC_TOTP_SETUP_BUTTON           310
 #define IDC_HOTP_SETUP_BUTTON           311
+#define IDC_YUBIKEY_OTP_SETUP_BUTTON    313
 #define IDC_SETUP_INSTRUCTIONS          312
 #define IDC_SKIP_DEBUG                  320
 
@@ -44,7 +45,7 @@
 #define IDC_QR_VERIFY_BUTTON           406
 #define IDC_QR_CANCEL_BUTTON           407
 
-// YubiKey OATH Setup Dialogs
+// YubiKey Setup Dialogs
 #define IDD_YUBIKEY_SETUP_DIALOG        800
 #define IDC_YUBIKEY_HEADLINE            801
 #define IDC_YUBIKEY_INSTRUCTIONS        802
@@ -54,15 +55,29 @@
 #define IDC_YUBIKEY_CONTINUE            806
 #define IDC_YUBIKEY_TOTP_RADIO          807
 #define IDC_YUBIKEY_HOTP_RADIO          808
+#define IDC_YUBIKEY_OTP_RADIO           809
+#define IDC_YUBIKEY_SLOT1_RADIO         810
+#define IDC_YUBIKEY_SLOT2_RADIO         811
+#define IDC_YUBIKEY_OTP_GROUP           812
+#define IDC_YUBIKEY_OATH_GROUP          813
 
-#define IDD_YUBIKEY_VERIFY_DIALOG       810
-#define IDC_YUBIKEY_ACCOUNT_DISPLAY     811
-#define IDC_YUBIKEY_SECRET_DISPLAY      812
-#define IDC_YUBIKEY_SLOT_DISPLAY        813
-#define IDC_YUBIKEY_CODE_INPUT          814
-#define IDC_YUBIKEY_VERIFY              815
-#define IDC_YUBIKEY_BACK                816
-#define IDC_YUBIKEY_GENERATE            817
+// YubiKey OTP Setup Dialog (separate from OATH)
+#define IDD_YUBIKEY_OTP_SETUP_DIALOG    830
+#define IDC_YUBIKEY_INITIALIZE          831
+#define IDC_YUBIKEY_PROGRAM             832
+#define IDC_YUBIKEY_PROGRAM_GROUP       833
+#define IDC_YUBIKEY_TEST_GROUP          834
+#define IDC_YUBIKEY_TEST_INPUT          835
+#define IDC_YUBIKEY_TEST_VERIFY         836
+
+#define IDD_YUBIKEY_VERIFY_DIALOG       820
+#define IDC_YUBIKEY_ACCOUNT_DISPLAY     821
+#define IDC_YUBIKEY_SECRET_DISPLAY      822
+#define IDC_YUBIKEY_SLOT_DISPLAY        823
+#define IDC_YUBIKEY_CODE_INPUT          824
+#define IDC_YUBIKEY_VERIFY              825
+#define IDC_YUBIKEY_BACK                826
+#define IDC_YUBIKEY_GENERATE            827
 
 // Simple OTP Setup Dialog
 #define IDD_OTP_SETUP_DIALOG            700

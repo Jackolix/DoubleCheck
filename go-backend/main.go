@@ -95,8 +95,10 @@ func main() {
 	api.HandleFunc("/auth/user/status", handleUserStatus(authService)).Methods("POST")
 	api.HandleFunc("/auth/user/setup-totp", handleSetupTOTP(authService)).Methods("POST")
 	api.HandleFunc("/auth/user/setup-yubikey-oath", handleSetupYubiKeyOATH(authService)).Methods("POST")
+	api.HandleFunc("/auth/user/setup-yubikey-otp", handleSetupYubiKeyOTP(authService)).Methods("POST")
 	api.HandleFunc("/auth/user/verify-totp-setup", handleVerifyTOTPSetup(authService)).Methods("POST")
 	api.HandleFunc("/auth/validate-otp", handleValidateOTP(authService)).Methods("POST")
+	api.HandleFunc("/auth/seamless-yubikey", handleSeamlessYubiKeyAuth(authService)).Methods("POST")
 
 	// 2FA Management endpoints (admin)
 	api.HandleFunc("/users/{user_id}/2fa-methods", handleGetUser2FAMethods(authService)).Methods("GET")
@@ -588,6 +590,67 @@ func handleSetupYubiKeyOATH(authService *services.AuthService) http.HandlerFunc 
 	}
 }
 
+func handleSetupYubiKeyOTP(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		log.Printf("handleSetupYubiKeyOTP: Handler called")
+		
+		machine := r.Context().Value("machine").(*models.Machine)
+		log.Printf("handleSetupYubiKeyOTP: Machine context retrieved: %s", machine.MachineGUID)
+
+		var req struct {
+			Username   string `json:"username"`
+			Domain     string `json:"domain"`
+			DeviceName string `json:"device_name"`
+			Slot       int    `json:"slot,omitempty"`       // YubiKey slot (1 or 2)
+			MethodType string `json:"method_type,omitempty"` // "otp" or "oath"
+		}
+
+		log.Printf("handleSetupYubiKeyOTP: About to decode JSON request body")
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			log.Printf("handleSetupYubiKeyOTP: JSON decode error: %v", err)
+			http.Error(w, "Invalid JSON", http.StatusBadRequest)
+			return
+		}
+		
+		// If no slot specified, default to slot 1
+		if req.Slot == 0 {
+			req.Slot = 1
+		}
+		
+		// If no method type specified, default to "otp"
+		if req.MethodType == "" {
+			req.MethodType = "otp"
+		}
+		
+		log.Printf("handleSetupYubiKeyOTP: JSON decoded successfully: username='%s', domain='%s', device_name='%s', slot=%d, method_type='%s'", req.Username, req.Domain, req.DeviceName, req.Slot, req.MethodType)
+
+		if req.Domain != "" {
+			log.Printf("YubiKey setup request for %s@%s with device %s slot %d type %s from machine %s", req.Username, req.Domain, req.DeviceName, req.Slot, req.MethodType, machine.MachineGUID)
+		} else {
+			log.Printf("YubiKey setup request for %s with device %s slot %d type %s from machine %s", req.Username, req.DeviceName, req.Slot, req.MethodType, machine.MachineGUID)
+		}
+
+		response, err := authService.SetupYubiKeyOTP(req.Username, req.Domain, req.DeviceName, req.Slot, req.MethodType)
+		if err != nil {
+			log.Printf("Error setting up YubiKey OTP: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		log.Printf("SetupYubiKeyOTP response: Success=%t, Message='%s', Error='%s'", response.Success, response.Message, response.Error)
+
+		if !response.Success {
+			log.Printf("YubiKey OTP setup failed - returning 400 status")
+			w.WriteHeader(http.StatusBadRequest)
+		} else {
+			log.Printf("YubiKey OTP setup successful - returning 200 status")
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
 func handleVerifyTOTPSetup(authService *services.AuthService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		log.Printf("handleVerifyTOTPSetup: Handler called")
@@ -663,6 +726,45 @@ func handleValidateOTP(authService *services.AuthService) http.HandlerFunc {
 		if !response.Success {
 			if response.Error == "ACCOUNT_LOCKED" {
 				w.WriteHeader(http.StatusTooManyRequests)
+			} else {
+				w.WriteHeader(http.StatusUnauthorized)
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
+func handleSeamlessYubiKeyAuth(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		machine := r.Context().Value("machine").(*models.Machine)
+
+		var req struct {
+			Username string `json:"username"`
+			Domain   string `json:"domain"`
+			OTPCode  string `json:"otp_code"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid JSON", http.StatusBadRequest)
+			return
+		}
+
+		log.Printf("Seamless YubiKey auth for %s@%s from machine %s with OTP code: %s",
+			req.Username, req.Domain, machine.MachineGUID, req.OTPCode)
+
+		response, err := authService.SeamlessYubiKeyAuth(req.Username, req.Domain, req.OTPCode, machine.MachineGUID)
+		if err != nil {
+			log.Printf("Error in seamless YubiKey auth: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		if !response.Success {
+			if response.Error == "USER_LOCKED" {
+				w.WriteHeader(http.StatusTooManyRequests)
+			} else if response.Error == "YUBIKEY_NOT_FOUND" {
+				w.WriteHeader(http.StatusServiceUnavailable)
 			} else {
 				w.WriteHeader(http.StatusUnauthorized)
 			}

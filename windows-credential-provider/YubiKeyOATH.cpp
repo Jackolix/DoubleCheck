@@ -423,6 +423,13 @@ LONG YubiKeyInterface::SendAPDU(const BYTE* command, DWORD cmdLen, BYTE* respons
     return SCardTransmit(hCard, &ioRequest, command, cmdLen, NULL, response, respLen);
 }
 
+WORD YubiKeyInterface::GetStatusWord(const BYTE* response, DWORD respLen) {
+    if (respLen < 2) {
+        return 0x0000; // Invalid response
+    }
+    return (response[respLen - 2] << 8) | response[respLen - 1];
+}
+
 bool YubiKeyInterface::PutCredential(const OATHCredential& credential) {
     if (!connected) {
         SetLastError("Not connected to YubiKey");
@@ -877,4 +884,146 @@ bool YubiKeyInterface::ValidateCode(const std::string& name, const std::string& 
     
     std::string calculatedHOTP = CalculateHOTP(name);
     return calculatedHOTP == code;
+}
+
+// YubiKey OTP Programming Methods (different from OATH)
+
+bool YubiKeyInterface::ProgramOTPSlot(const OTPCredential& credential) {
+    if (!connected) {
+        SetLastError("Not connected to YubiKey");
+        return false;
+    }
+    
+    // YubiKey OTP programming uses different APDUs than OATH
+    // This requires YubiKey OTP application (0xA0000005272001)
+    
+    // First select YubiKey OTP application
+    std::vector<BYTE> selectCmd = { 0x00, 0xA4, 0x04, 0x00 };
+    std::vector<BYTE> otpAID = { 0xA0, 0x00, 0x00, 0x05, 0x27, 0x20, 0x01 };
+    selectCmd.push_back((BYTE)otpAID.size());
+    selectCmd.insert(selectCmd.end(), otpAID.begin(), otpAID.end());
+    
+    BYTE response[256];
+    DWORD responseLen = sizeof(response);
+    
+    LONG result = SCardTransmit(hCard, SCARD_PCI_T1, selectCmd.data(), 
+        (DWORD)selectCmd.size(), nullptr, response, &responseLen);
+    
+    if (result != SCARD_S_SUCCESS) {
+        SetLastError("Failed to select YubiKey OTP application: " + std::to_string(result));
+        return false;
+    }
+    
+    WORD sw = GetStatusWord(response, responseLen);
+    if (sw != SW_SUCCESS) {
+        SetLastError("YubiKey OTP application not available: " + std::to_string(sw));
+        return false;
+    }
+    
+    // Program the OTP slot with AES key and private ID
+    // YubiKey OTP slot programming APDU format:
+    // CLA INS P1 P2 Lc [Data] Le
+    std::vector<BYTE> programCmd = { 0x00, 0x01, credential.slot, 0x00 };
+    
+    // Build OTP configuration data
+    std::vector<BYTE> configData;
+    
+    // AES key (16 bytes)
+    configData.insert(configData.end(), credential.aes_key.begin(), credential.aes_key.end());
+    
+    // Private ID (6 bytes)
+    configData.insert(configData.end(), credential.private_id.begin(), credential.private_id.end());
+    
+    // Add configuration flags (enable OTP, etc.)
+    configData.push_back(0x20); // Configuration flags
+    configData.push_back(0x00); // Extended flags
+    
+    programCmd.push_back((BYTE)configData.size());
+    programCmd.insert(programCmd.end(), configData.begin(), configData.end());
+    
+    result = SCardTransmit(hCard, SCARD_PCI_T1, programCmd.data(), 
+        (DWORD)programCmd.size(), nullptr, response, &responseLen);
+    
+    if (result != SCARD_S_SUCCESS) {
+        SetLastError("Failed to program YubiKey OTP slot: " + std::to_string(result));
+        return false;
+    }
+    
+    sw = GetStatusWord(response, responseLen);
+    if (sw == SW_SUCCESS) {
+        SetLastError("");
+        return true;
+    } else {
+        SetLastError("Program OTP slot failed: " + std::to_string(sw));
+        return false;
+    }
+}
+
+std::string YubiKeyInterface::GetOTPPublicID(BYTE slot) {
+    if (!connected) {
+        SetLastError("Not connected to YubiKey");
+        return "";
+    }
+    
+    // Get public ID from specified slot
+    std::vector<BYTE> getPublicIDCmd = { 0x00, 0x02, slot, 0x00, 0x00 };
+    
+    BYTE response[256];
+    DWORD responseLen = sizeof(response);
+    
+    LONG result = SCardTransmit(hCard, SCARD_PCI_T1, getPublicIDCmd.data(), 
+        (DWORD)getPublicIDCmd.size(), nullptr, response, &responseLen);
+    
+    if (result != SCARD_S_SUCCESS) {
+        SetLastError("Failed to get public ID: " + std::to_string(result));
+        return "";
+    }
+    
+    WORD sw = GetStatusWord(response, responseLen);
+    if (sw == SW_SUCCESS && responseLen >= 8) {
+        // Convert 6-byte public ID to ModHex
+        std::string hexID = "";
+        for (DWORD i = 0; i < 6 && i < responseLen - 2; i++) {
+            char buf[3];
+            sprintf_s(buf, sizeof(buf), "%02x", response[i]);
+            hexID += buf;
+        }
+        
+        // Convert to ModHex (YubiKey format)
+        // This is a simplified conversion - real implementation needs proper ModHex encoding
+        return hexID; // For now, return hex - should be converted to ModHex
+    }
+    
+    SetLastError("Get public ID failed: " + std::to_string(sw));
+    return "";
+}
+
+bool YubiKeyInterface::DeleteOTPSlot(BYTE slot) {
+    if (!connected) {
+        SetLastError("Not connected to YubiKey");
+        return false;
+    }
+    
+    // Delete/clear the specified OTP slot
+    std::vector<BYTE> deleteCmd = { 0x00, 0x03, slot, 0x00, 0x00 };
+    
+    BYTE response[256];
+    DWORD responseLen = sizeof(response);
+    
+    LONG result = SCardTransmit(hCard, SCARD_PCI_T1, deleteCmd.data(), 
+        (DWORD)deleteCmd.size(), nullptr, response, &responseLen);
+    
+    if (result != SCARD_S_SUCCESS) {
+        SetLastError("Failed to delete OTP slot: " + std::to_string(result));
+        return false;
+    }
+    
+    WORD sw = GetStatusWord(response, responseLen);
+    if (sw == SW_SUCCESS) {
+        SetLastError("");
+        return true;
+    } else {
+        SetLastError("Delete OTP slot failed: " + std::to_string(sw));
+        return false;
+    }
 }

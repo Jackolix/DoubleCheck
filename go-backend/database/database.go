@@ -247,6 +247,11 @@ func runMigrations() error {
 		return fmt.Errorf("failed to ensure all tables exist: %v", err)
 	}
 	
+	// Update existing tables with any missing columns
+	if err := updateExistingTables(); err != nil {
+		log.Printf("Warning: failed to update existing tables: %v", err)
+	}
+	
 	// Check if the old columns still exist (existing migration)
 	var columnExists bool
 	err := DB.Get(&columnExists, `
@@ -897,6 +902,7 @@ func updateExistingTables() error {
 	}{
 		// Organizations table updates
 		{"organizations", "settings", "JSONB DEFAULT '{}'"},
+		{"organizations", "yubikey_policies", "JSONB DEFAULT '{}'"},
 		
 		// Machines table updates
 		{"machines", "organization_id", "UUID REFERENCES organizations(id)"},
@@ -927,6 +933,13 @@ func updateExistingTables() error {
 		{"user_2fa_methods", "last_used", "TIMESTAMP"},
 		{"user_2fa_methods", "hotp_counter", "BIGINT DEFAULT NULL"},
 		{"user_2fa_methods", "updated_at", "TIMESTAMP DEFAULT NOW()"},
+		// YubiKey OTP specific columns
+		{"user_2fa_methods", "yubikey_aes_key", "TEXT"},
+		{"user_2fa_methods", "yubikey_private_id", "VARCHAR(32)"},
+		{"user_2fa_methods", "yubikey_usage_counter", "BIGINT DEFAULT 0"},
+		{"user_2fa_methods", "yubikey_session_counter", "BIGINT DEFAULT 0"},
+		{"user_2fa_methods", "yubikey_slot", "INTEGER"},
+		{"user_2fa_methods", "yubikey_method_type", "VARCHAR(20)"},
 		
 		// Auth attempts table updates
 		{"auth_attempts", "attempt_type", "VARCHAR(50) DEFAULT 'password'"},

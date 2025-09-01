@@ -19,7 +19,8 @@ enum SAMPLE_FIELD_ID
     SFI_SETUP_INSTRUCTION = 6,
     SFI_TOTP_INPUT = 7,
     SFI_SETUP_BUTTON = 8,
-    SFI_NUM_FIELDS = 9,
+    SFI_GENERATE_CODE_BUTTON = 9,
+    SFI_NUM_FIELDS = 10,
 };
 
 // The first value indicates when the tile is displayed (selected, not selected)
@@ -48,6 +49,7 @@ static const FIELD_STATE_PAIR s_rgFieldStatePairs[] =
     { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_SETUP_INSTRUCTION - hidden until setup needed
     { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_TOTP_INPUT - hidden until setup needed  
     { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_SETUP_BUTTON - hidden until setup needed
+    { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_GENERATE_CODE_BUTTON - hidden until needed
 };
 
 // Field descriptors for unlock and logon.
@@ -62,4 +64,5 @@ static const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR s_rgCredProvFieldDescriptors[]
     { SFI_SETUP_INSTRUCTION, CPFT_LARGE_TEXT,    const_cast<LPWSTR>(L"Scan QR code with authenticator app") },
     { SFI_TOTP_INPUT,        CPFT_EDIT_TEXT,     const_cast<LPWSTR>(L"Enter 6-digit code")               },
     { SFI_SETUP_BUTTON,      CPFT_COMMAND_LINK,  const_cast<LPWSTR>(L"Complete Setup")                  },
+    { SFI_GENERATE_CODE_BUTTON, CPFT_COMMAND_LINK, const_cast<LPWSTR>(L"Generate Code")                },
 };

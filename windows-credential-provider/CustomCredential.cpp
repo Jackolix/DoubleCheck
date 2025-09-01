@@ -16,6 +16,7 @@
 #include "NetworkService.h"
 #include "CredentialUIManager.h"
 #include "CredentialUtilityManager.h"
+#include "YubiKeyOATH.h"
 #include "resource.h"
 #include <string>
 #include "dll.h"
@@ -507,6 +508,158 @@ HRESULT CustomCredential::SwitchToOtpStep()
     return hr;
 }
 
+HRESULT CustomCredential::SwitchToSmartOtpStep()
+{
+    OutputDebugStringW(L"[2FA-DEBUG] SwitchToSmartOtpStep called\n");
+
+    HRESULT hr = S_OK;
+
+    if (_pCredProvCredentialEvents)
+    {
+        _pCredProvCredentialEvents->BeginFieldUpdates();
+
+        // Hide password field and show OTP field
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_PASSWORD, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_OTP_CODE, CPFS_DISPLAY_IN_SELECTED_TILE);
+
+        // Always hide the Generate Code button (YubiKey OATH methods now auto-validate)
+        _pCredProvCredentialEvents->SetFieldState(this, SFI_GENERATE_CODE_BUTTON, CPFS_HIDDEN);
+
+        // Clear the OTP field and set focus
+        _pCredProvCredentialEvents->SetFieldString(this, SFI_OTP_CODE, L"");
+        _pCredProvCredentialEvents->SetFieldInteractiveState(this, SFI_OTP_CODE, CPFIS_FOCUSED);
+
+        // Set appropriate instruction text based on method type
+        std::wstring instructionText = L"Enter your authentication code";
+        if (_smartLoginFlow.primary_method_type == L"yubikey_otp") {
+            instructionText = L"Press your YubiKey button to auto-type the code";
+        }
+        
+        // Update instruction field if it exists
+        if (SFI_SETUP_INSTRUCTION < SFI_NUM_FIELDS) {
+            _pCredProvCredentialEvents->SetFieldString(this, SFI_SETUP_INSTRUCTION, instructionText.c_str());
+            _pCredProvCredentialEvents->SetFieldState(this, SFI_SETUP_INSTRUCTION, CPFS_DISPLAY_IN_SELECTED_TILE);
+        }
+
+        _pCredProvCredentialEvents->EndFieldUpdates();
+
+        _fOtpStep = true;
+        OutputDebugStringW(L"[2FA-DEBUG] Successfully switched to smart OTP step\n");
+    }
+    else
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] No credential events interface available\n");
+    }
+
+    return hr;
+}
+
+HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr, 
+                                                     PWSTR* ppwszOptionalStatusText, 
+                                                     CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
+{
+    OutputDebugStringW(L"[2FA-DEBUG] PerformSeamlessYubiKeyAuth called\n");
+
+    // Extract username and domain
+    std::wstring username, domain;
+    ExtractUsernameAndDomain(username, domain);
+
+    // Generate OATH code using client-side YubiKey
+    OutputDebugStringW(L"[2FA-DEBUG] Initializing YubiKey for seamless OATH code generation\n");
+    YubiKeyOATH::YubiKeyInterface yubikey;
+    
+    if (!yubikey.Initialize()) {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to initialize YubiKey interface for seamless auth\n");
+        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+        SHStrDupW(L"YubiKey service unavailable. Please ensure YubiKey drivers are installed.", ppwszOptionalStatusText);
+        *pcpsiOptionalStatusIcon = CPSI_ERROR;
+        return S_FALSE;  // Block seamless auth, allow retry
+    }
+    
+    if (!yubikey.IsYubiKeyPresent()) {
+        OutputDebugStringW(L"[2FA-DEBUG] YubiKey not detected for seamless auth\n");
+        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+        SHStrDupW(L"YubiKey not detected. Please insert your YubiKey and try again.", ppwszOptionalStatusText);
+        *pcpsiOptionalStatusIcon = CPSI_WARNING;
+        return S_FALSE;  // Block seamless auth, allow retry
+    }
+    
+    if (!yubikey.Connect()) {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to connect to YubiKey for seamless auth\n");
+        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+        SHStrDupW(L"Failed to connect to YubiKey. Please ensure it's properly inserted and try again.", ppwszOptionalStatusText);
+        *pcpsiOptionalStatusIcon = CPSI_ERROR;
+        return S_FALSE;  // Block seamless auth, allow retry
+    }
+
+    // Convert username to string for credential lookup
+    int len = WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, NULL, 0, NULL, NULL);
+    std::string credentialName(len, 0);
+    WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, &credentialName[0], len, NULL, NULL);
+    if (credentialName.back() == '\0') credentialName.pop_back(); // Remove null terminator
+
+    OutputDebugStringW((L"[2FA-DEBUG] Generating OATH code for credential: " + username + L"\n").c_str());
+    
+    // Generate OATH code (try TOTP first, fallback to HOTP)
+    std::string otpCode = yubikey.CalculateTOTP(credentialName);
+    if (otpCode.empty()) {
+        OutputDebugStringW(L"[2FA-DEBUG] TOTP generation failed, trying HOTP\n");
+        otpCode = yubikey.CalculateHOTP(credentialName);
+    }
+    
+    if (otpCode.empty()) {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to generate OATH code for seamless auth\n");
+        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+        SHStrDupW(L"YubiKey authentication failed. No OATH credentials found on YubiKey.", ppwszOptionalStatusText);
+        *pcpsiOptionalStatusIcon = CPSI_ERROR;
+        return S_FALSE;  // Block seamless auth, allow retry
+    }
+
+    // Convert OTP code to wstring
+    len = MultiByteToWideChar(CP_UTF8, 0, otpCode.c_str(), -1, NULL, 0);
+    std::wstring wOtpCode(len, 0);
+    MultiByteToWideChar(CP_UTF8, 0, otpCode.c_str(), -1, &wOtpCode[0], len);
+    if (wOtpCode.back() == L'\0') wOtpCode.pop_back(); // Remove null terminator
+
+    OutputDebugStringW((L"[2FA-DEBUG] Generated OATH code: " + wOtpCode + L"\n").c_str());
+
+    // Create seamless auth request with generated code
+    SeamlessAuthRequest request;
+    request.username = username;
+    request.domain = domain;
+    request.otp_code = wOtpCode;
+
+    // Call the seamless authentication API
+    NetworkService& networkService = NetworkService::GetInstance();
+    AuthResponse response;
+
+    bool success = networkService.SeamlessYubiKeyAuth(request, response);
+
+    if (success && response.success) {
+        OutputDebugStringW(L"[2FA-DEBUG] Seamless YubiKey authentication successful - proceeding with login\n");
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Seamless YubiKey authentication successful");
+        
+        // Authentication successful - allow flow to continue to credential serialization
+        OutputDebugStringW(L"[2FA-DEBUG] Seamless authentication complete - returning to main flow for credential serialization\n");
+        return S_OK;
+    } else {
+        OutputDebugStringW(L"[2FA-DEBUG] Seamless YubiKey authentication failed - falling back to manual OTP\n");
+        std::wstring errorMsg = L"YubiKey authentication failed. Please enter your verification code manually.";
+        
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"Seamless YubiKey authentication failed");
+        
+        // Fall back to showing OTP field
+        HRESULT hr = SwitchToSmartOtpStep();
+        if (SUCCEEDED(hr))
+        {
+            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+            hr = SHStrDupW(errorMsg.c_str(), ppwszOptionalStatusText);
+            *pcpsiOptionalStatusIcon = CPSI_WARNING;
+        }
+        return hr;
+    }
+}
+
 // Initializes one credential with the field information passed in.
 HRESULT CustomCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     _In_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR const* rgcpfd,
@@ -749,6 +902,15 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                     if (networkService.CheckUserStatus(request, response) && response.success) {
                         hasServerInfo = true;
                         isRegistered = response.user_exists && response.has_2fa_methods;
+                        
+                        // Store smart login flow information
+                        _smartLoginFlow = response;
+                        
+                        std::wstring flowMsg = L"[2FA-DEBUG] Smart login flow - showOTP=" + std::wstring(response.show_otp_field ? L"true" : L"false") + 
+                                              L", seamless=" + std::wstring(response.seamless_auth ? L"true" : L"false") + 
+                                              L", method=" + response.primary_method_type + L"\n";
+                        OutputDebugStringW(flowMsg.c_str());
+                        
                         OutputDebugStringW(L"[2FA-DEBUG] Using server data for registration status\n");
                         
                         // Handle special case: user doesn't exist and enforcement is "all_users"
@@ -803,17 +965,47 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                 }
                 else
                 {
-                    // User already registered - require OTP before login
-                    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Password valid, user already registered - proceeding to OTP step");
-                    OutputDebugStringW(L"[2FA-DEBUG] User already registered - switching to OTP step\n");
+                    // User already registered - apply smart login flow logic
+                    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Password valid, user already registered - applying smart login flow");
+                    OutputDebugStringW(L"[2FA-DEBUG] User already registered - applying smart login flow\n");
 
-                    hr = SwitchToOtpStep();
-                    if (SUCCEEDED(hr))
-                    {
-                        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-                        hr = S_OK;
+                    // Check if we have smart login flow information from server
+                    if (hasServerInfo && _smartLoginFlow.success) {
+                        if (_smartLoginFlow.seamless_auth) {
+                            // Seamless authentication - skip OTP field entirely
+                            OutputDebugStringW(L"[2FA-DEBUG] Seamless auth enabled - performing automatic YubiKey authentication\n");
+                            hr = PerformSeamlessYubiKeyAuth(pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+                            if (hr != S_OK) {
+                                return hr;  // Return on any non-success result
+                            }
+                            // On success, continue to credential serialization below
+                            OutputDebugStringW(L"[2FA-DEBUG] Seamless auth succeeded - continuing to credential serialization\n");
+                        } else if (!_smartLoginFlow.show_otp_field) {
+                            // Don't show OTP field - proceed directly to login (this shouldn't happen if configured correctly)
+                            OutputDebugStringW(L"[2FA-DEBUG] OTP field disabled but seamless auth not enabled - proceeding with login\n");
+                            // Continue to credential serialization below
+                        } else {
+                            // Show OTP field with appropriate UI based on method type
+                            OutputDebugStringW(L"[2FA-DEBUG] Showing OTP field with smart UI controls\n");
+                            hr = SwitchToSmartOtpStep();
+                            if (SUCCEEDED(hr))
+                            {
+                                *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+                                hr = S_OK;
+                            }
+                            return hr;
+                        }
+                    } else {
+                        // Fallback to traditional OTP step if no server info
+                        OutputDebugStringW(L"[2FA-DEBUG] No smart flow info - falling back to traditional OTP step\n");
+                        hr = SwitchToOtpStep();
+                        if (SUCCEEDED(hr))
+                        {
+                            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+                            hr = S_OK;
+                        }
+                        return hr;
                     }
-                    return hr;
                 }
             }
             else
@@ -829,7 +1021,40 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
         }
         else
         {
-            // Step 3: Validate OTP (for already registered users in OTP step)
+            // Password already validated - check if we should attempt seamless auth again
+            OutputDebugStringW(L"[2FA-DEBUG] Step 3: Password already validated, checking for seamless auth\n");
+            
+            // Re-check user status for seamless auth possibility
+            ConfigService& config = ConfigService::GetInstance();
+            NetworkService& networkService = NetworkService::GetInstance();
+            
+            if (networkService.Initialize()) {
+                // Extract username and domain
+                std::wstring username, domain;
+                ExtractUsernameAndDomain(username, domain);
+                
+                UserStatusRequest request;
+                request.machine_guid = config.GetMachineGUID();
+                request.username = username;
+                request.domain = domain;
+                
+                UserStatusResponse response;
+                if (networkService.CheckUserStatus(request, response) && response.success) {
+                    if (response.seamless_auth) {
+                        // Seamless auth is enabled - perform it again
+                        OutputDebugStringW(L"[2FA-DEBUG] Seamless auth enabled on repeat attempt - performing automatic YubiKey authentication\n");
+                        hr = PerformSeamlessYubiKeyAuth(pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+                        if (hr != S_OK) {
+                            return hr;  // Return on failure, continue on success
+                        }
+                        // On success, continue to credential serialization below
+                        OutputDebugStringW(L"[2FA-DEBUG] Repeat seamless auth succeeded - continuing to credential serialization\n");
+                        goto SerializeCredentials;  // Jump to credential serialization
+                    }
+                }
+            }
+            
+            // No seamless auth - proceed with manual OTP validation
             OutputDebugStringW(L"[2FA-DEBUG] Step 3: Validating OTP\n");
 
             if (!ValidateOtpCode(_rgFieldStrings[SFI_OTP_CODE]))
@@ -849,6 +1074,7 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
     }
 
     // Complete credential serialization for all paths
+SerializeCredentials:
     OutputDebugStringW(L"[2FA-DEBUG] Proceeding with credential serialization\n");
 
     if (_fIsLocalUser)
@@ -879,6 +1105,9 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                             pcpcs->clsidCredentialProvider = CLSID_Custom;
                             *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
                             OutputDebugStringW(L"[2FA-DEBUG] Kerberos authentication completed successfully\n");
+                            std::wstring debugMsg = L"[2FA-DEBUG] Credential serialization: ulAuthPackage=" + std::to_wstring(ulAuthPackage) + 
+                                                   L", cbSerialization=" + std::to_wstring(pcpcs->cbSerialization) + L"\n";
+                            OutputDebugStringW(debugMsg.c_str());
                         }
                     }
                 }
@@ -935,8 +1164,14 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
         }
     }
 
-    std::wstring finalResult = L"[2FA-DEBUG] Final result: " + std::to_wstring(hr) + L"\n";
+    std::wstring finalResult = L"[2FA-DEBUG] Final result: " + std::to_wstring(hr) + L", pcpgsr: " + std::to_wstring(*pcpgsr) + L"\n";
     OutputDebugStringW(finalResult.c_str());
+    
+    if (SUCCEEDED(hr) && *pcpgsr == CPGSR_RETURN_CREDENTIAL_FINISHED) {
+        std::wstring credInfo = L"[2FA-DEBUG] Returning credentials: cbSerialization=" + std::to_wstring(pcpcs->cbSerialization) + 
+                               L", ulAuthPackage=" + std::to_wstring(pcpcs->ulAuthenticationPackage) + L"\n";
+        OutputDebugStringW(credInfo.c_str());
+    }
 
     return hr;
 }
