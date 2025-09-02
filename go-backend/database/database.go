@@ -1081,27 +1081,32 @@ func addColumnIfNotExists(tableName, columnName, columnDefinition string) error 
 func ensureAllTablesExist() error {
 	log.Println("Checking database schema completeness...")
 
-	// Define all required tables and their creation functions
-	tables := map[string]func() error{
-		"organizations":               createOrganizationsTable,
-		"admin_users":                createAdminUsersTable,
-		"admin_sessions":             createAdminSessionsTable,
-		"machines":                   createMachinesTable,
-		"users":                      createUsersTable,
-		"user_2fa_methods":           createUser2FAMethodsTable,
-		"auth_attempts":              createAuthAttemptsTable,
-		"offline_otp_cache":          createOfflineOTPCacheTable,
-		"deploy_tokens":              createDeployTokensTable,
-		"manual_tokens":              createManualTokensTable,
-		"config_templates":           createConfigTemplatesTable,
-		"machine_configs":            createMachineConfigsTable,
-		"system_settings":            createSystemSettingsTable,
-		"ad_sync_jobs":              createADSyncJobsTable,
-		"ad_sync_config":            createADSyncConfigTable,
+	// Define all required tables and their creation functions in dependency order
+	tables := []struct {
+		name string
+		createFunc func() error
+	}{
+		{"organizations", createOrganizationsTable},
+		{"admin_users", createAdminUsersTable},
+		{"users", createUsersTable},
+		{"machines", createMachinesTable},
+		{"admin_sessions", createAdminSessionsTable},
+		{"user_2fa_methods", createUser2FAMethodsTable},
+		{"auth_attempts", createAuthAttemptsTable},
+		{"offline_otp_cache", createOfflineOTPCacheTable},
+		{"deploy_tokens", createDeployTokensTable},
+		{"manual_tokens", createManualTokensTable},
+		{"config_templates", createConfigTemplatesTable},
+		{"machine_configs", createMachineConfigsTable},
+		{"system_settings", createSystemSettingsTable},
+		{"ad_sync_jobs", createADSyncJobsTable},
+		{"ad_sync_config", createADSyncConfigTable},
 	}
 
 	// Check each table and create if missing
-	for tableName, createFunc := range tables {
+	for _, table := range tables {
+		tableName := table.name
+		createFunc := table.createFunc
 		exists, err := tableExists(tableName)
 		if err != nil {
 			return fmt.Errorf("failed to check if table %s exists: %v", tableName, err)
@@ -1241,9 +1246,17 @@ func createUsersTable() error {
 			require_2fa BOOLEAN DEFAULT true,
 			locked_until TIMESTAMP,
 			created_at TIMESTAMP DEFAULT NOW(),
-			updated_at TIMESTAMP DEFAULT NOW(),
-			UNIQUE(username, COALESCE(domain, ''))
+			updated_at TIMESTAMP DEFAULT NOW()
 		);
+	`)
+	if err != nil {
+		return err
+	}
+	
+	// Create unique index to handle NULL domains properly
+	_, err = DB.Exec(`
+		CREATE UNIQUE INDEX IF NOT EXISTS users_username_domain_unique_idx 
+		ON users (username, COALESCE(domain, ''))
 	`)
 	return err
 }
@@ -1462,26 +1475,7 @@ func insertDefaultData() error {
 		log.Println("Default organization created successfully")
 	}
 
-	// Insert default admin user (username: admin, password: admin123 - CHANGE THIS!)
-	_, err = DB.Exec(`
-		INSERT INTO admin_users (id, username, email, password_hash, role, is_enabled, created_at, updated_at)
-		VALUES (
-			uuid_generate_v4(),
-			'admin',
-			'admin@localhost',
-			'$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi',
-			'super_admin',
-			true,
-			NOW(),
-			NOW()
-		)
-		ON CONFLICT (username) DO NOTHING
-	`)
-	if err != nil {
-		log.Printf("Warning: failed to insert default admin user: %v", err)
-	} else {
-		log.Println("Default admin user ensured (username: admin, password: admin123)")
-	}
+	// Note: No default admin user created - setup wizard will handle first admin creation
 
 	// Insert default system settings (already implemented in createSystemSettingsTable)
 
