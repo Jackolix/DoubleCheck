@@ -39,6 +39,7 @@ public:
     BOOL ShowRegistrationFallback(HWND hwndParent, const std::wstring& username);
     BOOL ShowTOTPRegistration(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
     BOOL ShowQRRegistrationDialog(HWND hwndParent, const std::wstring& username);
+    BOOL ShowYubiKeyOptionsDialog(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
     BOOL ShowYubiKeyOATHSetup(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
     BOOL ShowYubiKeyOTPSetup(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
     
@@ -51,8 +52,15 @@ public:
     static INT_PTR CALLBACK YubiKeySetupDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
     static INT_PTR CALLBACK YubiKeyVerifyDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
     
+    // YubiKey options dialog procedure
+    static INT_PTR CALLBACK YubiKeyOptionsDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
+    
     // YubiKey OTP dialog procedure (separate from OATH)
     static INT_PTR CALLBACK YubiKeyOTPSetupDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
+    
+    // Helper methods for simplified YubiKey setup
+    static BOOL ProgramAndTestYubiKeyTOTP(HWND hDlg, const std::wstring& username, const std::wstring& domain, int slot, const std::wstring& deviceName);
+    static BOOL ProgramAndTestYubiKeyOTP(HWND hDlg, const std::wstring& username, const std::wstring& domain, int slot, const std::wstring& deviceName);
 
 private:
     CredentialUIManager() = default;

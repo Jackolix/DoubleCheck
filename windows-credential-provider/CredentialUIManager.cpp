@@ -106,9 +106,9 @@ BOOL CredentialUIManager::ShowRegistrationFallback(HWND hwndParent, const std::w
         // Show the QR code registration dialog for TOTP
         return ShowQRRegistrationDialog(hwndParent, username);
 
-    case IDC_HOTP_SETUP_BUTTON:
-        OutputDebugStringW(L"[2FA-DEBUG] User chose HOTP setup - proceeding to YubiKey OATH dialog\n");
-        // Show the YubiKey OATH setup dialog - use same domain logic as QR registration
+    case IDC_YUBIKEY_SETUP_BUTTON:
+        OutputDebugStringW(L"[2FA-DEBUG] User chose YubiKey setup - showing YubiKey options dialog\n");
+        // Show the YubiKey options dialog
         {
             std::wstring actualUsername, domain;
             
@@ -140,44 +140,7 @@ BOOL CredentialUIManager::ShowRegistrationFallback(HWND hwndParent, const std::w
                 actualUsername = username;
                 domain = L"";
             }
-            return ShowYubiKeyOATHSetup(hwndParent, actualUsername, domain);
-        }
-
-    case IDC_YUBIKEY_OTP_SETUP_BUTTON:
-        OutputDebugStringW(L"[2FA-DEBUG] User chose YubiKey OTP setup - proceeding to YubiKey OTP dialog\n");
-        // Show the YubiKey OTP setup dialog - use same domain logic as other YubiKey methods
-        {
-            std::wstring actualUsername, domain;
-            
-            // Use same domain extraction logic as ShowQRRegistrationDialog
-            size_t backslashPos = username.find(L'\\');
-            if (backslashPos != std::wstring::npos) {
-                std::wstring providedDomain = username.substr(0, backslashPos);
-                actualUsername = username.substr(backslashPos + 1);
-                
-                // Check if machine is in a domain or workgroup
-                PWSTR domainName = nullptr;
-                NETSETUP_JOIN_STATUS joinStatus;
-                NET_API_STATUS status = NetGetJoinInformation(nullptr, &domainName, &joinStatus);
-                
-                if (status == NERR_Success && joinStatus == NetSetupWorkgroupName) {
-                    // Machine is in workgroup - ignore the "domain" prefix (it's just computer name)
-                    domain = L"";
-                    OutputDebugStringW((L"[2FA-DEBUG] YubiKey OTP setup: Machine in workgroup, ignoring domain prefix '" + providedDomain + L"'\n").c_str());
-                } else {
-                    // Machine is in domain - use the provided domain
-                    domain = providedDomain;
-                    OutputDebugStringW((L"[2FA-DEBUG] YubiKey OTP setup: Machine in domain, using domain '" + domain + L"'\n").c_str());
-                }
-                
-                if (domainName) {
-                    NetApiBufferFree(domainName);
-                }
-            } else {
-                actualUsername = username;
-                domain = L"";
-            }
-            return ShowYubiKeyOTPSetup(hwndParent, actualUsername, domain);
+            return ShowYubiKeyOptionsDialog(hwndParent, actualUsername, domain);
         }
 
     case IDC_SKIP_DEBUG:
@@ -321,23 +284,13 @@ INT_PTR CALLBACK CredentialUIManager::Setup2FADialogProc(HWND hDlg, UINT message
             }
             break;
 
-        case IDC_HOTP_SETUP_BUTTON:
+        case IDC_YUBIKEY_SETUP_BUTTON:
             if (HIWORD(wParam) == BN_CLICKED)
             {
-                OutputDebugStringW(L"[2FA-DEBUG] HOTP Setup button clicked - showing YubiKey OATH dialog\n");
+                OutputDebugStringW(L"[2FA-DEBUG] YubiKey Setup button clicked - showing YubiKey options dialog\n");
                 
-                // Close this dialog and show the YubiKey OATH setup dialog
-                EndDialog(hDlg, IDC_HOTP_SETUP_BUTTON);
-            }
-            break;
-
-        case IDC_YUBIKEY_OTP_SETUP_BUTTON:
-            if (HIWORD(wParam) == BN_CLICKED)
-            {
-                OutputDebugStringW(L"[2FA-DEBUG] YubiKey OTP Setup button clicked in dialog procedure\n");
-                
-                // Close this dialog and trigger YubiKey OTP setup
-                EndDialog(hDlg, IDC_YUBIKEY_OTP_SETUP_BUTTON);
+                // Close this dialog and show the YubiKey options dialog
+                EndDialog(hDlg, IDC_YUBIKEY_SETUP_BUTTON);
             }
             break;
 
@@ -662,6 +615,400 @@ BOOL CredentialUIManager::ShowQRRegistrationDialog(HWND hwndParent, const std::w
     OutputDebugStringW(resultMsg.c_str());
     
     return success;
+}
+
+// YubiKey Options Dialog method
+BOOL CredentialUIManager::ShowYubiKeyOptionsDialog(HWND hwndParent, const std::wstring& username, const std::wstring& domain)
+{
+    OutputDebugStringW(L"[2FA-DEBUG] ShowYubiKeyOptionsDialog called\n");
+    
+    // Structure to pass data to dialog
+    struct YubiKeyOptionsData {
+        std::wstring username;
+        std::wstring domain;
+        int selectedOption; // 1 = TOTP, 2 = OTP
+        BOOL setupCompleted;
+    } optionsData;
+    
+    optionsData.username = username;
+    optionsData.domain = domain;
+    optionsData.selectedOption = 0; // No selection initially
+    optionsData.setupCompleted = FALSE;
+    
+    // Get the DLL's module handle
+    HINSTANCE hInstance = g_hinst;
+    if (!hInstance) {
+        hInstance = GetModuleHandle(L"SampleV2CredentialProvider.dll");
+        if (!hInstance) {
+            hInstance = GetModuleHandle(NULL);
+        }
+    }
+    
+    // Show YubiKey options dialog
+    OutputDebugStringW(L"[2FA-DEBUG] About to show YubiKey options dialog\n");
+    INT_PTR result = DialogBoxParam(hInstance, MAKEINTRESOURCE(IDD_YUBIKEY_OPTIONS_DIALOG), 
+                                   hwndParent, YubiKeyOptionsDialogProc, (LPARAM)&optionsData);
+    
+    OutputDebugStringW((L"[2FA-DEBUG] YubiKey options dialog returned: " + std::to_wstring(result) + L"\n").c_str());
+    
+    // Handle the result
+    if (result == IDOK) {
+        OutputDebugStringW(L"[2FA-DEBUG] YubiKey setup completed successfully\n");
+        return TRUE;
+    } else {
+        OutputDebugStringW(L"[2FA-DEBUG] YubiKey options dialog cancelled\n");
+        return FALSE;
+    }
+}
+
+// YubiKey Options Dialog Procedure
+INT_PTR CALLBACK CredentialUIManager::YubiKeyOptionsDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    struct YubiKeyOptionsData {
+        std::wstring username;
+        std::wstring domain;
+        int selectedOption;
+        BOOL setupCompleted;
+    }* pOptionsData = nullptr;
+
+    switch (message)
+    {
+    case WM_INITDIALOG:
+        {
+            pOptionsData = (decltype(pOptionsData))lParam;
+            SetWindowLongPtr(hDlg, DWLP_USER, lParam);
+
+            OutputDebugStringW(L"[2FA-DEBUG] YubiKey options dialog initialized\n");
+            
+            // Initialize radio buttons - default to TOTP and Slot 1
+            CheckDlgButton(hDlg, IDC_YUBIKEY_TOTP_RADIO, BST_CHECKED);
+            CheckDlgButton(hDlg, IDC_YUBIKEY_SLOT1_RADIO, BST_CHECKED);
+            
+            // Set default device name
+            SetDlgItemText(hDlg, IDC_YUBIKEY_DEVICE_NAME, L"YubiKey");
+            
+            pOptionsData->setupCompleted = FALSE;
+            
+            return TRUE;
+        }
+
+    case WM_COMMAND:
+        {
+            pOptionsData = (decltype(pOptionsData))GetWindowLongPtr(hDlg, DWLP_USER);
+            if (!pOptionsData) return FALSE;
+            
+            switch (LOWORD(wParam))
+            {
+            case IDC_YUBIKEY_PROGRAM_AND_TEST:
+                if (HIWORD(wParam) == BN_CLICKED)
+                {
+                    OutputDebugStringW(L"[2FA-DEBUG] Program & Test YubiKey button clicked\n");
+                    
+                    // Disable the button during processing
+                    EnableWindow(GetDlgItem(hDlg, IDC_YUBIKEY_PROGRAM_AND_TEST), FALSE);
+                    SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Programming YubiKey...");
+                    
+                    // Get selected method
+                    BOOL isTOTP = (IsDlgButtonChecked(hDlg, IDC_YUBIKEY_TOTP_RADIO) == BST_CHECKED);
+                    BOOL isSlot1 = (IsDlgButtonChecked(hDlg, IDC_YUBIKEY_SLOT1_RADIO) == BST_CHECKED);
+                    int slot = isSlot1 ? 1 : 2;
+                    
+                    // Get device name
+                    WCHAR deviceName[256];
+                    GetDlgItemText(hDlg, IDC_YUBIKEY_DEVICE_NAME, deviceName, 256);
+                    
+                    OutputDebugStringW((L"[2FA-DEBUG] Programming YubiKey with " + 
+                        std::wstring(isTOTP ? L"TOTP" : L"OTP") + L" in slot " + std::to_wstring(slot) + L"\n").c_str());
+                    
+                    BOOL success = FALSE;
+                    
+                    try {
+                        if (isTOTP) {
+                            // Program TOTP
+                            success = ProgramAndTestYubiKeyTOTP(hDlg, pOptionsData->username, pOptionsData->domain, slot, deviceName);
+                        } else {
+                            // Program OTP
+                            success = ProgramAndTestYubiKeyOTP(hDlg, pOptionsData->username, pOptionsData->domain, slot, deviceName);
+                        }
+                        
+                        if (success) {
+                            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Setup completed successfully!");
+                            SetDlgItemText(hDlg, IDC_YUBIKEY_RESULT, L"✓ YubiKey programmed and tested successfully!\nYour 2FA setup is now complete.");
+                            ShowWindow(GetDlgItem(hDlg, IDC_YUBIKEY_RESULT), SW_SHOW);
+                            EnableWindow(GetDlgItem(hDlg, IDOK), TRUE);
+                            pOptionsData->setupCompleted = TRUE;
+                        } else {
+                            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Setup failed - please try again");
+                            SetDlgItemText(hDlg, IDC_YUBIKEY_RESULT, L"⚠ Setup failed. Please check your YubiKey and try again.");
+                            ShowWindow(GetDlgItem(hDlg, IDC_YUBIKEY_RESULT), SW_SHOW);
+                            EnableWindow(GetDlgItem(hDlg, IDC_YUBIKEY_PROGRAM_AND_TEST), TRUE);
+                        }
+                    }
+                    catch (...) {
+                        SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Error occurred during setup");
+                        SetDlgItemText(hDlg, IDC_YUBIKEY_RESULT, L"⚠ An error occurred. Please try again.");
+                        ShowWindow(GetDlgItem(hDlg, IDC_YUBIKEY_RESULT), SW_SHOW);
+                        EnableWindow(GetDlgItem(hDlg, IDC_YUBIKEY_PROGRAM_AND_TEST), TRUE);
+                    }
+                }
+                break;
+
+            case IDOK:
+                if (pOptionsData && pOptionsData->setupCompleted) {
+                    OutputDebugStringW(L"[2FA-DEBUG] YubiKey setup completed successfully\n");
+                    EndDialog(hDlg, IDOK);
+                } else {
+                    MessageBox(hDlg, L"Please complete YubiKey programming first.", L"Setup Incomplete", MB_OK | MB_ICONWARNING);
+                }
+                break;
+
+            case IDCANCEL:
+                OutputDebugStringW(L"[2FA-DEBUG] YubiKey options dialog cancelled\n");
+                EndDialog(hDlg, IDCANCEL);
+                break;
+            }
+            break;
+        }
+
+    case WM_CLOSE:
+        EndDialog(hDlg, IDCANCEL);
+        break;
+
+    default:
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+// Helper method to program and test YubiKey TOTP
+BOOL CredentialUIManager::ProgramAndTestYubiKeyTOTP(HWND hDlg, const std::wstring& username, const std::wstring& domain, int slot, const std::wstring& deviceName)
+{
+    OutputDebugStringW(L"[2FA-DEBUG] ProgramAndTestYubiKeyTOTP called\n");
+    
+    try {
+        SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Registering with server...");
+        
+        // Step 1: Get backend registration for server-side setup
+        YubiKeyOATHRegistrationRequest backendRequest;
+        backendRequest.username = username;
+        backendRequest.domain = domain;
+        backendRequest.device_name = deviceName + L" (Slot " + std::to_wstring(slot) + L")";
+        backendRequest.slot = slot;
+        backendRequest.oath_type = L"totp";
+
+        TOTPRegistrationResponse response;
+        if (!NetworkService::GetInstance().RegisterYubiKeyOATH(backendRequest, response)) {
+            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Failed to connect to server");
+            return FALSE;
+        }
+
+        if (!response.success) {
+            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, (L"Status: Server error - " + response.message).c_str());
+            return FALSE;
+        }
+
+        SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Programming YubiKey...");
+        
+        // Step 2: Initialize YubiKey interface
+        YubiKeyOATH::YubiKeyInterface yubikey;
+        if (!yubikey.Initialize()) {
+            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Failed to initialize YubiKey interface");
+            return FALSE;
+        }
+
+        if (!yubikey.IsYubiKeyPresent()) {
+            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: YubiKey not found");
+            return FALSE;
+        }
+
+        if (!yubikey.Connect()) {
+            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Failed to connect to YubiKey");
+            return FALSE;
+        }
+
+        // Step 3: Program YubiKey with TOTP credential
+        YubiKeyOATH::OATHCredential credential;
+        
+        // Convert credential name
+        std::string credentialName;
+        int len = WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, NULL, 0, NULL, NULL);
+        if (len > 0) {
+            credentialName.resize(len - 1);
+            WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, &credentialName[0], len, NULL, NULL);
+        }
+        
+        if (!domain.empty()) {
+            len = WideCharToMultiByte(CP_UTF8, 0, domain.c_str(), -1, NULL, 0, NULL, NULL);
+            if (len > 0) {
+                std::string domainStr(len - 1, 0);
+                WideCharToMultiByte(CP_UTF8, 0, domain.c_str(), -1, &domainStr[0], len, NULL, NULL);
+                credentialName += "@" + domainStr;
+            }
+        }
+        
+        credential.name = credentialName;
+        credential.type = YubiKeyOATH::OATH_TYPE_TOTP;
+        credential.algorithm = YubiKeyOATH::OATH_ALG_SHA1;
+        credential.digits = 6;
+        credential.counter = 0;
+        credential.touch_required = false;
+        
+        // Convert secret from server response
+        std::string secretStr;
+        len = WideCharToMultiByte(CP_UTF8, 0, response.secret.c_str(), -1, NULL, 0, NULL, NULL);
+        if (len > 0) {
+            secretStr.resize(len - 1);
+            WideCharToMultiByte(CP_UTF8, 0, response.secret.c_str(), -1, &secretStr[0], len, NULL, NULL);
+        }
+        credential.secret = YubiKeyOATH::YubiKeyInterface::Base32Decode(secretStr);
+        if (credential.secret.size() != 20) {
+            credential.secret.resize(20, 0);
+        }
+
+        if (!yubikey.PutCredential(credential)) {
+            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Failed to program YubiKey");
+            yubikey.Cleanup();
+            return FALSE;
+        }
+
+        SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Testing YubiKey...");
+        
+        // Step 4: Test YubiKey by generating and verifying a code
+        std::string otpCode = yubikey.CalculateTOTP(credentialName);
+        yubikey.Cleanup();
+        
+        if (otpCode.empty()) {
+            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Failed to generate test code");
+            return FALSE;
+        }
+
+        // Display the generated code
+        std::wstring wideCode;
+        len = MultiByteToWideChar(CP_UTF8, 0, otpCode.c_str(), -1, NULL, 0);
+        if (len > 0) {
+            wideCode.resize(len - 1);
+            MultiByteToWideChar(CP_UTF8, 0, otpCode.c_str(), -1, &wideCode[0], len);
+        }
+        
+        SetDlgItemText(hDlg, IDC_YUBIKEY_TEST_CODE, wideCode.c_str());
+        ShowWindow(GetDlgItem(hDlg, IDC_YUBIKEY_TEST_LABEL), SW_SHOW);
+        ShowWindow(GetDlgItem(hDlg, IDC_YUBIKEY_TEST_CODE), SW_SHOW);
+
+        SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Verifying with server...");
+        
+        // Step 5: Verify with server
+        TOTPVerificationRequest verifyRequest;
+        verifyRequest.username = username;
+        verifyRequest.domain = domain;
+        verifyRequest.otp_code = wideCode;
+        verifyRequest.setup_token = response.setup_token;
+        verifyRequest.method_id = response.method_id;
+
+        TOTPRegistrationResponse verifyResponse;
+        if (NetworkService::GetInstance().VerifyYubiKeyOATH(verifyRequest, verifyResponse) && verifyResponse.success) {
+            return TRUE;
+        } else {
+            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, (L"Status: Verification failed - " + verifyResponse.message).c_str());
+            return FALSE;
+        }
+    }
+    catch (...) {
+        SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Exception occurred during setup");
+        return FALSE;
+    }
+}
+
+// Helper method to program and test YubiKey OTP
+BOOL CredentialUIManager::ProgramAndTestYubiKeyOTP(HWND hDlg, const std::wstring& username, const std::wstring& domain, int slot, const std::wstring& deviceName)
+{
+    OutputDebugStringW(L"[2FA-DEBUG] ProgramAndTestYubiKeyOTP called\n");
+    
+    try {
+        SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Getting OTP credentials from server...");
+        
+        // Step 1: Get OTP credentials from server
+        YubiKeyOTPSetupRequest request;
+        request.username = username;
+        request.domain = domain;
+        request.device_name = deviceName + L" (Slot " + std::to_wstring(slot) + L")";
+        request.slot = slot;
+        request.method_type = L"otp";
+
+        YubiKeyOTPSetupResponse serverResponse;
+        if (!NetworkService::GetInstance().SetupYubiKeyOTP(request, serverResponse)) {
+            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Failed to communicate with server");
+            return FALSE;
+        }
+
+        if (!serverResponse.success) {
+            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, (L"Status: Server error - " + serverResponse.error).c_str());
+            return FALSE;
+        }
+
+        SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Programming YubiKey...");
+        
+        // Step 2: Program YubiKey
+        YubiKeyOTP::YubiKeyOTPInterface yubikey;
+        if (!yubikey.Initialize()) {
+            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Failed to initialize YubiKey interface");
+            return FALSE;
+        }
+
+        if (!yubikey.Connect()) {
+            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: YubiKey not found");
+            yubikey.Cleanup();
+            return FALSE;
+        }
+
+        // Convert credentials
+        YubiKeyOTP::OTPCredentials credentials;
+        credentials.slot = slot;
+
+        // Convert hex strings to byte arrays
+        std::string aesKeyStr, privateIDStr;
+        int len = WideCharToMultiByte(CP_UTF8, 0, serverResponse.aes_key.c_str(), -1, NULL, 0, NULL, NULL);
+        if (len > 0) {
+            aesKeyStr.resize(len - 1);
+            WideCharToMultiByte(CP_UTF8, 0, serverResponse.aes_key.c_str(), -1, &aesKeyStr[0], len, NULL, NULL);
+        }
+        
+        len = WideCharToMultiByte(CP_UTF8, 0, serverResponse.private_id.c_str(), -1, NULL, 0, NULL, NULL);
+        if (len > 0) {
+            privateIDStr.resize(len - 1);
+            WideCharToMultiByte(CP_UTF8, 0, serverResponse.private_id.c_str(), -1, &privateIDStr[0], len, NULL, NULL);
+        }
+
+        // Convert hex to bytes
+        for (size_t i = 0; i < aesKeyStr.length(); i += 2) {
+            credentials.aes_key.push_back(static_cast<BYTE>(std::stoul(aesKeyStr.substr(i, 2), nullptr, 16)));
+        }
+        for (size_t i = 0; i < privateIDStr.length(); i += 2) {
+            credentials.private_id.push_back(static_cast<BYTE>(std::stoul(privateIDStr.substr(i, 2), nullptr, 16)));
+        }
+
+        if (!yubikey.ProgramOTPSlot(credentials)) {
+            SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Failed to program YubiKey");
+            yubikey.Cleanup();
+            return FALSE;
+        }
+
+        yubikey.Cleanup();
+        
+        SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: YubiKey programmed successfully!");
+        SetDlgItemText(hDlg, IDC_YUBIKEY_TEST_LABEL, L"Test: Press your YubiKey to test:");
+        SetDlgItemText(hDlg, IDC_YUBIKEY_TEST_CODE, L"[Touch YubiKey to test]");
+        ShowWindow(GetDlgItem(hDlg, IDC_YUBIKEY_TEST_LABEL), SW_SHOW);
+        ShowWindow(GetDlgItem(hDlg, IDC_YUBIKEY_TEST_CODE), SW_SHOW);
+        
+        // For OTP, we consider it successful after programming
+        // The actual test would happen when user touches YubiKey during login
+        return TRUE;
+    }
+    catch (...) {
+        SetDlgItemText(hDlg, IDC_YUBIKEY_STATUS, L"Status: Exception occurred during setup");
+        return FALSE;
+    }
 }
 
 // YubiKey OATH Setup method

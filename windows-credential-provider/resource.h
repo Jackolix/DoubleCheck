@@ -17,8 +17,9 @@
 // Enhanced OTP setup controls
 #define IDC_TOTP_SETUP_BUTTON           310
 #define IDC_HOTP_SETUP_BUTTON           311
+#define IDC_YUBIKEY_SETUP_BUTTON        312
 #define IDC_YUBIKEY_OTP_SETUP_BUTTON    313
-#define IDC_SETUP_INSTRUCTIONS          312
+#define IDC_SETUP_INSTRUCTIONS          314
 #define IDC_SKIP_DEBUG                  320
 
 // New dynamic dialog controls
@@ -46,6 +47,15 @@
 #define IDC_QR_CANCEL_BUTTON           407
 
 // YubiKey Setup Dialogs
+#define IDD_YUBIKEY_OPTIONS_DIALOG      799
+#define IDC_YUBIKEY_PROGRAM_AND_TEST    790
+#define IDC_YUBIKEY_STATUS              791
+#define IDC_YUBIKEY_TEST_LABEL          792
+#define IDC_YUBIKEY_TEST_CODE           793
+#define IDC_YUBIKEY_RESULT              794
+#define IDC_YUBIKEY_SETUP_TOTP_BUTTON   795
+#define IDC_YUBIKEY_SETUP_OTP_BUTTON    796
+
 #define IDD_YUBIKEY_SETUP_DIALOG        800
 #define IDC_YUBIKEY_HEADLINE            801
 #define IDC_YUBIKEY_INSTRUCTIONS        802
