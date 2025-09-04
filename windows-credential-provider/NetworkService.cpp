@@ -10,9 +10,11 @@
 #include <wincrypt.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
 #include <vector>
 
 #pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "iphlpapi.lib")
 #include "NetworkService.h"
 #include "ApplicationLogger.h"
 #include "ConfigService.h"
@@ -1009,57 +1011,99 @@ std::wstring NetworkService::GetHostname() {
 }
 
 std::wstring NetworkService::GetLocalIPAddress() {
-    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::GetLocalIPAddress - detecting local IP\n");
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::GetLocalIPAddress - detecting local IP via adapters\n");
     
-    // Get the local IP address by connecting to a public DNS server
-    SOCKET sock = socket(AF_INET, SOCK_DGRAM, 0);
-    if (sock == INVALID_SOCKET) {
-        OutputDebugStringW(L"[2FA-DEBUG] Failed to create socket for IP detection\n");
-        return L"127.0.0.1";
-    }
-
-    sockaddr_in server;
-    server.sin_family = AF_INET;
-    server.sin_addr.s_addr = inet_addr("8.8.8.8"); // Google DNS
-    server.sin_port = htons(80);
-
-    if (connect(sock, (sockaddr*)&server, sizeof(server)) != 0) {
-        closesocket(sock);
-        OutputDebugStringW(L"[2FA-DEBUG] Failed to connect for IP detection, using localhost\n");
-        return L"127.0.0.1";
-    }
-
-    sockaddr_in client;
-    int clientLen = sizeof(client);
-    if (getsockname(sock, (sockaddr*)&client, &clientLen) != 0) {
-        closesocket(sock);
-        OutputDebugStringW(L"[2FA-DEBUG] Failed to get socket name for IP detection\n");
-        return L"127.0.0.1";
-    }
-
-    closesocket(sock);
+    // Get adapter addresses
+    ULONG outBufLen = 15000;
+    PIP_ADAPTER_ADDRESSES pAddresses = nullptr;
+    ULONG ret = 0;
     
-    char* ip = inet_ntoa(client.sin_addr);
-    if (!ip) {
-        OutputDebugStringW(L"[2FA-DEBUG] Failed to convert IP address\n");
+    do {
+        pAddresses = (IP_ADAPTER_ADDRESSES*)HeapAlloc(GetProcessHeap(), 0, outBufLen);
+        if (pAddresses == nullptr) {
+            OutputDebugStringW(L"[2FA-DEBUG] Memory allocation failed for IP_ADAPTER_ADDRESSES\n");
+            return L"127.0.0.1";
+        }
+        
+        ret = GetAdaptersAddresses(AF_INET, GAA_FLAG_INCLUDE_PREFIX, nullptr, pAddresses, &outBufLen);
+        
+        if (ret == ERROR_BUFFER_OVERFLOW) {
+            HeapFree(GetProcessHeap(), 0, pAddresses);
+            pAddresses = nullptr;
+        } else {
+            break;
+        }
+    } while (ret == ERROR_BUFFER_OVERFLOW);
+    
+    if (ret != NO_ERROR) {
+        OutputDebugStringW(L"[2FA-DEBUG] GetAdaptersAddresses failed\n");
+        if (pAddresses) HeapFree(GetProcessHeap(), 0, pAddresses);
         return L"127.0.0.1";
     }
-
-    // Convert to wide string
-    int len = MultiByteToWideChar(CP_UTF8, 0, ip, -1, nullptr, 0);
-    if (len == 0) {
-        OutputDebugStringW(L"[2FA-DEBUG] Failed to convert IP to wide string\n");
-        return L"127.0.0.1";
+    
+    std::wstring resultIP = L"127.0.0.1";
+    PIP_ADAPTER_ADDRESSES pCurrAddresses = pAddresses;
+    
+    while (pCurrAddresses) {
+        // Skip loopback and non-operational adapters
+        if (pCurrAddresses->OperStatus == IfOperStatusUp &&
+            pCurrAddresses->IfType != IF_TYPE_SOFTWARE_LOOPBACK) {
+            
+            // Look for physical Ethernet or WiFi adapters
+            bool isPhysical = (pCurrAddresses->IfType == IF_TYPE_ETHERNET_CSMACD ||
+                              pCurrAddresses->IfType == IF_TYPE_IEEE80211);
+            
+            // Skip virtual adapters by checking description for common virtual adapter keywords
+            std::wstring description = pCurrAddresses->Description ? pCurrAddresses->Description : L"";
+            bool isVirtual = (description.find(L"Virtual") != std::wstring::npos ||
+                             description.find(L"Hyper-V") != std::wstring::npos ||
+                             description.find(L"VMware") != std::wstring::npos ||
+                             description.find(L"VirtualBox") != std::wstring::npos ||
+                             description.find(L"Wi-Fi Direct") != std::wstring::npos ||
+                             description.find(L"Bluetooth") != std::wstring::npos);
+            
+            if (isPhysical && !isVirtual) {
+                PIP_ADAPTER_UNICAST_ADDRESS pUnicast = pCurrAddresses->FirstUnicastAddress;
+                while (pUnicast) {
+                    if (pUnicast->Address.lpSockaddr->sa_family == AF_INET) {
+                        sockaddr_in* sockaddr_ipv4 = (sockaddr_in*)pUnicast->Address.lpSockaddr;
+                        char* ip = inet_ntoa(sockaddr_ipv4->sin_addr);
+                        
+                        if (ip) {
+                            // Skip localhost addresses
+                            std::string ipStr(ip);
+                            if (ipStr != "127.0.0.1") {
+                                // Convert to wide string
+                                int len = MultiByteToWideChar(CP_UTF8, 0, ip, -1, nullptr, 0);
+                                if (len > 0) {
+                                    std::wstring wideIP(len, L'\0');
+                                    MultiByteToWideChar(CP_UTF8, 0, ip, -1, &wideIP[0], len);
+                                    wideIP.resize(len - 1); // Remove null terminator
+                                    
+                                    std::wstring debugMsg = L"[2FA-DEBUG] Found physical adapter IP: " + wideIP + 
+                                                          L" (Adapter: " + description + L")\n";
+                                    OutputDebugStringW(debugMsg.c_str());
+                                    
+                                    resultIP = wideIP;
+                                    goto cleanup; // Found a good IP, exit
+                                }
+                            }
+                        }
+                    }
+                    pUnicast = pUnicast->Next;
+                }
+            }
+        }
+        pCurrAddresses = pCurrAddresses->Next;
     }
-
-    std::wstring wideIP(len, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, ip, -1, &wideIP[0], len);
-    wideIP.resize(len - 1); // Remove null terminator
-
-    std::wstring debugMsg = L"[2FA-DEBUG] Detected local IP address: " + wideIP + L"\n";
+    
+cleanup:
+    HeapFree(GetProcessHeap(), 0, pAddresses);
+    
+    std::wstring debugMsg = L"[2FA-DEBUG] Final detected IP address: " + resultIP + L"\n";
     OutputDebugStringW(debugMsg.c_str());
     
-    return wideIP;
+    return resultIP;
 }
 
 void NetworkService::LogNetworkRequest(const std::wstring& method, const std::wstring& path, const std::wstring& status) {

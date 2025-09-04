@@ -67,6 +67,8 @@ private:
     void _CreateEnumeratedCredentials();
     HRESULT _EnumerateCredentials();
     bool _CheckServerConnectivity();
+    std::wstring _GetWindowsVersion();
+    std::wstring _GetHostname();
 
 private:
     long                                    _cRef;            // Used for reference counting.

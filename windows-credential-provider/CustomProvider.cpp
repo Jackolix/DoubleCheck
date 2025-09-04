@@ -9,6 +9,7 @@
 #include "ConfigService.h"
 #include "common.h"
 #include "guid.h"
+#include "version.h"
 #include <vector>
 
 CustomProvider::CustomProvider() :
@@ -290,10 +291,10 @@ bool CustomProvider::_CheckServerConnectivity()
                 // Attempt automatic machine registration
                 MachineRegistrationRequest regRequest;
                 regRequest.machine_guid = configService.GetMachineGUID();
-                regRequest.hostname = L"TestMachine"; // TODO: Get actual hostname
-                regRequest.ip_address = L"192.168.178.100"; // TODO: Get actual IP
-                regRequest.os_version = L"Windows 10"; // TODO: Get actual OS version
-                regRequest.credential_provider_version = L"1.0.0";
+                regRequest.hostname = _GetHostname();
+                regRequest.ip_address = networkService.GetLocalIPAddress();
+                regRequest.os_version = _GetWindowsVersion();
+                regRequest.credential_provider_version = CLIENT_VERSION;
                 
                 MachineRegistrationResponse regResponse;
                 if (networkService.RegisterMachine(regRequest, regResponse)) {
@@ -356,6 +357,50 @@ bool CustomProvider::_CheckServerConnectivity()
         ApplicationLogger::GetInstance().LogError(L"Exception during server connectivity check", L"CustomProvider");
         return false;
     }
+}
+
+std::wstring CustomProvider::_GetWindowsVersion()
+{
+    std::wstring version = L"Windows (Unknown)";
+    
+    // Get version info using RtlGetVersion
+    typedef NTSTATUS(WINAPI* RtlGetVersionPtr)(PRTL_OSVERSIONINFOW);
+    HMODULE hMod = ::GetModuleHandleW(L"ntdll.dll");
+    if (hMod) {
+        RtlGetVersionPtr fxPtr = (RtlGetVersionPtr)::GetProcAddress(hMod, "RtlGetVersion");
+        if (fxPtr) {
+            RTL_OSVERSIONINFOW rovi = { 0 };
+            rovi.dwOSVersionInfoSize = sizeof(rovi);
+            if (fxPtr(&rovi) == 0) { // STATUS_SUCCESS
+                // Windows 11 is version 10.0 build 22000+
+                if (rovi.dwMajorVersion == 10 && rovi.dwMinorVersion == 0) {
+                    if (rovi.dwBuildNumber >= 22000) {
+                        version = L"Windows 11 (Build " + std::to_wstring(rovi.dwBuildNumber) + L")";
+                    } else {
+                        version = L"Windows 10 (Build " + std::to_wstring(rovi.dwBuildNumber) + L")";
+                    }
+                } else {
+                    version = L"Windows " + std::to_wstring(rovi.dwMajorVersion) + L"." + 
+                             std::to_wstring(rovi.dwMinorVersion) + L" (Build " + 
+                             std::to_wstring(rovi.dwBuildNumber) + L")";
+                }
+            }
+        }
+    }
+    
+    return version;
+}
+
+std::wstring CustomProvider::_GetHostname()
+{
+    DWORD size = MAX_COMPUTERNAME_LENGTH + 1;
+    wchar_t hostname[MAX_COMPUTERNAME_LENGTH + 1];
+    
+    if (GetComputerNameW(hostname, &size)) {
+        return std::wstring(hostname);
+    }
+    
+    return L"Unknown";
 }
 
 // Boilerplate code to create our provider.
