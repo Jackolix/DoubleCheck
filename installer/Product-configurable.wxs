@@ -1,27 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Enterprise 2FA Credential Provider" 
+  <Package Name="2FA Credential Provider" 
            Language="1033" 
            Version="1.0.0.0" 
            Manufacturer="YourCompany" 
            UpgradeCode="12345678-1234-1234-1234-123456789012">
     
-    <SummaryInformation Description="Enterprise 2FA Credential Provider for Windows" />
+    <SummaryInformation Description="2FA Credential Provider for Windows" />
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     
     <MediaTemplate EmbedCab="yes" />
     
     <!-- MSI Properties - can be set during installation -->
-    <Property Id="SERVER_ENDPOINT" Value="http://localhost:8080/api/v1" />
-    <Property Id="TWOFA_ENABLED" Value="1" />
-    <Property Id="ENFORCEMENT_MODE" Value="all_users" />
-    <Property Id="REQUIRE_FOR_RDP" Value="1" />
-    <Property Id="LOGGING_LEVEL" Value="info" />
-    <Property Id="SEND_LOGS_TO_SERVER" Value="0" />
-    <Property Id="MAX_FAILED_ATTEMPTS" Value="3" />
-    <Property Id="LOCKOUT_DURATION_MINUTES" Value="30" />
-    
+    <Property Id="SERVER_ENDPOINT" Value="http://localhost:8080/api/v1" Secure="yes" />
+    <Property Id="TWOFA_ENABLED" Value="1" Secure="yes" />
+    <Property Id="ENFORCEMENT_MODE" Value="all_users" Secure="yes" />
+    <Property Id="REQUIRE_FOR_RDP" Value="1" Secure="yes" />
+    <Property Id="LOGGING_LEVEL" Value="info" Secure="yes" />
+    <Property Id="SEND_LOGS_TO_SERVER" Value="0" Secure="yes" />
+    <Property Id="MAX_FAILED_ATTEMPTS" Value="3" Secure="yes" />
+    <Property Id="LOCKOUT_DURATION_MINUTES" Value="30" Secure="yes" />
+
     <!-- Features -->
     <Feature Id="ProductFeature" Title="2FA Credential Provider" Level="1">
       <ComponentGroupRef Id="ProductComponents" />
