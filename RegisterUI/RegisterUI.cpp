@@ -11,17 +11,43 @@ static ID3D11DeviceContext*     g_pd3dDeviceContext = nullptr;
 static IDXGISwapChain*          g_pSwapChain = nullptr;
 static ID3D11RenderTargetView*  g_mainRenderTargetView = nullptr;
 
+
 bool CreateDeviceD3D(HWND hWnd);
 void CleanupDeviceD3D();
 void CreateRenderTarget();
 void CleanupRenderTarget();
-void RunOriginalUserinit();
+void launchexplorer();
+void NotifyShellReady();
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
+
+
+
+void launchexplorer()
+{
+  ShellExecute(NULL, NULL, L"C:\\Windows\\System32\\userinit.exe", NULL, NULL, SW_HIDE);
+}
+
+// Notify Windows that the shell is ready to prevent 30-second logon delay
+// When replacing userinit.exe, Winlogon waits for this signal or times out after 30 seconds
+void NotifyShellReady()
+{
+    HANDLE hEvent;
+
+    hEvent = OpenEvent(EVENT_MODIFY_STATE, FALSE, L"ShellDesktopSwitchEvent");
+
+    if (hEvent != NULL) {
+        SetEvent(hEvent);
+        CloseHandle(hEvent);
+    }
+}
 
 int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
 {
+
     WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, WndProc, 0L, 0L, GetModuleHandle(nullptr), nullptr, nullptr, nullptr, nullptr, L"System Setup", nullptr };
     ::RegisterClassExW(&wc);
+
+
     // Get screen dimensions to center the window
     int screenWidth = GetSystemMetrics(SM_CXSCREEN);
     int screenHeight = GetSystemMetrics(SM_CYSCREEN);
@@ -39,10 +65,14 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         return 1;
     }
 
+
     ::ShowWindow(hwnd, SW_SHOWNORMAL);
     ::SetForegroundWindow(hwnd);
     ::SetActiveWindow(hwnd);
     ::UpdateWindow(hwnd);
+
+    NotifyShellReady();
+
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -52,6 +82,8 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
+
+
 
     bool setupComplete = false;
     ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
@@ -143,7 +175,10 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
     if (setupComplete)
     {
-        RunOriginalUserinit();
+        launchexplorer();
+    }
+    else
+    {
     }
 
     return 0;
@@ -170,11 +205,16 @@ bool CreateDeviceD3D(HWND hWnd)
     UINT createDeviceFlags = 0;
     D3D_FEATURE_LEVEL featureLevel;
     const D3D_FEATURE_LEVEL featureLevelArray[2] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0, };
+
     HRESULT res = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, createDeviceFlags, featureLevelArray, 2, D3D11_SDK_VERSION, &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
-    if (res == DXGI_ERROR_UNSUPPORTED)
+
+    if (res == DXGI_ERROR_UNSUPPORTED) {
         res = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, createDeviceFlags, featureLevelArray, 2, D3D11_SDK_VERSION, &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
-    if (res != S_OK)
+    }
+
+    if (res != S_OK) {
         return false;
+    }
 
     CreateRenderTarget();
     return true;
@@ -227,12 +267,5 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         return 0;
     }
     return ::DefWindowProcW(hWnd, msg, wParam, lParam);
-}
-
-void RunOriginalUserinit()
-{
-    ShellExecuteW(NULL, L"open",
-        L"C:\\Windows\\System32\\userinit.exe",
-        NULL, NULL, SW_HIDE);
 }
 
