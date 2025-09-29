@@ -134,7 +134,6 @@ custom-credential-provider/
 - **[Implementation Details](docs/IMPLEMENTATION_SUMMARY.md)** - Technical overview
 - **[Registration Flow](docs/CLIENT_REGISTRATION_FLOW.md)** - Machine registration process
 - **[Flow Diagrams](docs/FLOW_DIAGRAMS.md)** - Authentication flow visuals
-- **[Deployment Guide](DEPLOYMENT.md)** - Server deployment
 - **[MSI Installer](installer/README.md)** - Windows client installation
 - **[RegisterUI](RegisterUI/README.md)** - 2FA setup wizard
 
