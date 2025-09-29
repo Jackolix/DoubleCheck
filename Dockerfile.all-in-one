@@ -1,0 +1,121 @@
+# Multi-stage build for all-in-one self-hosting container
+# This combines the Go backend and React frontend into a single container
+
+# Stage 1: Build Go backend
+FROM golang:1.23-alpine AS go-builder
+
+WORKDIR /app/backend
+
+# Copy go mod and sum files
+COPY go-backend/go.mod go-backend/go.sum ./
+
+# Download dependencies
+RUN go mod download
+
+# Copy source code
+COPY go-backend/ ./
+
+# Build the application
+RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o main .
+
+# Stage 2: Build React frontend
+FROM node:20-alpine AS frontend-builder
+
+WORKDIR /app/frontend
+
+# Copy package files
+COPY frontend/package*.json ./
+
+# Install dependencies
+RUN npm ci
+
+# Copy source code
+COPY frontend/ ./
+
+# Set build-time environment variables for Vite
+ENV VITE_DEPLOYMENT_MODE=self-hosted
+ENV VITE_SHOW_LANDING_PAGE=false
+ENV VITE_MULTI_TENANT=false
+ENV VITE_API_BASE_URL=/api/v1
+
+# Build the application
+RUN npm run build
+
+# Stage 3: Final all-in-one container
+FROM nginx:alpine
+
+# Install supervisor to manage multiple processes
+RUN apk add --no-cache supervisor ca-certificates
+
+# Create directories
+RUN mkdir -p /app/backend /var/log/supervisor /etc/supervisor/conf.d
+
+# Copy Go backend binary
+COPY --from=go-builder /app/backend/main /app/backend/
+
+# Copy React frontend build
+COPY --from=frontend-builder /app/frontend/dist /usr/share/nginx/html
+
+# Copy nginx configuration for SPA routing and API proxying
+COPY <<'EOF' /etc/nginx/conf.d/default.conf
+server {
+    listen 80;
+    server_name localhost;
+    
+    root /usr/share/nginx/html;
+    index index.html;
+    
+    # Serve static frontend files
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+    
+    # Proxy API requests to Go backend
+    location /api/ {
+        proxy_pass http://localhost:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    
+    # Health check endpoint
+    location /health {
+        proxy_pass http://localhost:8080/health;
+    }
+}
+EOF
+
+# Create supervisor configuration
+COPY <<'EOF' /etc/supervisor/conf.d/supervisord.conf
+[supervisord]
+nodaemon=true
+user=root
+logfile=/var/log/supervisor/supervisord.log
+pidfile=/var/run/supervisord.pid
+
+[program:nginx]
+command=nginx -g "daemon off;"
+autostart=true
+autorestart=true
+stderr_logfile=/var/log/supervisor/nginx.err.log
+stdout_logfile=/var/log/supervisor/nginx.out.log
+
+[program:backend]
+command=/app/backend/main
+autostart=true
+autorestart=true
+stderr_logfile=/var/log/supervisor/backend.err.log
+stdout_logfile=/var/log/supervisor/backend.out.log
+environment=PORT=8080
+EOF
+
+# Expose port 80 (nginx handles both frontend and API proxying)
+EXPOSE 80
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://localhost/health || exit 1
+
+# Start supervisor to manage both services
+CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/supervisord.conf"]

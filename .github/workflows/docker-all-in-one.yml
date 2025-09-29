@@ -1,0 +1,152 @@
+name: Build & Publish All-in-One Docker
+
+on:
+  push:
+    branches: [ main, Refactor ]
+    paths:
+      - 'go-backend/**'
+      - 'frontend/**'
+      - 'Dockerfile.all-in-one'
+      - '.github/workflows/docker-all-in-one.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'go-backend/**'
+      - 'frontend/**'
+      - 'Dockerfile.all-in-one'
+  release:
+    types: [ published ]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}/all-in-one
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image-digest: ${{ steps.build.outputs.digest }}
+      image-metadata: ${{ steps.meta.outputs.json }}
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Log in to Container Registry
+      if: github.event_name != 'pull_request'
+      uses: docker/login-action@v3
+      with:
+        registry: ${{ env.REGISTRY }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Extract metadata
+      id: meta
+      uses: docker/metadata-action@v5
+      with:
+        images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+        tags: |
+          type=ref,event=branch
+          type=ref,event=pr
+          type=semver,pattern={{version}}
+          type=semver,pattern={{major}}.{{minor}}
+          type=semver,pattern={{major}}
+          type=raw,value=latest,enable={{is_default_branch}}
+          type=sha,prefix={{branch}}-,format=short
+
+    - name: Build and push Docker image
+      id: build
+      uses: docker/build-push-action@v5
+      with:
+        context: .
+        file: ./Dockerfile.all-in-one
+        platforms: linux/amd64,linux/arm64
+        push: ${{ github.event_name != 'pull_request' }}
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        build-args: |
+          BUILDTIME=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}
+          VERSION=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.version'] }}
+          REVISION=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.revision'] }}
+
+  update-deployment-docs:
+    runs-on: ubuntu-latest
+    needs: [build-and-test]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        token: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Update deployment documentation
+      run: |
+        echo "📝 Updating deployment documentation..."
+        
+        # Update docker-compose files with new image tag
+        IMAGE_TAG="main-${{ github.sha }}"
+        
+        # Update self-host docker-compose
+        if [ -f docker-compose.self-host.yml ]; then
+          sed -i "s|image: ghcr.io/.*:.*|image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG}|g" docker-compose.self-host.yml
+          echo "Updated docker-compose.self-host.yml with image tag: ${IMAGE_TAG}"
+        fi
+        
+        # Update cloud docker-compose  
+        if [ -f docker-compose.cloud.yml ]; then
+          sed -i "s|image: ghcr.io/.*:.*|image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG}|g" docker-compose.cloud.yml
+          echo "Updated docker-compose.cloud.yml with image tag: ${IMAGE_TAG}"
+        fi
+        
+        # Update deployment documentation
+        if [ -f DEPLOYMENT.md ]; then
+          # Update pull command in deployment docs
+          sed -i "s|docker pull ghcr.io/.*|docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG}|g" DEPLOYMENT.md
+          echo "Updated DEPLOYMENT.md with new image reference"
+        fi
+        
+        echo "✅ Documentation updated successfully"
+
+    - name: Commit and push if changed
+      run: |
+        git config --global user.name 'github-actions[bot]'
+        git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+        
+        if git diff --quiet; then
+          echo "No changes to commit"
+        else
+          git add .
+          git commit -m "🤖 Update deployment docs with new Docker image tag: main-${{ github.sha }}"
+          git push
+          echo "✅ Changes committed and pushed"
+        fi
+
+  notify-success:
+    runs-on: ubuntu-latest
+    needs: [build-and-test]
+    if: always() && github.ref == 'refs/heads/main'
+    
+    steps:
+    - name: Notify on success
+      if: needs.build-and-test.result == 'success'
+      run: |
+        echo "🎉 All-in-one Docker build and test completed successfully!"
+        echo "📦 Image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:main-${{ github.sha }}"
+        echo "🔍 Digest: ${{ needs.build-and-test.outputs.image-digest }}"
+        
+    - name: Notify on failure  
+      if: needs.build-and-test.result == 'failure'
+      run: |
+        echo "❌ All-in-one Docker build or test failed!"
+        echo "Please check the logs above for details."
+        exit 1

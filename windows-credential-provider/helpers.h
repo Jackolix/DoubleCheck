@@ -1,11 +1,3 @@
-//
-// THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
-// ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED TO
-// THE IMPLIED WARRANTIES OF MERCHANTABILITY AND/OR FITNESS FOR A
-// PARTICULAR PURPOSE.
-//
-// Copyright (c) Microsoft Corporation. All rights reserved.
-//
 // Helper functions for copying parameters and packaging the buffer
 // for GetSerialization.
 
@@ -99,3 +91,8 @@ HRESULT DomainUsernameStringAlloc(
     );
 
 HRESULT SplitDomainAndUsername(_In_ PCWSTR pszQualifiedUserName, _Outptr_result_nullonfailure_ PWSTR *ppszDomain, _Outptr_result_nullonfailure_ PWSTR *ppszUsername);
+
+// Domain detection functions
+HRESULT GetMachineDomainName(_Outptr_result_nullonfailure_ PWSTR *ppszDomain);
+BOOL IsMachineInDomain();
+HRESULT GetEffectiveDomainForUser(_In_ PCWSTR pszUsername, _Outptr_result_nullonfailure_ PWSTR *ppszDomain);
