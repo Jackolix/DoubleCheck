@@ -4,6 +4,7 @@
 
 #include "ApplicationLogger.h"
 #include "ConfigService.h"
+#include "NetworkService.h"
 #include <shlobj.h>
 #include <iomanip>
 #include <sstream>
@@ -88,6 +89,12 @@ void ApplicationLogger::Log(LogLevel level, const std::wstring& message, const s
 
         if (fileOutputEnabled_) {
             WriteToFile(formattedMessage);
+        }
+        
+        // Buffer for remote logging if enabled
+        ConfigService& config = ConfigService::GetInstance();
+        if (config.GetConfig().logging.send_to_server) {
+            BufferLogForServer(level, message, component);
         }
     }
     catch (...) {
@@ -182,5 +189,86 @@ void ApplicationLogger::EnsureLogDirectoryExists() {
     if (lastSlash != std::wstring::npos) {
         std::wstring directory = logPath.substr(0, lastSlash);
         SHCreateDirectoryExW(NULL, directory.c_str(), NULL);
+    }
+}
+
+void ApplicationLogger::BufferLogForServer(LogLevel level, const std::wstring& message, const std::wstring& component) {
+    try {
+        // Get current timestamp
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        
+        std::wstringstream timestampStream;
+        timestampStream << std::setfill(L'0') << std::setw(4) << st.wYear << L"-"
+            << std::setfill(L'0') << std::setw(2) << st.wMonth << L"-"
+            << std::setfill(L'0') << std::setw(2) << st.wDay << L"T"
+            << std::setfill(L'0') << std::setw(2) << st.wHour << L":"
+            << std::setfill(L'0') << std::setw(2) << st.wMinute << L":"
+            << std::setfill(L'0') << std::setw(2) << st.wSecond << L"Z";
+
+        LogEntry entry;
+        entry.level = level;
+        entry.message = message;
+        entry.component = component;
+        entry.timestamp = timestampStream.str();
+
+        // Add to buffer
+        logBuffer_.push_back(entry);
+
+        // Check buffer size and send if needed
+        ConfigService& config = ConfigService::GetInstance();
+        if (logBuffer_.size() >= config.GetConfig().logging.buffer_size) {
+            SendLogsToServer();
+        }
+    }
+    catch (...) {
+        // Silent failure for remote logging buffer
+    }
+}
+
+void ApplicationLogger::SendLogsToServer() {
+    if (logBuffer_.empty()) {
+        return;
+    }
+
+    try {
+        // Check if we have network connectivity
+        ConfigService& config = ConfigService::GetInstance();
+        if (!config.IsNetworkConfigAvailable()) {
+            // Network not available, keep logs in buffer
+            return;
+        }
+
+        // Build JSON payload for logs
+        std::wstringstream jsonPayload;
+        jsonPayload << L"{\"logs\":[";
+        
+        for (size_t i = 0; i < logBuffer_.size(); ++i) {
+            if (i > 0) jsonPayload << L",";
+            
+            const LogEntry& entry = logBuffer_[i];
+            jsonPayload << L"{"
+                       << L"\"timestamp\":\"" << entry.timestamp << L"\","
+                       << L"\"level\":\"" << LogLevelToString(entry.level) << L"\","
+                       << L"\"component\":\"" << entry.component << L"\","
+                       << L"\"message\":\"" << entry.message << L"\","
+                       << L"\"machine_guid\":\"" << config.GetMachineGUID() << L"\""
+                       << L"}";
+        }
+        
+        jsonPayload << L"],\"machine_guid\":\"" << config.GetMachineGUID() << L"\"}";
+
+        // Send to server via NetworkService
+        NetworkService& networkService = NetworkService::GetInstance();
+        if (networkService.SendLogsToServer(jsonPayload.str())) {
+            // Successfully sent logs, clear buffer
+            logBuffer_.clear();
+            OutputDebugStringW(L"[APP-LOG] Logs sent to server successfully\n");
+        } else {
+            OutputDebugStringW(L"[APP-LOG] Failed to send logs to server\n");
+        }
+    }
+    catch (...) {
+        OutputDebugStringW(L"[APP-LOG] Exception while sending logs to server\n");
     }
 }

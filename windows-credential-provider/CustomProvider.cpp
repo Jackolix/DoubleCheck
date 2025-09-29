@@ -1,0 +1,421 @@
+// CustomProvider implements ICredentialProvider, which is the main
+// interface that logonUI uses to decide which tiles to display.
+
+#include <initguid.h>
+#include "CustomProvider.h"
+#include "CustomCredential.h"
+#include "ApplicationLogger.h"
+#include "NetworkService.h"
+#include "ConfigService.h"
+#include "common.h"
+#include "guid.h"
+#include "version.h"
+#include <vector>
+
+CustomProvider::CustomProvider() :
+    _cRef(1),
+    _pCredProviderUserArray(nullptr),
+    _fServerConnected(false)
+{
+    DllAddRef();
+    ApplicationLogger::GetInstance().LogDebug(L"CustomProvider instance created", L"CustomProvider");
+}
+
+CustomProvider::~CustomProvider()
+{
+    _ReleaseEnumeratedCredentials();
+
+    if (_pCredProviderUserArray != nullptr)
+    {
+        _pCredProviderUserArray->Release();
+        _pCredProviderUserArray = nullptr;
+    }
+
+    DllRelease();
+}
+
+// SetUsageScenario is the provider's cue that it's going to be asked for tiles
+// in a subsequent call.
+HRESULT CustomProvider::SetUsageScenario(
+    CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
+    DWORD /*dwFlags*/)
+{
+    ApplicationLogger::GetInstance().LogDebug(L"SetUsageScenario called", L"CustomProvider");
+    HRESULT hr;
+
+    // Decide which scenarios to support here. Returning E_NOTIMPL simply tells the caller
+    // that we're not designed for that scenario.
+    switch (cpus)
+    {
+    case CPUS_LOGON:
+    case CPUS_UNLOCK_WORKSTATION:
+        {
+            ApplicationLogger::GetInstance().LogInfo(L"Provider activated for logon/unlock scenario", L"CustomProvider");
+            
+            // Check server connectivity and fetch configuration
+            OutputDebugStringW(L"[2FA-DEBUG] Checking server connectivity on provider activation\n");
+            _fServerConnected = _CheckServerConnectivity();
+            
+            std::wstring connectivityMsg = L"[2FA-DEBUG] Server connectivity status: " + std::wstring(_fServerConnected ? L"CONNECTED" : L"DISCONNECTED") + L"\n";
+            OutputDebugStringW(connectivityMsg.c_str());
+            
+            // The reason why we need _fRecreateEnumeratedCredentials is because ICredentialProviderSetUserArray::SetUserArray() is called after ICredentialProvider::SetUsageScenario(),
+            // while we need the ICredentialProviderUserArray during enumeration in ICredentialProvider::GetCredentialCount()
+            _cpus = cpus;
+            _fRecreateEnumeratedCredentials = true;
+            hr = S_OK;
+            break;
+        }
+
+    case CPUS_CHANGE_PASSWORD:
+    case CPUS_CREDUI:
+        ApplicationLogger::GetInstance().LogWarning(L"Provider called for unsupported scenario (CHANGE_PASSWORD/CREDUI)", L"CustomProvider");
+        hr = E_NOTIMPL;
+        break;
+
+    default:
+        hr = E_INVALIDARG;
+        break;
+    }
+
+    return hr;
+}
+
+HRESULT CustomProvider::SetSerialization(
+    _In_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION const* /*pcpcs*/)
+{
+    return E_NOTIMPL;
+}
+
+HRESULT CustomProvider::Advise(
+    _In_ ICredentialProviderEvents* /*pcpe*/,
+    _In_ UINT_PTR /*upAdviseContext*/)
+{
+    return E_NOTIMPL;
+}
+
+HRESULT CustomProvider::UnAdvise()
+{
+    return E_NOTIMPL;
+}
+
+HRESULT CustomProvider::GetFieldDescriptorCount(
+    _Out_ DWORD* pdwCount)
+{
+    *pdwCount = SFI_NUM_FIELDS;
+    return S_OK;
+}
+
+HRESULT CustomProvider::GetFieldDescriptorAt(
+    DWORD dwIndex,
+    _Outptr_result_nullonfailure_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR** ppcpfd)
+{
+    HRESULT hr;
+    *ppcpfd = nullptr;
+
+    // Verify dwIndex is a valid field.
+    if ((dwIndex < SFI_NUM_FIELDS) && ppcpfd)
+    {
+        hr = FieldDescriptorCoAllocCopy(s_rgCredProvFieldDescriptors[dwIndex], ppcpfd);
+    }
+    else
+    {
+        hr = E_INVALIDARG;
+    }
+
+    return hr;
+}
+
+// Modified to support multiple users
+HRESULT CustomProvider::GetCredentialCount(
+    _Out_ DWORD* pdwCount,
+    _Out_ DWORD* pdwDefault,
+    _Out_ BOOL* pbAutoLogonWithDefault)
+{
+    *pdwDefault = CREDENTIAL_PROVIDER_NO_DEFAULT;
+    *pbAutoLogonWithDefault = FALSE;
+
+    if (_fRecreateEnumeratedCredentials)
+    {
+        _fRecreateEnumeratedCredentials = false;
+        _ReleaseEnumeratedCredentials();
+        _CreateEnumeratedCredentials();
+    }
+
+    // Return the number of credentials we created (one per user)
+    *pdwCount = static_cast<DWORD>(_credentials.size());
+
+    return S_OK;
+}
+
+// Modified to return the correct credential for each user
+HRESULT CustomProvider::GetCredentialAt(
+    DWORD dwIndex,
+    _Outptr_result_nullonfailure_ ICredentialProviderCredential** ppcpc)
+{
+    HRESULT hr = E_INVALIDARG;
+    *ppcpc = nullptr;
+
+    if (dwIndex < _credentials.size() && ppcpc)
+    {
+        hr = _credentials[dwIndex]->QueryInterface(IID_PPV_ARGS(ppcpc));
+    }
+    return hr;
+}
+
+HRESULT CustomProvider::SetUserArray(_In_ ICredentialProviderUserArray* users)
+{
+    if (_pCredProviderUserArray)
+    {
+        _pCredProviderUserArray->Release();
+    }
+    _pCredProviderUserArray = users;
+    _pCredProviderUserArray->AddRef();
+    return S_OK;
+}
+
+void CustomProvider::_CreateEnumeratedCredentials()
+{
+    switch (_cpus)
+    {
+    case CPUS_LOGON:
+    case CPUS_UNLOCK_WORKSTATION:
+    {
+        _EnumerateCredentials();
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+void CustomProvider::_ReleaseEnumeratedCredentials()
+{
+    // Release all credentials
+    for (auto& credential : _credentials)
+    {
+        if (credential != nullptr)
+        {
+            credential->Release();
+        }
+    }
+    _credentials.clear();
+}
+
+// Modified to enumerate ALL users
+HRESULT CustomProvider::_EnumerateCredentials()
+{
+    HRESULT hr = E_UNEXPECTED;
+    if (_pCredProviderUserArray != nullptr)
+    {
+        DWORD dwUserCount;
+        _pCredProviderUserArray->GetCount(&dwUserCount);
+
+        // Create a credential for EACH user
+        for (DWORD i = 0; i < dwUserCount; i++)
+        {
+            ICredentialProviderUser* pCredUser;
+            hr = _pCredProviderUserArray->GetAt(i, &pCredUser);  // Get user at index i
+            if (SUCCEEDED(hr))
+            {
+                CustomCredential* pCredential = new(std::nothrow) CustomCredential();
+                if (pCredential != nullptr)
+                {
+                    hr = pCredential->Initialize(_cpus, s_rgCredProvFieldDescriptors, s_rgFieldStatePairs, pCredUser);
+                    if (SUCCEEDED(hr))
+                    {
+                        _credentials.push_back(pCredential);
+                    }
+                    else
+                    {
+                        pCredential->Release();
+                    }
+                }
+                else
+                {
+                    hr = E_OUTOFMEMORY;
+                }
+                pCredUser->Release();
+            }
+
+            // Continue with other users even if one fails
+            if (FAILED(hr))
+            {
+                hr = S_OK;  // Don't fail the entire enumeration for one user
+            }
+        }
+
+        // If we have at least one credential, consider it a success
+        if (!_credentials.empty())
+        {
+            hr = S_OK;
+        }
+    }
+    return hr;
+}
+
+bool CustomProvider::_CheckServerConnectivity()
+{
+    OutputDebugStringW(L"[2FA-DEBUG] _CheckServerConnectivity called\n");
+    
+    try {
+        // Initialize NetworkService if needed
+        NetworkService& networkService = NetworkService::GetInstance();
+        if (!networkService.Initialize()) {
+            OutputDebugStringW(L"[2FA-DEBUG] Failed to initialize NetworkService\n");
+            ApplicationLogger::GetInstance().LogError(L"Failed to initialize NetworkService", L"CustomProvider");
+            return false;
+        }
+        
+        // Check server health
+        bool isHealthy = networkService.CheckServerHealth();
+        if (isHealthy) {
+            OutputDebugStringW(L"[2FA-DEBUG] Server health check PASSED\n");
+            ApplicationLogger::GetInstance().LogInfo(L"Server health check passed", L"CustomProvider");
+            
+            // Check if machine has a client secret
+            ConfigService& configService = ConfigService::GetInstance();
+            configService.Initialize(); // Ensure config is loaded from registry
+            std::wstring clientSecret = configService.GetClientSecret();
+            
+            std::wstring secretDebugMsg = L"[2FA-DEBUG] Client secret check: " + std::wstring(clientSecret.empty() ? L"EMPTY" : L"EXISTS") + L" (length: " + std::to_wstring(clientSecret.length()) + L")\n";
+            OutputDebugStringW(secretDebugMsg.c_str());
+            
+            std::wstring guidDebugMsg = L"[2FA-DEBUG] Machine GUID: " + configService.GetMachineGUID() + L"\n";
+            OutputDebugStringW(guidDebugMsg.c_str());
+            
+            if (clientSecret.empty()) {
+                OutputDebugStringW(L"[2FA-DEBUG] No client secret found - attempting machine registration\n");
+                ApplicationLogger::GetInstance().LogInfo(L"Attempting machine registration (no client secret)", L"CustomProvider");
+                
+                // Attempt automatic machine registration
+                MachineRegistrationRequest regRequest;
+                regRequest.machine_guid = configService.GetMachineGUID();
+                regRequest.hostname = _GetHostname();
+                regRequest.ip_address = networkService.GetLocalIPAddress();
+                regRequest.os_version = _GetWindowsVersion();
+                regRequest.credential_provider_version = CLIENT_VERSION;
+                
+                MachineRegistrationResponse regResponse;
+                if (networkService.RegisterMachine(regRequest, regResponse)) {
+                    if (regResponse.success && !regResponse.client_secret.empty()) {
+                        OutputDebugStringW(L"[2FA-DEBUG] Machine registration successful\n");
+                        ApplicationLogger::GetInstance().LogInfo(L"Machine registration successful", L"CustomProvider");
+                        
+                        // Store the client secret
+                        configService.SetClientSecret(regResponse.client_secret);
+                        clientSecret = regResponse.client_secret;
+                    } else {
+                        OutputDebugStringW(L"[2FA-DEBUG] Machine registration failed - no client secret received\n");
+                        ApplicationLogger::GetInstance().LogError(L"Machine registration failed", L"CustomProvider");
+                        return true; // Server reachable but registration failed
+                    }
+                } else {
+                    OutputDebugStringW(L"[2FA-DEBUG] Machine registration request failed\n");
+                    ApplicationLogger::GetInstance().LogError(L"Machine registration request failed", L"CustomProvider");
+                    return true; // Server reachable but registration failed
+                }
+            } else {
+                OutputDebugStringW(L"[2FA-DEBUG] Machine has existing client secret\n");
+            }
+            
+            // Important: Refresh ConfigService to get the newly stored client secret
+            configService.ReloadConfig();
+            
+            // Now try to fetch server configuration (should work with client secret)
+            MachineRegistrationResponse config;
+            if (networkService.FetchServerConfig(config)) {
+                OutputDebugStringW(L"[2FA-DEBUG] Server config fetched successfully\n");
+                ApplicationLogger::GetInstance().LogInfo(L"Server configuration fetched successfully", L"CustomProvider");
+                
+                // Update local configuration with server settings if needed
+                return true;
+            } else {
+                OutputDebugStringW(L"[2FA-DEBUG] Failed to fetch server config after registration\n");
+                ApplicationLogger::GetInstance().LogWarning(L"Server config fetch failed after registration", L"CustomProvider");
+                return true; // Server is reachable even if config fails
+            }
+        } else {
+            OutputDebugStringW(L"[2FA-DEBUG] Server health check FAILED\n");
+            ApplicationLogger::GetInstance().LogError(L"Server health check failed", L"CustomProvider");
+            
+            // Check if offline mode is enabled
+            const auto& config = ConfigService::GetInstance().GetConfig();
+            if (config.offline.enabled) {
+                OutputDebugStringW(L"[2FA-DEBUG] Offline mode enabled - continuing with local validation\n");
+                ApplicationLogger::GetInstance().LogInfo(L"Using offline mode due to server unavailability", L"CustomProvider");
+                return false; // Server not connected but offline mode available
+            } else {
+                OutputDebugStringW(L"[2FA-DEBUG] Offline mode disabled - 2FA will be bypassed\n");
+                ApplicationLogger::GetInstance().LogWarning(L"Server unreachable and offline mode disabled - 2FA bypassed", L"CustomProvider");
+                return false;
+            }
+        }
+    }
+    catch (...) {
+        OutputDebugStringW(L"[2FA-DEBUG] Exception during server connectivity check\n");
+        ApplicationLogger::GetInstance().LogError(L"Exception during server connectivity check", L"CustomProvider");
+        return false;
+    }
+}
+
+std::wstring CustomProvider::_GetWindowsVersion()
+{
+    std::wstring version = L"Windows (Unknown)";
+    
+    // Get version info using RtlGetVersion
+    typedef NTSTATUS(WINAPI* RtlGetVersionPtr)(PRTL_OSVERSIONINFOW);
+    HMODULE hMod = ::GetModuleHandleW(L"ntdll.dll");
+    if (hMod) {
+        RtlGetVersionPtr fxPtr = (RtlGetVersionPtr)::GetProcAddress(hMod, "RtlGetVersion");
+        if (fxPtr) {
+            RTL_OSVERSIONINFOW rovi = { 0 };
+            rovi.dwOSVersionInfoSize = sizeof(rovi);
+            if (fxPtr(&rovi) == 0) { // STATUS_SUCCESS
+                // Windows 11 is version 10.0 build 22000+
+                if (rovi.dwMajorVersion == 10 && rovi.dwMinorVersion == 0) {
+                    if (rovi.dwBuildNumber >= 22000) {
+                        version = L"Windows 11 (Build " + std::to_wstring(rovi.dwBuildNumber) + L")";
+                    } else {
+                        version = L"Windows 10 (Build " + std::to_wstring(rovi.dwBuildNumber) + L")";
+                    }
+                } else {
+                    version = L"Windows " + std::to_wstring(rovi.dwMajorVersion) + L"." + 
+                             std::to_wstring(rovi.dwMinorVersion) + L" (Build " + 
+                             std::to_wstring(rovi.dwBuildNumber) + L")";
+                }
+            }
+        }
+    }
+    
+    return version;
+}
+
+std::wstring CustomProvider::_GetHostname()
+{
+    DWORD size = MAX_COMPUTERNAME_LENGTH + 1;
+    wchar_t hostname[MAX_COMPUTERNAME_LENGTH + 1];
+    
+    if (GetComputerNameW(hostname, &size)) {
+        return std::wstring(hostname);
+    }
+    
+    return L"Unknown";
+}
+
+// Boilerplate code to create our provider.
+HRESULT Custom_CreateInstance(_In_ REFIID riid, _Outptr_ void** ppv)
+{
+    HRESULT hr;
+    CustomProvider* pProvider = new(std::nothrow) CustomProvider();
+    if (pProvider)
+    {
+        hr = pProvider->QueryInterface(riid, ppv);
+        pProvider->Release();
+    }
+    else
+    {
+        hr = E_OUTOFMEMORY;
+    }
+    return hr;
+}

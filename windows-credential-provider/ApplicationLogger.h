@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <string>
 #include <memory>
+#include <vector>
 
 enum class LogLevel {
     Debug = 0,
@@ -45,6 +46,10 @@ public:
 
     // Force flush any buffered log entries
     void Flush();
+    
+    // Remote logging methods
+    void SendLogsToServer();
+    void BufferLogForServer(LogLevel level, const std::wstring& message, const std::wstring& component);
 
 private:
     ApplicationLogger() = default;
@@ -63,4 +68,14 @@ private:
     bool debugOutputEnabled_ = true;
     bool fileOutputEnabled_ = true;
     std::wstring logFilePath_ = L"C:\\ProgramData\\YourCompany\\2FA\\logs\\application.log";
+    
+    // Remote logging buffer
+    struct LogEntry {
+        LogLevel level;
+        std::wstring message;
+        std::wstring component;
+        std::wstring timestamp;
+    };
+    std::vector<LogEntry> logBuffer_;
+    size_t maxBufferSize_ = 100;
 };

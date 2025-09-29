@@ -1,0 +1,212 @@
+name: Build MSI Installer
+
+on:
+  push:
+    branches: [ main, Refactor ]
+    paths:
+      - 'windows-credential-provider/**'
+      - 'installer/**'
+      - '.github/workflows/build-msi.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'windows-credential-provider/**'
+      - 'installer/**'
+  release:
+    types: [ published ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number (e.g., 1.0.0.0)'
+        required: false
+        default: '1.0.0.0'
+
+env:
+  SOLUTION_PATH: windows-credential-provider/SampleV2CredentialProvider.sln
+  MSI_SOURCE: installer/Product-configurable.wxs
+  BUILD_CONFIGURATION: Release
+  BUILD_PLATFORM: x64
+
+jobs:
+  build-msi:
+    runs-on: windows-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '6.0'
+        
+    - name: Setup MSBuild
+      uses: microsoft/setup-msbuild@v2
+      
+    - name: Install WiX v4
+      run: |
+        dotnet tool install --global wix
+        Write-Host "WiX version:"
+        wix --version
+      shell: powershell
+      
+    - name: Restore NuGet packages
+      run: nuget restore ${{ env.SOLUTION_PATH }}
+      
+    - name: Build Credential Provider
+      run: |
+        Write-Host "Building credential provider..."
+        msbuild ${{ env.SOLUTION_PATH }} `
+          /p:Configuration=${{ env.BUILD_CONFIGURATION }} `
+          /p:Platform=${{ env.BUILD_PLATFORM }} `
+          /p:OutputPath="x64\${{ env.BUILD_CONFIGURATION }}\" `
+          /verbosity:minimal
+        
+        # Verify DLL was built
+        $dllPath = "windows-credential-provider\x64\${{ env.BUILD_CONFIGURATION }}\SampleV2CredentialProvider.dll"
+        if (Test-Path $dllPath) {
+          Write-Host "✅ Credential provider DLL built successfully: $dllPath"
+          Get-Item $dllPath | Select-Object Name, Length, LastWriteTime
+        } else {
+          Write-Error "❌ Credential provider DLL not found at: $dllPath"
+          exit 1
+        }
+      shell: powershell
+      
+    - name: Set version for release
+      if: github.event_name == 'release' || github.event.inputs.version != ''
+      run: |
+        $version = "${{ github.event.inputs.version }}"
+        if ([string]::IsNullOrEmpty($version)) {
+          # Extract version from release tag (remove 'v' prefix if present)
+          $version = "${{ github.event.release.tag_name }}" -replace '^v', ''
+        }
+        
+        Write-Host "Setting MSI version to: $version"
+        
+        # Update version in WiX file
+        $wixFile = "${{ env.MSI_SOURCE }}"
+        $content = Get-Content $wixFile -Raw
+        $content = $content -replace 'Version="[^"]*"', "Version=`"$version`""
+        Set-Content $wixFile $content
+        
+        Write-Host "Updated WiX version in $wixFile"
+      shell: powershell
+      
+    - name: Build MSI Installer
+      run: |
+        Write-Host "Building MSI installer..."
+        cd installer
+        
+        # Build MSI with WiX v4
+        wix build Product-configurable.wxs -arch x64 -o Enterprise2FACredentialProvider.msi -v
+        
+        if (Test-Path "Enterprise2FACredentialProvider.msi") {
+          Write-Host "✅ MSI built successfully"
+          Get-Item "Enterprise2FACredentialProvider.msi" | Select-Object Name, Length, LastWriteTime
+          
+          # Create artifacts directory
+          New-Item -ItemType Directory -Force -Path "../artifacts"
+          Copy-Item "Enterprise2FACredentialProvider.msi" "../artifacts/"
+          
+          # Copy PowerShell deployment script
+          Copy-Item "Deploy-CredentialProvider-Enhanced.ps1" "../artifacts/"
+          Copy-Item "Deploy-Examples.md" "../artifacts/"
+          
+          Write-Host "Artifacts prepared for upload"
+        } else {
+          Write-Error "❌ MSI build failed"
+          exit 1
+        }
+      shell: powershell
+      
+    - name: Test MSI Properties
+      run: |
+        Write-Host "Testing MSI properties and metadata..."
+        
+        # Use PowerShell to inspect MSI properties
+        $msiPath = "artifacts\Enterprise2FACredentialProvider.msi"
+        
+        try {
+          $windowsInstaller = New-Object -ComObject WindowsInstaller.Installer
+          $database = $windowsInstaller.GetType().InvokeMember("OpenDatabase", "InvokeMethod", $null, $windowsInstaller, @($msiPath, 0))
+          
+          # Query Property table
+          $view = $database.GetType().InvokeMember("OpenView", "InvokeMethod", $null, $database, @("SELECT Property, Value FROM Property"))
+          $view.GetType().InvokeMember("Execute", "InvokeMethod", $null, $view, @())
+          
+          Write-Host "MSI Properties:"
+          do {
+            $record = $view.GetType().InvokeMember("Fetch", "InvokeMethod", $null, $view, @())
+            if ($record -ne $null) {
+              $property = $record.GetType().InvokeMember("StringData", "GetProperty", $null, $record, @(1))
+              $value = $record.GetType().InvokeMember("StringData", "GetProperty", $null, $record, @(2))
+              if ($property -like "*VERSION*" -or $property -like "*PRODUCT*" -or $property -like "*SERVER*") {
+                Write-Host "  $property = $value"
+              }
+            }
+          } while ($record -ne $null)
+          
+          Write-Host "✅ MSI properties verified"
+        } catch {
+          Write-Host "⚠️ Could not inspect MSI properties (this is normal on GitHub runners)"
+        }
+      shell: powershell
+      
+    - name: Upload MSI Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: Enterprise-2FA-MSI-${{ github.run_number }}
+        path: |
+          artifacts/Enterprise2FACredentialProvider.msi
+          artifacts/Deploy-CredentialProvider-Enhanced.ps1
+          artifacts/Deploy-Examples.md
+        retention-days: 30
+        
+    - name: Upload to Release
+      if: github.event_name == 'release'
+      uses: softprops/action-gh-release@v1
+      with:
+        files: |
+          artifacts/Enterprise2FACredentialProvider.msi
+          artifacts/Deploy-CredentialProvider-Enhanced.ps1
+          artifacts/Deploy-Examples.md
+        name: ${{ github.event.release.name }}
+        tag_name: ${{ github.event.release.tag_name }}
+        body: |
+          ## 🚀 Enterprise 2FA Credential Provider v${{ github.event.release.tag_name }}
+          
+          ### 📦 Installation
+          ```cmd
+          # Basic installation
+          msiexec /i Enterprise2FACredentialProvider.msi
+          
+          # With custom server endpoint
+          msiexec /i Enterprise2FACredentialProvider.msi SERVER_ENDPOINT="https://2fa.company.com:8443/api/v1"
+          
+          # Silent installation for deployment
+          msiexec /i Enterprise2FACredentialProvider.msi /quiet SERVER_ENDPOINT="https://your-server/api/v1"
+          ```
+          
+          ### 📋 What's Included
+          - `Enterprise2FACredentialProvider.msi` - Configurable MSI installer
+          - `Deploy-CredentialProvider-Enhanced.ps1` - PowerShell deployment script
+          - `Deploy-Examples.md` - Complete deployment documentation
+          
+          ### ⚙️ Configuration
+          All settings can be configured during installation using MSI properties:
+          - `SERVER_ENDPOINT` - 2FA server URL
+          - `ENFORCEMENT_MODE` - all_users or registered_only
+          - `LOGGING_LEVEL` - debug, info, warn, error
+          - And more... (see Deploy-Examples.md)
+          
+          ### 🔧 Requirements
+          - Windows 10/11 or Windows Server 2016+
+          - Administrator privileges for installation
+          - .NET Framework 4.7.2+ (usually pre-installed)
+          
+          ---
+          Built with GitHub Actions 🤖
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+

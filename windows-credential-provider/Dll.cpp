@@ -1,13 +1,3 @@
-//
-// THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
-// ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED TO
-// THE IMPLIED WARRANTIES OF MERCHANTABILITY AND/OR FITNESS FOR A
-// PARTICULAR PURPOSE.
-//
-// Copyright (c) Microsoft Corporation. All rights reserved.
-//
-// Standard dll required functions and class factory implementation.
-
 #include <windows.h>
 #include <unknwn.h>
 #include "Dll.h"
@@ -16,8 +6,8 @@
 static long g_cRef = 0;   // global dll reference count
 HINSTANCE g_hinst = NULL; // global dll hinstance
 
-extern HRESULT CSample_CreateInstance(__in REFIID riid, __deref_out void** ppv);
-EXTERN_C GUID CLSID_CSample;
+extern HRESULT Custom_CreateInstance(__in REFIID riid, __deref_out void** ppv);
+EXTERN_C GUID CLSID_Custom;
 
 class CClassFactory : public IClassFactory
 {
@@ -56,7 +46,7 @@ public:
         HRESULT hr;
         if (!pUnkOuter)
         {
-            hr = CSample_CreateInstance(riid, ppv);
+            hr = Custom_CreateInstance(riid, ppv);
         }
         else
         {
@@ -92,7 +82,7 @@ HRESULT CClassFactory_CreateInstance(__in REFCLSID rclsid, __in REFIID riid, __d
 
     HRESULT hr;
 
-    if (CLSID_CSample == rclsid)
+    if (CLSID_Custom == rclsid)
     {
         CClassFactory* pcf = new CClassFactory();
         if (pcf)
@@ -159,7 +149,7 @@ STDAPI DllRegisterServer()
     {
         // Register CLSID
         WCHAR szCLSID[39];
-        StringFromGUID2(CLSID_CSample, szCLSID, ARRAYSIZE(szCLSID));
+        StringFromGUID2(CLSID_Custom, szCLSID, ARRAYSIZE(szCLSID));
         
         WCHAR szSubkey[MAX_PATH];
         swprintf_s(szSubkey, ARRAYSIZE(szSubkey), L"CLSID\\%s", szCLSID);
@@ -225,7 +215,7 @@ STDAPI DllUnregisterServer()
 {
     HRESULT hr = S_OK;
     WCHAR szCLSID[39];
-    StringFromGUID2(CLSID_CSample, szCLSID, ARRAYSIZE(szCLSID));
+    StringFromGUID2(CLSID_Custom, szCLSID, ARRAYSIZE(szCLSID));
     
     WCHAR szSubkey[MAX_PATH];
     

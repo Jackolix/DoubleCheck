@@ -6,40 +6,252 @@ IDI_2FA_ICON ICON "2fa_icon.ico"
 IDI_TOTP_ICON ICON "totp_icon.ico"
 IDI_HOTP_ICON ICON "hotp_icon.ico"
 
-// Enhanced Dialog
-IDD_2FA_SETUP_DIALOG DIALOGEX 0, 0, 450, 280
+// Enhanced Dialog with Dynamic Content
+IDD_2FA_SETUP_DIALOG DIALOGEX 0, 0, 400, 350
 STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
 EXSTYLE WS_EX_TOPMOST | WS_EX_TOOLWINDOW
 CAPTION "Two-Factor Authentication Setup"
 FONT 9, "Segoe UI"
 BEGIN
     // Header
-    LTEXT           "Setup Two-Factor Authentication", IDC_SETUP_HEADLINE, 20, 15, 410, 20, SS_CENTER
-    CONTROL         "", IDC_SETUP_HEADLINE, "Static", SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 20, 15, 410, 20
+    LTEXT           "Setup Two-Factor Authentication", IDC_SETUP_HEADLINE, 20, 15, 360, 20, SS_CENTER
     
     // Instructions
-    LTEXT           "Choose your preferred OTP method and register your device:", IDC_INSTRUCTIONS, 20, 40, 410, 15, SS_LEFT
+    LTEXT           "Choose your preferred authentication method:", IDC_SETUP_INSTRUCTIONS, 20, 45, 360, 15, SS_LEFT
     
-    // OTP Method Selection Group
-    GROUPBOX        "OTP Method", IDC_OTP_METHOD_GROUP, 20, 65, 410, 120
+    // Smartphone TOTP Setup Button
+    PUSHBUTTON      "Smartphone TOTP\n(Authenticator App)", IDC_TOTP_SETUP_BUTTON, 80, 70, 120, 50, BS_MULTILINE | WS_TABSTOP
     
-    // TOTP Option
-    AUTORADIOBUTTON "Time-based One-Time Password (TOTP)", IDC_TOTP_RADIO, 40, 85, 200, 15, WS_GROUP | WS_TABSTOP
-    ICON            IDI_TOTP_ICON, IDC_TOTP_ICON, 45, 105, 16, 16
-    LTEXT           "Generates codes that change every 30 seconds.\nWorks with Google Authenticator, Authy, etc.\nRecommended for most users.", IDC_TOTP_DESC, 70, 105, 340, 30, SS_LEFT
+    // YubiKey Setup Button
+    PUSHBUTTON      "YubiKey\n(Hardware Token)", IDC_YUBIKEY_SETUP_BUTTON, 220, 70, 120, 50, BS_MULTILINE | WS_TABSTOP
     
-    // HOTP Option  
-    AUTORADIOBUTTON "HMAC-based One-Time Password (HOTP)", IDC_HOTP_RADIO, 40, 140, 200, 15
-    ICON            IDI_HOTP_ICON, IDC_HOTP_ICON, 45, 160, 16, 16
-    LTEXT           "Generates codes based on a counter.\nRequires manual synchronization.\nUse only if TOTP is not supported.", IDC_HOTP_DESC, 70, 160, 340, 30, SS_LEFT
+    // Setup Content Section (Initially Hidden)
+    GROUPBOX        "Setup Instructions", IDC_SETUP_CONTENT_GROUP, 20, 130, 360, 170, NOT WS_VISIBLE
+    LTEXT           "Setup Instructions", IDC_OTP_TITLE, 40, 150, 320, 20, SS_CENTER | NOT WS_VISIBLE
+    LTEXT           "Follow these steps:", IDC_OTP_INSTRUCTIONS, 40, 175, 320, 60, NOT WS_VISIBLE
+    LTEXT           "Secret (manual entry):", IDC_SECRET_LABEL, 40, 240, 100, 15, NOT WS_VISIBLE
+    LTEXT           "", IDC_OTP_SECRET_TEXT, 150, 240, 190, 15, NOT WS_VISIBLE
+    LTEXT           "Enter verification code:", IDC_CODE_LABEL, 40, 265, 120, 15, NOT WS_VISIBLE
+    EDITTEXT        IDC_OTP_CODE_INPUT, 170, 263, 80, 18, ES_CENTER | ES_NUMBER | NOT WS_VISIBLE
+    PUSHBUTTON      "Verify", IDC_OTP_VERIFY_BUTTON, 260, 262, 60, 20, BS_DEFPUSHBUTTON | NOT WS_VISIBLE
+    PUSHBUTTON      "Back", IDC_BACK_BUTTON, 40, 275, 60, 25, NOT WS_VISIBLE
     
-    // OTP Code Input
-    LTEXT           "Enter OTP code to register:", IDC_OTP_CODE_LABEL, 20, 205, 150, 15, SS_LEFT
-    EDITTEXT        IDC_OTP_CODE_INPUT, 20, 225, 120, 20, ES_NUMBER | WS_BORDER | WS_TABSTOP
+    // Skip button (always visible for debug)
+    PUSHBUTTON      "Skip (Debug)", IDC_SKIP_DEBUG, 160, 310, 80, 25
+END
+
+// QR Code Registration Dialog
+IDD_QR_REGISTRATION_DIALOG DIALOGEX 0, 0, 400, 350
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "2FA Setup - Scan QR Code"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT           "Set up Two-Factor Authentication", IDC_STATIC, 20, 20, 360, 20, SS_LEFT
+    LTEXT           "1. Install an authenticator app on your phone (Google Authenticator, Authy, etc.)", IDC_QR_INSTRUCTIONS, 20, 50, 360, 20, SS_LEFT
+    LTEXT           "2. Scan this QR code with your authenticator app:", IDC_STATIC, 20, 75, 360, 15, SS_LEFT
     
-    // Action Buttons
-    PUSHBUTTON      "Register Device", IDC_REGISTER_BUTTON, 160, 225, 100, 25, BS_DEFPUSHBUTTON
-    PUSHBUTTON      "Skip (Debug)", IDC_SKIP_DEBUG, 280, 225, 80, 25
+    CONTROL         "", IDC_QR_CODE_IMAGE, "static", SS_BITMAP | SS_CENTERIMAGE, 100, 100, 200, 200, WS_EX_STATICEDGE
+    
+    LTEXT           "3. Enter the 6-digit code from your app:", IDC_STATIC, 20, 310, 200, 15, SS_LEFT
+    EDITTEXT        IDC_QR_OTP_INPUT, 230, 308, 60, 18, ES_CENTER | ES_NUMBER
+    PUSHBUTTON      "Verify", IDC_QR_VERIFY_BUTTON, 300, 307, 50, 20
+    
+    LTEXT           "Secret (for manual entry):", IDC_QR_SECRET_LABEL, 20, 330, 100, 15, SS_LEFT
+    LTEXT           "", IDC_QR_SECRET_TEXT, 130, 330, 240, 15, SS_LEFT
+    
+    PUSHBUTTON      "Cancel", IDC_QR_CANCEL_BUTTON, 350, 20, 40, 20
+END
+
+// YubiKey Options Dialog (Complete setup page)
+IDD_YUBIKEY_OPTIONS_DIALOG DIALOGEX 0, 0, 450, 420
+STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
+EXSTYLE WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+CAPTION "YubiKey Authentication Setup"
+FONT 9, "Segoe UI"
+BEGIN
+    // Header
+    LTEXT           "YubiKey Authentication Setup", IDC_STATIC, 20, 15, 410, 20, SS_CENTER
+    
+    // Method Selection
+    GROUPBOX        "Authentication Method", IDC_STATIC, 20, 45, 200, 85
+    AUTORADIOBUTTON "TOTP (6-digit codes)", IDC_YUBIKEY_TOTP_RADIO, 30, 65, 160, 12, WS_GROUP | WS_TABSTOP
+    LTEXT           "Time-based codes every 30 seconds", IDC_STATIC, 45, 80, 165, 12, SS_LEFT
+    AUTORADIOBUTTON "OTP (44-character codes)", IDC_YUBIKEY_OTP_RADIO, 30, 100, 160, 12
+    LTEXT           "Press YubiKey button for long codes", IDC_STATIC, 45, 115, 165, 12, SS_LEFT
+    
+    // YubiKey Slot Selection
+    GROUPBOX        "YubiKey Slot", IDC_STATIC, 240, 45, 190, 85
+    AUTORADIOBUTTON "Slot 1 (Short Touch)", IDC_YUBIKEY_SLOT1_RADIO, 250, 65, 120, 12, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Slot 2 (Long Touch)", IDC_YUBIKEY_SLOT2_RADIO, 250, 85, 120, 12
+    LTEXT           "Choose which YubiKey slot to use", IDC_STATIC, 250, 105, 170, 15, SS_LEFT
+    
+    // Device Name
+    LTEXT           "Device Name:", IDC_STATIC, 20, 145, 80, 15, SS_LEFT
+    EDITTEXT        IDC_YUBIKEY_DEVICE_NAME, 105, 143, 120, 18, ES_AUTOHSCROLL
+    
+    // Setup Section
+    GROUPBOX        "Setup Process", IDC_STATIC, 20, 175, 410, 120
+    LTEXT           "1. Insert your YubiKey and ensure it's connected", IDC_STATIC, 30, 195, 390, 15, SS_LEFT
+    LTEXT           "2. Click 'Program & Test YubiKey' to complete setup", IDC_STATIC, 30, 210, 390, 15, SS_LEFT
+    LTEXT           "3. The system will program your YubiKey and test it automatically", IDC_STATIC, 30, 225, 390, 15, SS_LEFT
+    
+    // Status Display
+    LTEXT           "Status: Ready to program YubiKey", IDC_YUBIKEY_STATUS, 30, 250, 390, 15, SS_LEFT
+    
+    // Progress and Test Area
+    LTEXT           "Test Code (auto-generated):", IDC_YUBIKEY_TEST_LABEL, 30, 270, 150, 15, SS_LEFT | NOT WS_VISIBLE
+    EDITTEXT        IDC_YUBIKEY_TEST_CODE, 190, 268, 100, 18, ES_CENTER | ES_READONLY | NOT WS_VISIBLE
+    
+    // Action Button
+    PUSHBUTTON      "Program && Test YubiKey", IDC_YUBIKEY_PROGRAM_AND_TEST, 160, 310, 130, 30, BS_DEFPUSHBUTTON
+    
+    // Result Message Area
+    LTEXT           "", IDC_YUBIKEY_RESULT, 20, 350, 410, 30, SS_CENTER | NOT WS_VISIBLE
+    
+    // Buttons
+    PUSHBUTTON      "Complete", IDOK, 280, 385, 80, 25, WS_DISABLED
+    PUSHBUTTON      "Cancel", IDCANCEL, 370, 385, 80, 25
+END
+
+// YubiKey Setup Dialog (Updated with OTP options)
+IDD_YUBIKEY_SETUP_DIALOG DIALOGEX 0, 0, 450, 380
+STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
+EXSTYLE WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+CAPTION "YubiKey Setup"
+FONT 9, "Segoe UI"
+BEGIN
+    // Header
+    LTEXT           "YubiKey Setup", IDC_YUBIKEY_HEADLINE, 20, 15, 410, 20, SS_CENTER
+    
+    // Instructions
+    LTEXT           "Choose your YubiKey authentication method:", IDC_YUBIKEY_INSTRUCTIONS, 20, 45, 410, 15, SS_LEFT
+    
+    // YubiKey Method Selection
+    GROUPBOX        "Authentication Method", IDC_STATIC, 20, 65, 200, 85
+    AUTORADIOBUTTON "YubiKey OTP (44-character)", IDC_YUBIKEY_OTP_RADIO, 30, 80, 180, 12, WS_GROUP | WS_TABSTOP
+    LTEXT           "Traditional YubiKey one-time passwords", IDC_STATIC, 45, 95, 165, 15, SS_LEFT
+    AUTORADIOBUTTON "OATH TOTP (6-digit codes)", IDC_YUBIKEY_TOTP_RADIO, 30, 115, 180, 12
+    LTEXT           "Time-based 6-digit codes", IDC_STATIC, 45, 130, 165, 15, SS_LEFT
+    
+    // YubiKey Slot Selection  
+    GROUPBOX        "YubiKey Slot", IDC_STATIC, 240, 65, 190, 85
+    AUTORADIOBUTTON "Slot 1 (Short Touch)", IDC_YUBIKEY_SLOT1_RADIO, 250, 80, 120, 12, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Slot 2 (Long Touch)", IDC_YUBIKEY_SLOT2_RADIO, 250, 95, 120, 12
+    LTEXT           "Choose which YubiKey slot to use", IDC_STATIC, 250, 115, 170, 15, SS_LEFT
+    LTEXT           "(3-5 sec touch for Slot 2)", IDC_STATIC, 250, 130, 170, 15, SS_LEFT
+    
+    // Device name input
+    LTEXT           "Device Name:", IDC_STATIC, 20, 165, 80, 15, SS_LEFT
+    EDITTEXT        IDC_YUBIKEY_DEVICE_NAME, 105, 163, 120, 18, ES_AUTOHSCROLL
+    
+    // Setup instructions for YubiKey OTP
+    GROUPBOX        "YubiKey OTP Setup (if selected)", IDC_YUBIKEY_OTP_GROUP, 20, 190, 410, 80
+    LTEXT           "1. Insert your YubiKey and ensure it's working", IDC_STATIC, 30, 210, 390, 15, SS_LEFT
+    LTEXT           "2. Your YubiKey is already programmed - just press the button to generate codes", IDC_STATIC, 30, 225, 390, 15, SS_LEFT
+    LTEXT           "3. The 44-character code will be automatically entered when you touch the YubiKey", IDC_STATIC, 30, 240, 390, 15, SS_LEFT
+    LTEXT           "4. Choose the correct slot based on your YubiKey configuration", IDC_STATIC, 30, 255, 390, 15, SS_LEFT
+    
+    // Setup instructions for OATH
+    GROUPBOX        "OATH Setup (if selected)", IDC_YUBIKEY_OATH_GROUP, 20, 280, 410, 60
+    LTEXT           "1. Use YubiKey Manager to program OATH credentials on your chosen slot", IDC_STATIC, 30, 300, 390, 15, SS_LEFT
+    LTEXT           "2. Account Name: (will be shown after clicking Continue)", IDC_YUBIKEY_ACCOUNT_NAME, 30, 315, 390, 15, SS_LEFT
+    LTEXT           "3. Secret Key: (will be shown after clicking Continue)", IDC_STATIC, 30, 325, 390, 15, SS_LEFT
+    
+    // Buttons
+    PUSHBUTTON      "Continue", IDC_YUBIKEY_CONTINUE, 240, 350, 80, 25, BS_DEFPUSHBUTTON
+    PUSHBUTTON      "Cancel", IDCANCEL, 330, 350, 80, 25
+END
+
+// YubiKey OATH Verification Dialog
+IDD_YUBIKEY_VERIFY_DIALOG DIALOGEX 0, 0, 420, 280
+STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
+EXSTYLE WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+CAPTION "YubiKey OATH Verification"
+FONT 9, "Segoe UI"
+BEGIN
+    // Header
+    LTEXT           "Configure YubiKey with this information:", IDC_STATIC, 20, 15, 380, 20, SS_CENTER
+    
+    // Configuration details
+    GROUPBOX        "YubiKey Manager Configuration", IDC_STATIC, 20, 35, 380, 120
+    LTEXT           "Account Name:", IDC_STATIC, 35, 55, 80, 15, SS_LEFT
+    LTEXT           "", IDC_YUBIKEY_ACCOUNT_DISPLAY, 125, 55, 260, 15, SS_LEFT
+    LTEXT           "Secret Key:", IDC_STATIC, 35, 75, 80, 15, SS_LEFT
+    LTEXT           "", IDC_YUBIKEY_SECRET_DISPLAY, 125, 75, 260, 15, SS_LEFT
+    LTEXT           "Slot:", IDC_STATIC, 35, 95, 80, 15, SS_LEFT
+    LTEXT           "", IDC_YUBIKEY_SLOT_DISPLAY, 125, 95, 260, 15, SS_LEFT
+    LTEXT           "Issuer:", IDC_STATIC, 35, 115, 80, 15, SS_LEFT
+    LTEXT           "Enterprise 2FA System (YubiKey)", IDC_STATIC, 125, 115, 260, 15, SS_LEFT
+    LTEXT           "Your YubiKey has been programmed. Click 'Generate Code' to get a verification code.", IDC_STATIC, 35, 135, 350, 15, SS_LEFT
+    
+    // Verification
+    LTEXT           "Click 'Generate Code' or enter code manually:", IDC_STATIC, 20, 170, 200, 15, SS_LEFT
+    EDITTEXT        IDC_YUBIKEY_CODE_INPUT, 230, 168, 80, 18, ES_CENTER | ES_NUMBER
+    PUSHBUTTON      "Generate Code", IDC_YUBIKEY_GENERATE, 320, 167, 80, 25
+    
+    PUSHBUTTON      "Verify & Complete", IDC_YUBIKEY_VERIFY, 200, 200, 100, 25, BS_DEFPUSHBUTTON
+    PUSHBUTTON      "Back", IDC_YUBIKEY_BACK, 120, 230, 60, 25
+    PUSHBUTTON      "Cancel", IDCANCEL, 290, 230, 80, 25
+END
+
+// YubiKey OTP Setup Dialog (different from OATH)
+IDD_YUBIKEY_OTP_SETUP_DIALOG DIALOGEX 0, 0, 420, 350
+STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
+EXSTYLE WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+CAPTION "YubiKey OTP Setup"
+FONT 9, "Segoe UI"
+BEGIN
+    // Header
+    LTEXT           "YubiKey OTP Setup", IDC_STATIC, 20, 15, 380, 20, SS_CENTER
+    
+    // Instructions
+    LTEXT           "Configure your YubiKey for OTP authentication:", IDC_STATIC, 20, 45, 380, 15, SS_LEFT
+    
+    // Slot Selection
+    GROUPBOX        "YubiKey Slot", IDC_STATIC, 20, 65, 180, 60
+    AUTORADIOBUTTON "Slot 1 (Short Touch)", IDC_YUBIKEY_SLOT1_RADIO, 30, 80, 120, 12, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Slot 2 (Long Touch)", IDC_YUBIKEY_SLOT2_RADIO, 30, 100, 120, 12
+    LTEXT           "(1-2 sec vs 3-5 sec touch)", IDC_STATIC, 30, 115, 160, 10, SS_LEFT
+    
+    // Device name input
+    LTEXT           "Device Name:", IDC_STATIC, 220, 75, 80, 15, SS_LEFT
+    EDITTEXT        IDC_YUBIKEY_DEVICE_NAME, 305, 73, 95, 18, ES_AUTOHSCROLL
+    
+    // Step 1: Setup
+    GROUPBOX        "Step 1: Initialize", IDC_STATIC, 20, 140, 380, 50
+    LTEXT           "Click Initialize to prepare your YubiKey for programming:", IDC_STATIC, 30, 160, 300, 15, SS_LEFT
+    PUSHBUTTON      "Initialize YubiKey", IDC_YUBIKEY_INITIALIZE, 340, 157, 80, 23
+    
+    // Step 2: Program
+    GROUPBOX        "Step 2: Program", IDC_YUBIKEY_PROGRAM_GROUP, 20, 200, 380, 50
+    LTEXT           "Click Program to configure your YubiKey with OTP credentials:", IDC_STATIC, 30, 220, 300, 15, SS_LEFT
+    PUSHBUTTON      "Program YubiKey", IDC_YUBIKEY_PROGRAM, 340, 217, 80, 23, WS_DISABLED
+    
+    // Step 3: Test
+    GROUPBOX        "Step 3: Test", IDC_YUBIKEY_TEST_GROUP, 20, 260, 380, 50
+    LTEXT           "Touch your YubiKey to generate a test code:", IDC_STATIC, 30, 280, 200, 15, SS_LEFT
+    EDITTEXT        IDC_YUBIKEY_TEST_INPUT, 240, 278, 120, 18, ES_CENTER | WS_DISABLED
+    PUSHBUTTON      "Verify", IDC_YUBIKEY_TEST_VERIFY, 370, 277, 40, 20, WS_DISABLED
+    
+    // Buttons
+    PUSHBUTTON      "Complete", IDOK, 250, 320, 80, 25, BS_DEFPUSHBUTTON | WS_DISABLED
+    PUSHBUTTON      "Cancel", IDCANCEL, 340, 320, 80, 25
+END
+
+// Simple OTP Setup Dialog (used for both TOTP and HOTP)
+IDD_OTP_SETUP_DIALOG DIALOG 0, 0, 350, 250
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "OTP Setup"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT           "Setup Instructions", IDC_OTP_TITLE, 20, 20, 310, 20, SS_CENTER
+    LTEXT           "Follow these steps:", IDC_OTP_INSTRUCTIONS, 20, 50, 310, 60
+    LTEXT           "Secret (manual entry):", IDC_STATIC, 20, 130, 100, 15
+    LTEXT           "", IDC_OTP_SECRET_TEXT, 130, 130, 190, 15
+    LTEXT           "Enter verification code:", IDC_STATIC, 20, 160, 120, 15
+    EDITTEXT        IDC_OTP_CODE_INPUT, 150, 158, 80, 18, ES_CENTER | ES_NUMBER
+    PUSHBUTTON      "Verify", IDC_OTP_VERIFY_BUTTON, 240, 157, 60, 20, BS_DEFPUSHBUTTON
+    PUSHBUTTON      "Cancel", IDC_OTP_CANCEL_BUTTON, 280, 220, 60, 25
 END
 
 // String Table
