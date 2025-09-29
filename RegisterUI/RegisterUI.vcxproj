@@ -131,7 +131,11 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="RegisterUI.cpp" />
+    <ClCompile Include="RegisterUI_New.cpp" />
+    <ClCompile Include="Application.cpp" />
+    <ClCompile Include="WindowManager.cpp" />
+    <ClCompile Include="RenderSystem.cpp" />
+    <ClCompile Include="UIManager.cpp" />
     <ClCompile Include="external\imgui\imgui.cpp" />
     <ClCompile Include="external\imgui\imgui_demo.cpp" />
     <ClCompile Include="external\imgui\imgui_draw.cpp" />
@@ -141,6 +145,11 @@
     <ClCompile Include="external\imgui\backends\imgui_impl_win32.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="AppTypes.h" />
+    <ClInclude Include="Application.h" />
+    <ClInclude Include="WindowManager.h" />
+    <ClInclude Include="RenderSystem.h" />
+    <ClInclude Include="UIManager.h" />
     <ClInclude Include="external\imgui\imgui.h" />
     <ClInclude Include="external\imgui\imconfig.h" />
     <ClInclude Include="external\imgui\imgui_internal.h" />

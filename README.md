@@ -1,146 +1,163 @@
 # 2FA Credential Provider
 
-Adds 2FA to Windows login using TOTP (Google Authenticator, Authy, etc).
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+[![Windows](https://img.shields.io/badge/Platform-Windows%2011-blue.svg)](https://www.microsoft.com/windows)
+[![Go](https://img.shields.io/badge/Go-1.21+-00ADD8.svg)](https://golang.org/)
+[![React](https://img.shields.io/badge/React-18+-61DAFB.svg)](https://reactjs.org/)
+
+Adds two-factor authentication to Windows login screens using TOTP authenticator apps (Google Authenticator, Authy, Microsoft Authenticator, etc.).
+
+## Features
+
+- Adds 2FA directly to Windows login screen
+- Works with any TOTP authenticator app
+- Web admin interface for user management
+- User synchronization from Entra ID (Azure AD) or Active Directory
+- Deploy via Group Policy, SCCM, or Intune
+- Offline support with cached codes (72 hours)
+- Works with RDP, console, and local logins
+- Full audit logging of authentication events
 
 ## Quick Start
 
-**Deploy the server:**
+### Server Setup
 ```bash
-git clone <repository>
+git clone https://github.com/your-org/custom-credential-provider.git
 cd custom-credential-provider
 cp .env.example .env
-# Edit .env with your passwords
+# Edit .env with your settings
 docker-compose -f docker-compose.self-host.yml up -d
 ```
 
-**Install on Windows machines:**
+### Windows Installation
 ```powershell
-# Build MSI
+# Build MSI installer
 cd installer
 wix build Product-configurable.wxs -arch x64
 
-# Deploy with server URL
+# Install on Windows machines
 msiexec /i Enterprise2FACredentialProvider.msi /quiet ^
   SERVER_ENDPOINT="https://your-server.com/api/v1"
 ```
 
-## What it does
+### Setup Process
+1. Visit the admin interface at `https://your-server.com`
+2. Add users manually or sync from Entra ID/Active Directory
+3. Users scan QR codes with their authenticator apps
+4. Login with password + 6-digit TOTP code
 
-- Adds 2FA prompt to Windows login screen
-- Works with TOTP apps (Google Authenticator, Authy, etc.)
-- Caches codes for offline use
-- Web interface for managing users and machines
-- Works over RDP and console logins
+## How It Works
 
-## How it works
-
-1. User enters Windows password as normal
-2. If password is correct, 2FA prompt appears  
-3. User enters 6-digit code from authenticator app
+1. User enters Windows username and password
+2. After password validation, 2FA screen appears
+3. User inputs 6-digit code from authenticator app
 4. System validates code with server
-5. Login proceeds as normal
+5. Login completes normally
 
-If server is down, cached codes work for up to 72 hours.
+If the server is down, cached codes work for up to 72 hours.
 
-## Components
+## Architecture
 
-**Windows Client (C++)**
-- Credential provider DLL that Windows loads
-- Shows 2FA prompt after password
-- Caches codes for offline use
+### Components
 
-**Go Backend** 
-- HTTP API for validating codes
-- User and machine management
-- TOTP setup and QR code generation
+| Component | Technology | Purpose |
+|-----------|------------|---------|
+| **Windows Client** | C++ | Credential provider DLL for Windows login |
+| **RegisterUI** | C++ & ImGui | 2FA setup wizard |
+| **Backend API** | Go | REST API for authentication, user management, and directory sync |
+| **Admin Frontend** | React | Web administration interface |
+| **Database** | PostgreSQL | User and audit data storage |
+| **Cache** | Redis | Offline code caching |
 
-**React Frontend**
-- Web admin interface
-- User management
-- View authentication logs
-- Create deployment tokens
-
-**PostgreSQL Database**
-- Stores users, machines, and audit logs
-- Redis for caching
+### Flow
+```
+Windows Login → Credential Provider → 2FA Prompt → Backend API
+                      ↓
+               RegisterUI Setup → TOTP Setup → Desktop
+```
 
 ## Deployment
 
-**Server (Docker):**
+### Server
 ```bash
-# Self-hosted (all-in-one container)
 docker-compose -f docker-compose.self-host.yml up -d
-
-# Or cloud deployment (separate services)  
-docker-compose -f docker-compose.cloud.yml up -d
 ```
 
-**Windows machines:**
-- Build MSI installer with WiX
-- Deploy via GPO, SCCM, or Intune
-- Configure server endpoint during installation
+### Windows Client
 
-## Registration modes
+| Method | Use Case |
+|--------|----------|
+| **Group Policy** | Domain environments |
+| **SCCM** | Large-scale management |
+| **Intune** | Cloud-managed devices |
+| **Manual** | Testing/small deployments |
 
-**Automatic** - Machines register themselves (for testing)
-**Deploy token** - Create one token, deploy to many machines via GPO
-**Manual token** - Create individual tokens for each machine (most secure)
+```powershell
+msiexec /i 2FACredentialProvider.msi /quiet SERVER_ENDPOINT="https://your-server.com/api/v1"
+```
+
+### Registration
+
+| Mode | Security | Description |
+|------|----------|-------------|
+| **Automatic** | Low | Machines self-register (testing only) |
+| **Deploy Token** | Medium | Single token for bulk deployment |
+| **Manual Token** | High | Individual tokens per machine |
 
 ## Security
 
 - All communication uses HTTPS/TLS
 - TOTP secrets encrypted in database
-- Client secrets stored with Windows DPAPI
-- Offline codes are hashed and time-limited  
+- Client secrets protected by Windows DPAPI
+- Offline codes are hashed and time-limited
 - Account lockout after failed attempts
-- Full audit logging
+- Complete audit logging of all authentication events
 
-## Files
+## Repository Structure
 
 ```
 custom-credential-provider/
-├── go-backend/                     # Go API server
-├── frontend/                       # React admin interface  
-├── windows-credential-provider/    # Windows C++ DLL
-├── installer/                      # MSI installer package
+├── go-backend/                     # Go REST API server
+├── frontend/                       # React admin interface
+├── windows-credential-provider/    # Windows C++ credential provider DLL
+├── RegisterUI/                     # 2FA setup wizard (C++ & ImGui)
+├── installer/                      # WiX MSI installer package
 ├── docs/                          # Documentation
 ├── config/                        # Configuration files
-└── docker-compose*.yml            # Deployment files
+├── docker-compose*.yml            # Docker deployment files
+└── README.md                      # This file
 ```
 
 ## Documentation
 
 - **[API Documentation](docs/API_DESIGN.md)** - REST API reference
 - **[Implementation Details](docs/IMPLEMENTATION_SUMMARY.md)** - Technical overview
-- **[Registration Flow](docs/CLIENT_REGISTRATION_FLOW.md)** - How machines register
-- **[Flow Diagrams](docs/FLOW_DIAGRAMS.md)** - Visual process flows
-- **[Deployment Guide](DEPLOYMENT.md)** - Server deployment options
-- **[MSI Installer](installer/README.md)** - Windows client deployment
-
-## Getting started
-
-1. **[Deploy server](DEPLOYMENT.md)** with Docker Compose
-2. **[Build and deploy MSI](installer/README.md)** to Windows machines  
-3. **Configure users** through web admin interface
-4. **Test login** with TOTP setup
+- **[Registration Flow](docs/CLIENT_REGISTRATION_FLOW.md)** - Machine registration process
+- **[Flow Diagrams](docs/FLOW_DIAGRAMS.md)** - Authentication flow visuals
+- **[Deployment Guide](DEPLOYMENT.md)** - Server deployment
+- **[MSI Installer](installer/README.md)** - Windows client installation
+- **[RegisterUI](RegisterUI/README.md)** - 2FA setup wizard
 
 ## Requirements
 
-- Server: Docker & Docker Compose
-- Database: PostgreSQL 15+  
-- Client: Windows 10/11 with admin rights
-- Network: HTTPS between clients and server
+- **Server**: Docker & Docker Compose
+- **Database**: PostgreSQL 15+
+- **Client**: Windows 11 with admin rights
+- **Network**: HTTPS connectivity between clients and server
 
-## Support
+## Getting Started
 
-Check logs first:
+1. Deploy server with Docker Compose
+2. Build and deploy MSI to Windows machines
+3. Configure users through web admin interface or sync from Entra ID/AD
+4. Test login with password + TOTP code
+
+## Troubleshooting
+
 ```bash
-# Server logs
+# Check server logs
 docker-compose logs -f app
 
-# Test connectivity  
+# Test server connectivity
 curl http://localhost/health
-
-# Database backup
-docker exec enterprise-2fa-db pg_dump -U twofa_user enterprise_2fa > backup.sql
 ```
