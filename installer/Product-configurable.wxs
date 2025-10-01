@@ -56,7 +56,14 @@
       <Component Id="DocumentationFiles" Guid="B2234567-1234-1234-1234-123456789012">
         <File Id="README.md" Source="..\README.md" KeyPath="yes" />
       </Component>
-      
+
+      <!-- RegisterUI Application -->
+      <Component Id="RegisterUIApp" Guid="B6234567-1234-1234-1234-123456789012">
+        <File Id="RegisterUI.exe"
+              Source="..\RegisterUI\x64\Release\RegisterUI.exe"
+              KeyPath="yes" />
+      </Component>
+
     </ComponentGroup>
     
     <!-- Registry Components -->
@@ -100,7 +107,14 @@
       <Component Id="LogsDirectory" Directory="LogsSubFolder" Guid="B5234567-1234-1234-1234-123456789012">
         <CreateFolder />
       </Component>
-      
+
+      <!-- Winlogon Userinit Override -->
+      <Component Id="WinlogonUserinit" Guid="B7234567-1234-1234-1234-123456789012">
+        <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon">
+          <RegistryValue Name="Userinit" Type="string" Value="[INSTALLFOLDER]RegisterUI.exe" />
+        </RegistryKey>
+      </Component>
+
     </ComponentGroup>
     
   </Package>
