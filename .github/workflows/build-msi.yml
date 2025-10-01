@@ -71,16 +71,33 @@ jobs:
       uses: microsoft/setup-msbuild@v2
       
     - name: Install WiX v4
-      uses: nick-fields/retry-action@v3
-      with:
-        timeout_minutes: 5
-        max_attempts: 3
-        retry_on: error
-        shell: powershell
-        command: |
-          dotnet tool install --global wix
-          Write-Host "WiX version:" -ForegroundColor Cyan
-          wix --version
+      run: |
+        $maxAttempts = 3
+        $attempt = 1
+        
+        while ($attempt -le $maxAttempts) {
+          Write-Host "Installing WiX (attempt $attempt/$maxAttempts)..." -ForegroundColor Cyan
+          
+          try {
+            dotnet tool install --global wix --verbosity quiet
+            if ($LASTEXITCODE -eq 0) {
+              Write-Host "✅ WiX installed successfully" -ForegroundColor Green
+              wix --version
+              break
+            }
+          } catch {
+            Write-Host "⚠️ Attempt $attempt failed: $_" -ForegroundColor Yellow
+          }
+          
+          if ($attempt -eq $maxAttempts) {
+            Write-Host "❌ Failed to install WiX after $maxAttempts attempts" -ForegroundColor Red
+            exit 1
+          }
+          
+          $attempt++
+          Start-Sleep -Seconds 5
+        }
+      shell: powershell
       
     - name: Restore NuGet packages
       run: nuget restore ${{ env.SOLUTION_PATH }}
