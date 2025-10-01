@@ -446,66 +446,80 @@ void UIManager::RenderTOTPSetupScreen()
     ImGui::Spacing();
 
     static bool secretGenerated = false;
+    static bool generationAttempted = false;
     static char verificationCode[16] = "";
 
-    if (!secretGenerated) {
-        ImGui::TextWrapped("Setting up TOTP authentication for user: %s", m_appState.username.c_str());
-        if (!m_appState.domain.empty()) {
-            ImGui::TextWrapped("Domain: %s", m_appState.domain.c_str());
-        }
+    // Auto-generate secret when first entering this screen
+    if (!secretGenerated && !generationAttempted) {
+        generationAttempted = true;
 
-        ImGui::Spacing();
+        // Call real backend to generate TOTP registration
+        TOTPRegistrationRequest request;
+        request.username = m_appState.username;
+        request.domain = m_appState.domain;
+        request.device_name = "RegisterUI App";
 
-        if (ImGui::Button("Generate Secret & QR Code", ImVec2(-1, 40))) {
-            // Call real backend to generate TOTP registration
-            TOTPRegistrationRequest request;
-            request.username = m_appState.username;
-            request.domain = m_appState.domain;
-            request.device_name = "RegisterUI App";
+        TOTPRegistrationResponse response;
+        NetworkService& networkService = NetworkService::GetInstance();
 
-            TOTPRegistrationResponse response;
-            NetworkService& networkService = NetworkService::GetInstance();
+        if (networkService.RegisterTOTP(request, response) && response.success) {
+            m_appState.totpSecret = response.secret;
+            m_appState.qrCodeData = response.qr_code_data;
+            m_appState.setupToken = response.setup_token;
+            m_appState.methodId = response.method_id;
+            secretGenerated = true;
 
-            if (networkService.RegisterTOTP(request, response) && response.success) {
-                m_appState.totpSecret = response.secret;
-                m_appState.qrCodeData = response.qr_code_data;
-                m_appState.setupToken = response.setup_token;
-                m_appState.methodId = response.method_id;
-                secretGenerated = true;
-
-                // Load QR code texture from base64 PNG data
-                if (!response.qr_code_data.empty()) {
-                    LoadQRCodeTexture(response.qr_code_data);
-                }
-
-                ShowStatusMessage("Secret generated successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
-                FileLogger::GetInstance().LogInfo("TOTP registration initiated", "UIManager");
-            } else {
-                ShowStatusMessage("Failed to generate secret: " + response.message, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
-                FileLogger::GetInstance().LogError("TOTP registration failed: " + response.message, "UIManager");
+            // Load QR code texture from base64 PNG data
+            if (!response.qr_code_data.empty()) {
+                LoadQRCodeTexture(response.qr_code_data);
             }
+
+            FileLogger::GetInstance().LogInfo("TOTP registration initiated", "UIManager");
+        } else {
+            ShowStatusMessage("Failed to generate secret: " + response.message, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+            FileLogger::GetInstance().LogError("TOTP registration failed: " + response.message, "UIManager");
         }
+    }
+
+    if (!secretGenerated) {
+        // Show loading message while generating
+        ImGui::SetCursorPos(ImVec2(300, 300));
+        ImGui::Text("Generating QR Code...");
     } else {
         ImGui::Text("Step 1: Scan QR Code or Enter Secret Manually");
         ImGui::Spacing();
 
         // QR Code display
-        ImGui::BeginChild("QRCode", ImVec2(200, 200), true);
+        ImGui::BeginChild("QRCode", ImVec2(220, 220), true, ImGuiWindowFlags_NoScrollbar);
         if (m_qrCodeTexture && m_qrCodeWidth > 0 && m_qrCodeHeight > 0) {
-            // Display the QR code texture
-            ImVec2 imageSize(190, 190);
-            ImGui::SetCursorPos(ImVec2(5, 5));
-            ImGui::Image((void*)m_qrCodeTexture, imageSize);
+            // Display the QR code texture centered with cropped padding
+            // The QR PNG has uneven padding: 10px top/left, 5px right/bottom
+            ImVec2 imageSize(210, 210);
+
+            // Calculate UV coordinates to crop all white padding from the image
+            float cropLeft = 10.0f / (float)m_qrCodeWidth;
+            float cropTop = 10.0f / (float)m_qrCodeHeight;
+            float cropRight = 5.0f / (float)m_qrCodeWidth;
+            float cropBottom = 5.0f / (float)m_qrCodeHeight;
+
+            ImVec2 uv0(cropLeft, cropTop);
+            ImVec2 uv1(1.0f - cropRight, 1.0f - cropBottom);
+
+            // Center the image in the container
+            float paddingX = (220.0f - imageSize.x) * 0.5f;
+            float paddingY = (220.0f - imageSize.y) * 0.5f;
+            ImGui::SetCursorPos(ImVec2(paddingX, paddingY));
+            ImGui::Image((void*)m_qrCodeTexture, imageSize, uv0, uv1);
         } else {
             // Fallback placeholder
-            ImGui::SetCursorPos(ImVec2(40, 80));
+            ImGui::SetCursorPos(ImVec2(60, 90));
             ImGui::TextWrapped("QR CODE\nLOADING...");
         }
         ImGui::EndChild();
 
         ImGui::SameLine();
 
-        ImGui::BeginChild("SecretInfo", ImVec2(580, 200), true);
+        ImGui::BeginChild("SecretInfo", ImVec2(560, 220), true, ImGuiWindowFlags_NoScrollbar);
         ImGui::Text("Manual Setup Information:");
         ImGui::Spacing();
         ImGui::Text("Account: %s%s%s",
@@ -563,13 +577,13 @@ void UIManager::RenderTOTPSetupScreen()
                 ShowStatusMessage("Please enter a 6-digit code", ImVec4(1.0f, 0.5f, 0.0f, 1.0f));
             }
         }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
     }
 
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    // Status message display
+    // Status message display (always visible)
     if (m_appState.statusMessageTime > 0.0f) {
         ImGui::PushStyleColor(ImGuiCol_Text, m_appState.statusColor);
         float msgWidth = ImGui::CalcTextSize(m_appState.statusMessage.c_str()).x;
@@ -578,10 +592,11 @@ void UIManager::RenderTOTPSetupScreen()
         ImGui::PopStyleColor();
     }
 
-    // Navigation
+    // Navigation (always visible)
     if (ImGui::Button("Back to User Setup", ImVec2(150, 30))) {
         m_appState.currentState = UIState::USER_SETUP;
         secretGenerated = false;
+        generationAttempted = false;
         memset(verificationCode, 0, sizeof(verificationCode));
     }
 
@@ -887,8 +902,16 @@ bool UIManager::LoadQRCodeTexture(const std::string& base64PngData) {
     // Release any existing texture
     ReleaseQRCodeTexture();
 
+    // Strip data URL prefix if present (e.g., "data:image/png;base64,")
+    std::string base64Only = base64PngData;
+    size_t commaPos = base64PngData.find(',');
+    if (commaPos != std::string::npos) {
+        base64Only = base64PngData.substr(commaPos + 1);
+        FileLogger::GetInstance().LogInfo("Stripped data URL prefix, base64 length: " + std::to_string(base64Only.length()), "UIManager");
+    }
+
     // Decode base64 to PNG bytes
-    std::vector<BYTE> pngData = NetworkService::DecodeBase64(base64PngData);
+    std::vector<BYTE> pngData = NetworkService::DecodeBase64(base64Only);
     if (pngData.empty()) {
         FileLogger::GetInstance().LogError("Failed to decode base64 QR code data", "UIManager");
         return false;

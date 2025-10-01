@@ -114,7 +114,7 @@ bool NetworkService::RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRe
     std::string jsonData = CreateJsonFromTOTPRequest(request);
     std::string responseData;
 
-    if (SendHttpRequest("/2fa/totp/register", jsonData, responseData)) {
+    if (SendHttpRequest("/auth/user/setup-totp", jsonData, responseData)) {
         return ParseTOTPResponse(responseData, response);
     }
 
@@ -127,7 +127,7 @@ bool NetworkService::VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegi
     std::string jsonData = CreateJsonFromTOTPVerifyRequest(request);
     std::string responseData;
 
-    if (SendHttpRequest("/2fa/totp/verify", jsonData, responseData)) {
+    if (SendHttpRequest("/auth/user/verify-totp-setup", jsonData, responseData)) {
         return ParseTOTPResponse(responseData, response);
     }
 
@@ -140,7 +140,7 @@ bool NetworkService::RegisterYubiKeyOATH(const YubiKeyOATHRegistrationRequest& r
     std::string jsonData = CreateJsonFromYubiKeyOATHRequest(request);
     std::string responseData;
 
-    if (SendHttpRequest("/2fa/yubikey/oath/register", jsonData, responseData)) {
+    if (SendHttpRequest("/auth/user/setup-yubikey-oath", jsonData, responseData)) {
         return ParseTOTPResponse(responseData, response);
     }
 
@@ -153,7 +153,7 @@ bool NetworkService::VerifyYubiKeyOATH(const TOTPVerificationRequest& request, T
     std::string jsonData = CreateJsonFromTOTPVerifyRequest(request);
     std::string responseData;
 
-    if (SendHttpRequest("/2fa/yubikey/oath/verify", jsonData, responseData)) {
+    if (SendHttpRequest("/auth/user/verify-totp-setup", jsonData, responseData)) {
         return ParseTOTPResponse(responseData, response);
     }
 
@@ -166,7 +166,7 @@ bool NetworkService::SetupYubiKeyOTP(const YubiKeyOTPSetupRequest& request, Yubi
     std::string jsonData = CreateJsonFromYubiKeyOTPRequest(request);
     std::string responseData;
 
-    if (SendHttpRequest("/2fa/yubikey/otp/setup", jsonData, responseData)) {
+    if (SendHttpRequest("/auth/user/setup-yubikey-otp", jsonData, responseData)) {
         return ParseYubiKeyOTPResponse(responseData, response);
     }
 
