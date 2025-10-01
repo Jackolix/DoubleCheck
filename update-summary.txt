@@ -1,0 +1,6 @@
+
+Docker Image Updated
+===================
+Image: ghcr.io/Jackolix/custom-credential-provider/all-in-one:main-a6f4252
+Commit: a6f4252d315352acf9c1309ed883395f29b5f3f7
+Date: Wed Oct  1 18:26:28 UTC 2025
