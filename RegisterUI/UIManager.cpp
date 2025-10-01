@@ -1,10 +1,15 @@
 #include "UIManager.h"
+#include "NetworkService.h"
+#include "FileLogger.h"
 #include <windows.h>
 #include <lmcons.h>
 #include <iostream>
 #include <sstream>
 #include <ctime>
 #include <cstdlib>
+#include <wincodec.h>
+
+#pragma comment(lib, "windowscodecs.lib")
 
 // Static global state for compatibility with existing UI functions
 static AppState g_appState;
@@ -15,17 +20,47 @@ static ImFont* g_fontLarge = nullptr;
 
 UIManager::UIManager()
     : m_fontRegular(nullptr), m_fontMedium(nullptr),
-      m_fontBold(nullptr), m_fontLarge(nullptr) {
+      m_fontBold(nullptr), m_fontLarge(nullptr),
+      m_d3dDevice(nullptr), m_d3dContext(nullptr),
+      m_qrCodeTexture(nullptr), m_qrCodeWidth(0), m_qrCodeHeight(0) {
 }
 
 UIManager::~UIManager() {
     Shutdown();
 }
 
+void UIManager::SetD3DDevice(ID3D11Device* device, ID3D11DeviceContext* context) {
+    m_d3dDevice = device;
+    m_d3dContext = context;
+}
+
 bool UIManager::Initialize() {
+    FileLogger::GetInstance().LogInfo("UIManager initializing for user: " + GetCurrentUsername(), "UIManager");
+
     // Initialize current user information
     m_appState.username = GetCurrentUsername();
     m_appState.domain = GetCurrentDomain();
+
+    // Initialize network service and check user status
+    NetworkService& networkService = NetworkService::GetInstance();
+    if (networkService.Initialize()) {
+        UserStatusRequest request;
+        request.machine_guid = networkService.GetMachineGuid();
+        request.username = m_appState.username;
+        request.domain = m_appState.domain;
+
+        UserStatusResponse response;
+        if (networkService.CheckUserStatus(request, response)) {
+            // Store user status information for use in UI
+            if (response.user_exists && response.has_registered_method) {
+                m_appState.currentState = UIState::SETUP_COMPLETE;
+                m_appState.setupComplete = true;
+                FileLogger::GetInstance().LogInfo("User already has 2FA configured", "UIManager");
+            } else {
+                FileLogger::GetInstance().LogInfo("User needs to configure 2FA", "UIManager");
+            }
+        }
+    }
 
     LoadCustomFont();
     ApplyModernStyling();
@@ -72,7 +107,17 @@ void UIManager::Render() {
 }
 
 void UIManager::Shutdown() {
+    ReleaseQRCodeTexture();
     // Cleanup handled by ImGui context destruction
+}
+
+void UIManager::ReleaseQRCodeTexture() {
+    if (m_qrCodeTexture) {
+        m_qrCodeTexture->Release();
+        m_qrCodeTexture = nullptr;
+    }
+    m_qrCodeWidth = 0;
+    m_qrCodeHeight = 0;
 }
 
 // Modern ImGui Styling
@@ -332,6 +377,7 @@ void UIManager::RenderUserSetupScreen()
     if (ImGui::Button("Setup TOTP", ImVec2(-1, 30))) {
         m_appState.selectedMethod = "TOTP";
         m_appState.currentState = UIState::TOTP_SETUP;
+        FileLogger::GetInstance().LogInfo("User selected TOTP authentication method", "UIManager");
     }
     ImGui::EndChild();
 
@@ -348,6 +394,7 @@ void UIManager::RenderUserSetupScreen()
     if (ImGui::Button("Setup YubiKey", ImVec2(-1, 30))) {
         m_appState.selectedMethod = "YubiKey";
         m_appState.currentState = UIState::YUBIKEY_SETUP;
+        FileLogger::GetInstance().LogInfo("User selected YubiKey authentication method", "UIManager");
     }
     ImGui::EndChild();
 
@@ -410,20 +457,50 @@ void UIManager::RenderTOTPSetupScreen()
         ImGui::Spacing();
 
         if (ImGui::Button("Generate Secret & QR Code", ImVec2(-1, 40))) {
-            // Generate TOTP secret
-            m_appState.totpSecret = GenerateSecret();
-            m_appState.qrCodeData = CreateQRCodeData(m_appState.totpSecret, m_appState.username, m_appState.domain);
-            secretGenerated = true;
-            ShowStatusMessage("Secret generated successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
+            // Call real backend to generate TOTP registration
+            TOTPRegistrationRequest request;
+            request.username = m_appState.username;
+            request.domain = m_appState.domain;
+            request.device_name = "RegisterUI App";
+
+            TOTPRegistrationResponse response;
+            NetworkService& networkService = NetworkService::GetInstance();
+
+            if (networkService.RegisterTOTP(request, response) && response.success) {
+                m_appState.totpSecret = response.secret;
+                m_appState.qrCodeData = response.qr_code_data;
+                m_appState.setupToken = response.setup_token;
+                m_appState.methodId = response.method_id;
+                secretGenerated = true;
+
+                // Load QR code texture from base64 PNG data
+                if (!response.qr_code_data.empty()) {
+                    LoadQRCodeTexture(response.qr_code_data);
+                }
+
+                ShowStatusMessage("Secret generated successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
+                FileLogger::GetInstance().LogInfo("TOTP registration initiated", "UIManager");
+            } else {
+                ShowStatusMessage("Failed to generate secret: " + response.message, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                FileLogger::GetInstance().LogError("TOTP registration failed: " + response.message, "UIManager");
+            }
         }
     } else {
         ImGui::Text("Step 1: Scan QR Code or Enter Secret Manually");
         ImGui::Spacing();
 
-        // QR Code placeholder
+        // QR Code display
         ImGui::BeginChild("QRCode", ImVec2(200, 200), true);
-        ImGui::SetCursorPos(ImVec2(60, 80));
-        ImGui::Text("QR CODE\nWOULD BE\nHERE");
+        if (m_qrCodeTexture && m_qrCodeWidth > 0 && m_qrCodeHeight > 0) {
+            // Display the QR code texture
+            ImVec2 imageSize(190, 190);
+            ImGui::SetCursorPos(ImVec2(5, 5));
+            ImGui::Image((void*)m_qrCodeTexture, imageSize);
+        } else {
+            // Fallback placeholder
+            ImGui::SetCursorPos(ImVec2(40, 80));
+            ImGui::TextWrapped("QR CODE\nLOADING...");
+        }
         ImGui::EndChild();
 
         ImGui::SameLine();
@@ -462,9 +539,26 @@ void UIManager::RenderTOTPSetupScreen()
 
         if (ImGui::Button("Verify & Complete", ImVec2(150, 30))) {
             if (strlen(verificationCode) == 6) {
-                m_appState.totpCode = std::string(verificationCode);
-                m_appState.currentState = UIState::SETUP_COMPLETE;
-                ShowStatusMessage("TOTP setup completed successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
+                // Call real backend to verify TOTP code
+                TOTPVerificationRequest request;
+                request.username = m_appState.username;
+                request.domain = m_appState.domain;
+                request.otp_code = std::string(verificationCode);
+                request.setup_token = m_appState.setupToken;
+                request.method_id = m_appState.methodId;
+
+                TOTPRegistrationResponse response;
+                NetworkService& networkService = NetworkService::GetInstance();
+
+                if (networkService.VerifyTOTP(request, response) && response.success) {
+                    m_appState.totpCode = std::string(verificationCode);
+                    m_appState.currentState = UIState::SETUP_COMPLETE;
+                    ShowStatusMessage("TOTP setup completed successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
+                    FileLogger::GetInstance().LogInfo("TOTP verification successful - setup complete", "UIManager");
+                } else {
+                    ShowStatusMessage("Verification failed: " + response.message, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                    FileLogger::GetInstance().LogError("TOTP verification failed", "UIManager");
+                }
             } else {
                 ShowStatusMessage("Please enter a 6-digit code", ImVec4(1.0f, 0.5f, 0.0f, 1.0f));
             }
@@ -594,6 +688,26 @@ void UIManager::RenderYubiKeySetupScreen()
             if (ImGui::Button("Program YubiKey", ImVec2(150, 40))) {
                 setupInProgress = true;
                 ShowStatusMessage("Programming YubiKey...", ImVec4(1.0f, 1.0f, 0.0f, 1.0f));
+
+                // Call real backend to register YubiKey OATH
+                YubiKeyOATHRegistrationRequest request;
+                request.username = m_appState.username;
+                request.domain = m_appState.domain;
+                request.device_name = m_appState.deviceName + " (Slot " + std::to_string(m_appState.selectedSlot) + ")";
+                request.slot = m_appState.selectedSlot;
+                request.oath_type = (authType == 0) ? "totp" : "hotp";
+
+                TOTPRegistrationResponse response;
+                NetworkService& networkService = NetworkService::GetInstance();
+
+                if (networkService.RegisterYubiKeyOATH(request, response) && response.success) {
+                    m_appState.setupToken = response.setup_token;
+                    m_appState.methodId = response.method_id;
+                    ShowStatusMessage("YubiKey registration successful!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
+                } else {
+                    ShowStatusMessage("YubiKey registration failed: " + response.message, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                    setupInProgress = false;
+                }
             }
         } else {
             // Simulate programming progress
@@ -621,8 +735,25 @@ void UIManager::RenderYubiKeySetupScreen()
                     ImGui::Text("Generated Code: %s", testCode);
 
                     if (ImGui::Button("Verify & Complete Setup", ImVec2(200, 40))) {
-                        m_appState.currentState = UIState::SETUP_COMPLETE;
-                        ShowStatusMessage("YubiKey setup completed successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
+                        // Call real backend to verify YubiKey OATH
+                        TOTPVerificationRequest request;
+                        request.username = m_appState.username;
+                        request.domain = m_appState.domain;
+                        request.otp_code = testCode;
+                        request.setup_token = m_appState.setupToken;
+                        request.method_id = m_appState.methodId;
+
+                        TOTPRegistrationResponse response;
+                        NetworkService& networkService = NetworkService::GetInstance();
+
+                        if (networkService.VerifyYubiKeyOATH(request, response) && response.success) {
+                            m_appState.currentState = UIState::SETUP_COMPLETE;
+                            ShowStatusMessage("YubiKey setup completed successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
+                            FileLogger::GetInstance().LogInfo("YubiKey OATH setup and verification successful", "UIManager");
+                        } else {
+                            ShowStatusMessage("YubiKey verification failed: " + response.message, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                            FileLogger::GetInstance().LogError("YubiKey OATH verification failed: " + response.message, "UIManager");
+                        }
                     }
                 }
             }
@@ -744,6 +875,170 @@ std::string UIManager::GetCurrentUsername()
         return std::string(buffer);
     }
     return "Unknown User";
+}
+
+// Load QR Code PNG from base64 data into DirectX11 texture
+bool UIManager::LoadQRCodeTexture(const std::string& base64PngData) {
+    if (!m_d3dDevice || base64PngData.empty()) {
+        FileLogger::GetInstance().LogError("Cannot load QR code: no D3D device or empty data", "UIManager");
+        return false;
+    }
+
+    // Release any existing texture
+    ReleaseQRCodeTexture();
+
+    // Decode base64 to PNG bytes
+    std::vector<BYTE> pngData = NetworkService::DecodeBase64(base64PngData);
+    if (pngData.empty()) {
+        FileLogger::GetInstance().LogError("Failed to decode base64 QR code data", "UIManager");
+        return false;
+    }
+
+    // Initialize WIC (Windows Imaging Component)
+    IWICImagingFactory* wicFactory = nullptr;
+    HRESULT hr = CoCreateInstance(
+        CLSID_WICImagingFactory,
+        nullptr,
+        CLSCTX_INPROC_SERVER,
+        IID_IWICImagingFactory,
+        (LPVOID*)&wicFactory
+    );
+
+    if (FAILED(hr)) {
+        FileLogger::GetInstance().LogError("Failed to create WIC factory", "UIManager");
+        return false;
+    }
+
+    // Create stream from memory
+    IWICStream* stream = nullptr;
+    hr = wicFactory->CreateStream(&stream);
+    if (FAILED(hr)) {
+        wicFactory->Release();
+        FileLogger::GetInstance().LogError("Failed to create WIC stream", "UIManager");
+        return false;
+    }
+
+    hr = stream->InitializeFromMemory(pngData.data(), (DWORD)pngData.size());
+    if (FAILED(hr)) {
+        stream->Release();
+        wicFactory->Release();
+        FileLogger::GetInstance().LogError("Failed to initialize WIC stream from memory", "UIManager");
+        return false;
+    }
+
+    // Create decoder
+    IWICBitmapDecoder* decoder = nullptr;
+    hr = wicFactory->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &decoder);
+    if (FAILED(hr)) {
+        stream->Release();
+        wicFactory->Release();
+        FileLogger::GetInstance().LogError("Failed to create PNG decoder", "UIManager");
+        return false;
+    }
+
+    // Get first frame
+    IWICBitmapFrameDecode* frame = nullptr;
+    hr = decoder->GetFrame(0, &frame);
+    if (FAILED(hr)) {
+        decoder->Release();
+        stream->Release();
+        wicFactory->Release();
+        FileLogger::GetInstance().LogError("Failed to get PNG frame", "UIManager");
+        return false;
+    }
+
+    // Get image dimensions
+    UINT width, height;
+    frame->GetSize(&width, &height);
+    m_qrCodeWidth = (int)width;
+    m_qrCodeHeight = (int)height;
+
+    // Convert to RGBA format
+    IWICFormatConverter* converter = nullptr;
+    hr = wicFactory->CreateFormatConverter(&converter);
+    if (FAILED(hr)) {
+        frame->Release();
+        decoder->Release();
+        stream->Release();
+        wicFactory->Release();
+        FileLogger::GetInstance().LogError("Failed to create format converter", "UIManager");
+        return false;
+    }
+
+    hr = converter->Initialize(
+        frame,
+        GUID_WICPixelFormat32bppRGBA,
+        WICBitmapDitherTypeNone,
+        nullptr,
+        0.0,
+        WICBitmapPaletteTypeCustom
+    );
+
+    if (FAILED(hr)) {
+        converter->Release();
+        frame->Release();
+        decoder->Release();
+        stream->Release();
+        wicFactory->Release();
+        FileLogger::GetInstance().LogError("Failed to initialize format converter", "UIManager");
+        return false;
+    }
+
+    // Copy pixels
+    std::vector<BYTE> pixels(width * height * 4);
+    hr = converter->CopyPixels(nullptr, width * 4, (UINT)pixels.size(), pixels.data());
+
+    // Cleanup WIC resources
+    converter->Release();
+    frame->Release();
+    decoder->Release();
+    stream->Release();
+    wicFactory->Release();
+
+    if (FAILED(hr)) {
+        FileLogger::GetInstance().LogError("Failed to copy pixels", "UIManager");
+        return false;
+    }
+
+    // Create DirectX11 texture
+    D3D11_TEXTURE2D_DESC texDesc = {};
+    texDesc.Width = width;
+    texDesc.Height = height;
+    texDesc.MipLevels = 1;
+    texDesc.ArraySize = 1;
+    texDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    texDesc.SampleDesc.Count = 1;
+    texDesc.Usage = D3D11_USAGE_DEFAULT;
+    texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    D3D11_SUBRESOURCE_DATA initData = {};
+    initData.pSysMem = pixels.data();
+    initData.SysMemPitch = width * 4;
+
+    ID3D11Texture2D* texture = nullptr;
+    hr = m_d3dDevice->CreateTexture2D(&texDesc, &initData, &texture);
+    if (FAILED(hr)) {
+        FileLogger::GetInstance().LogError("Failed to create D3D11 texture", "UIManager");
+        return false;
+    }
+
+    // Create shader resource view
+    D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+    srvDesc.Format = texDesc.Format;
+    srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    srvDesc.Texture2D.MipLevels = 1;
+
+    hr = m_d3dDevice->CreateShaderResourceView(texture, &srvDesc, &m_qrCodeTexture);
+    texture->Release();
+
+    if (FAILED(hr)) {
+        FileLogger::GetInstance().LogError("Failed to create shader resource view", "UIManager");
+        return false;
+    }
+
+    FileLogger::GetInstance().LogInfo("QR code texture loaded successfully: " +
+        std::to_string(width) + "x" + std::to_string(height), "UIManager");
+    return true;
 }
 
 std::string UIManager::GetCurrentDomain()
