@@ -4,7 +4,7 @@ services:
   # All-in-one 2FA service (frontend + backend)
   app:
     # Option 1: Use pre-built image (recommended for production)
-    # image: ghcr.io/Jackolix/custom-credential-provider/all-in-one:main-a6f4252
+    # image: ghcr.io/Jackolix/custom-credential-provider/all-in-one:main-e017d61
     # Option 2: Build locally (uncomment the lines below and comment the image line above)
     build:
       context: .
