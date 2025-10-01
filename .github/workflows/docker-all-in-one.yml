@@ -40,6 +40,8 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
+      with:
+        submodules: recursive
 
     - name: Cache Docker layers
       uses: actions/cache@v4
@@ -119,6 +121,7 @@ jobs:
       with:
         token: ${{ secrets.GITHUB_TOKEN }}
         fetch-depth: 0
+        submodules: recursive
 
     - name: Update deployment documentation
       run: |
