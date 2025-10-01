@@ -28,29 +28,39 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 	var err error
 	
 	log.Printf("CheckUserStatus: Input parameters - username='%s', domain='%s', machineGUID='%s'", username, domain, machineGUID)
-	
+
 	// Use the same domain matching logic as UserService
+	// Use case-insensitive matching for usernames (Windows usernames are case-insensitive)
 	if domain == "" {
 		err = database.DB.Get(&user, `
-			SELECT * FROM users WHERE username = $1 AND (domain IS NULL OR domain = '')
-		`, strings.ToLower(username))
+			SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND (domain IS NULL OR domain = '')
+		`, username)
 	} else {
 		err = database.DB.Get(&user, `
-			SELECT * FROM users WHERE username = $1 AND domain = $2
-		`, strings.ToLower(username), strings.ToLower(domain))
+			SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND LOWER(domain) = LOWER($2)
+		`, username, domain)
 	}
 
 	if err != nil {
 		// User doesn't exist
-		return &UserStatusResponse{
+		log.Printf("CheckUserStatus: User NOT FOUND - username='%s', domain='%s', error=%v", username, domain, err)
+		response := &UserStatusResponse{
 			Success:             true,
 			UserExists:          false,
 			TwoFAEnabled:        false,
 			HasRegisteredMethod: false,
 			RequireSetup:        true,
 			IsLocked:            false,
-		}, nil
+			EnforcementMode:     "all_users", // All users must be registered
+		}
+		log.Printf("CheckUserStatus: Returning response for non-existent user: enforcement_mode=%s, %+v",
+			response.EnforcementMode, response)
+		return response, nil
 	}
+
+	// User found in database
+	log.Printf("CheckUserStatus: User FOUND - id=%s, username='%s', domain='%s', require_2fa=%t",
+		user.ID.String(), user.Username, user.Domain, user.Require2FA)
 
 	// Check if user is locked
 	isLocked := user.IsLocked()
@@ -58,11 +68,11 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 	// Get user's 2FA methods
 	var methods []models.TwoFAMethod
 	err = database.DB.Select(&methods, `
-		SELECT * FROM user_2fa_methods 
+		SELECT * FROM user_2fa_methods
 		WHERE user_id = $1 AND is_enabled = true
 		ORDER BY is_primary DESC, created_at ASC
 	`, user.ID)
-	
+
 	log.Printf("CheckUserStatus: Looking for 2FA methods for user_id=%s", user.ID.String())
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user 2FA methods: %v", err)
@@ -131,23 +141,29 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 		}
 	}
 	
-	log.Printf("CheckUserStatus: user=%s@%s, methods_count=%d, primaryMethod=%s, showOTP=%t, seamless=%t", 
+	log.Printf("CheckUserStatus: user=%s@%s, methods_count=%d, primaryMethod=%s, showOTP=%t, seamless=%t",
 		user.Username, user.Domain, len(methods), primaryMethodType, showOTPField, seamlessAuth)
 
-	return &UserStatusResponse{
+	response := &UserStatusResponse{
 		Success:             true,
 		UserID:              user.ID.String(),
 		UserExists:          true,
-		TwoFAEnabled:        user.Require2FA,
+		TwoFAEnabled:        user.Require2FA, // User requires 2FA (even if not set up yet)
 		HasRegisteredMethod: hasRegisteredMethod,
 		AvailableMethods:    availableMethods,
 		RequireSetup:        requireSetup,
 		IsLocked:            isLocked,
 		LockedUntil:         user.LockedUntil,
+		EnforcementMode:     "all_users", // TODO: Get from global config
 		ShowOTPField:        showOTPField,
 		SeamlessAuth:        seamlessAuth,
 		PrimaryMethodType:   primaryMethodType,
-	}, nil
+	}
+
+	log.Printf("CheckUserStatus: FINAL RESPONSE - user_exists=%t, twofa_enabled=%t, has_methods=%t, require_setup=%t, show_otp=%t, enforcement=%s",
+		response.UserExists, response.TwoFAEnabled, response.HasRegisteredMethod, response.RequireSetup, response.ShowOTPField, response.EnforcementMode)
+
+	return response, nil
 }
 
 // SetupTOTP initiates TOTP setup for a user
@@ -1062,6 +1078,8 @@ type UserStatusResponse struct {
 	RequireSetup        bool         `json:"require_setup"`
 	IsLocked            bool         `json:"is_locked"`
 	LockedUntil         *time.Time   `json:"locked_until,omitempty"`
+	// Enforcement configuration
+	EnforcementMode     string       `json:"enforcement_mode"`         // "all_users", "registered_only", "disabled"
 	// Smart login flow controls
 	ShowOTPField        bool         `json:"show_otp_field"`           // Whether to show OTP input field
 	SeamlessAuth        bool         `json:"seamless_auth"`            // Skip OTP field entirely
