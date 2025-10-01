@@ -2,7 +2,7 @@ name: Build & Publish All-in-One Docker
 
 on:
   push:
-    branches: [ main, Refactor ]
+    branches: [ main, dev ]
     paths:
       - 'go-backend/**'
       - 'frontend/**'
@@ -18,23 +18,36 @@ on:
     types: [ published ]
   workflow_dispatch:
 
+# Cancel in-progress runs for PRs
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}/all-in-one
 
 jobs:
-  build-and-test:
+  build-and-publish:
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     outputs:
       image-digest: ${{ steps.build.outputs.digest }}
-      image-metadata: ${{ steps.meta.outputs.json }}
+      image-tags: ${{ steps.meta.outputs.tags }}
     
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
+
+    - name: Cache Docker layers
+      uses: actions/cache@v4
+      with:
+        path: /tmp/.buildx-cache
+        key: ${{ runner.os }}-buildx-${{ github.sha }}
+        restore-keys: |
+          ${{ runner.os }}-buildx-
 
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v3
@@ -78,75 +91,156 @@ jobs:
           VERSION=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.version'] }}
           REVISION=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.revision'] }}
 
+    - name: Generate Build Summary
+      if: always()
+      run: |
+        echo "## 🐳 Docker All-in-One Build Results" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "- **Status**: ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
+        echo "- **Image**: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}" >> $GITHUB_STEP_SUMMARY
+        echo "- **Platforms**: linux/amd64, linux/arm64" >> $GITHUB_STEP_SUMMARY
+        echo "- **Digest**: ${{ steps.build.outputs.digest }}" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "### Tags" >> $GITHUB_STEP_SUMMARY
+        echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+        echo "${{ steps.meta.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
+        echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+
   update-deployment-docs:
     runs-on: ubuntu-latest
-    needs: [build-and-test]
+    needs: [build-and-publish]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    permissions:
+      contents: write
     
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
       with:
         token: ${{ secrets.GITHUB_TOKEN }}
+        fetch-depth: 0
 
     - name: Update deployment documentation
       run: |
         echo "📝 Updating deployment documentation..."
         
-        # Update docker-compose files with new image tag
-        IMAGE_TAG="main-${{ github.sha }}"
+        # Create short SHA for image tag
+        SHORT_SHA="${GITHUB_SHA:0:7}"
+        IMAGE_TAG="${GITHUB_REF##*/}-${SHORT_SHA}"
+        FULL_IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG}"
         
-        # Update self-host docker-compose
-        if [ -f docker-compose.self-host.yml ]; then
-          sed -i "s|image: ghcr.io/.*:.*|image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG}|g" docker-compose.self-host.yml
-          echo "Updated docker-compose.self-host.yml with image tag: ${IMAGE_TAG}"
-        fi
+        echo "New image reference: ${FULL_IMAGE}"
         
-        # Update cloud docker-compose  
-        if [ -f docker-compose.cloud.yml ]; then
-          sed -i "s|image: ghcr.io/.*:.*|image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG}|g" docker-compose.cloud.yml
-          echo "Updated docker-compose.cloud.yml with image tag: ${IMAGE_TAG}"
-        fi
+        # Update docker-compose files
+        find . -maxdepth 1 -name "docker-compose*.yml" -type f | while read file; do
+          if [ -f "$file" ]; then
+            # Update all-in-one image references
+            sed -i "s|image: ghcr.io/.*/all-in-one:.*|image: ${FULL_IMAGE}|g" "$file"
+            echo "✅ Updated $file"
+          fi
+        done
         
         # Update deployment documentation
         if [ -f DEPLOYMENT.md ]; then
-          # Update pull command in deployment docs
-          sed -i "s|docker pull ghcr.io/.*|docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG}|g" DEPLOYMENT.md
-          echo "Updated DEPLOYMENT.md with new image reference"
+          sed -i "s|docker pull ghcr.io/.*/all-in-one:.*|docker pull ${FULL_IMAGE}|g" DEPLOYMENT.md
+          echo "✅ Updated DEPLOYMENT.md"
         fi
         
-        echo "✅ Documentation updated successfully"
-
-    - name: Commit and push if changed
-      run: |
-        git config --global user.name 'github-actions[bot]'
-        git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+        # Update README if it has docker pull instructions
+        if [ -f README.md ]; then
+          sed -i "s|docker pull ghcr.io/.*/all-in-one:.*|docker pull ${FULL_IMAGE}|g" README.md
+          echo "✅ Updated README.md"
+        fi
         
-        if git diff --quiet; then
-          echo "No changes to commit"
-        else
-          git add .
-          git commit -m "🤖 Update deployment docs with new Docker image tag: main-${{ github.sha }}"
+        # Create a summary of changes
+        echo "" >> update-summary.txt
+        echo "Docker Image Updated" >> update-summary.txt
+        echo "===================" >> update-summary.txt
+        echo "Image: ${FULL_IMAGE}" >> update-summary.txt
+        echo "Commit: ${GITHUB_SHA}" >> update-summary.txt
+        echo "Date: $(date -u)" >> update-summary.txt
+        
+        echo "✅ Documentation update complete"
+
+    - name: Commit changes
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        
+        # Check if there are any changes
+        if ! git diff --quiet; then
+          git add -A
+          git commit -m "🤖 Update deployment docs with image: ${GITHUB_REF##*/}-${GITHUB_SHA:0:7} [skip ci]"
           git push
           echo "✅ Changes committed and pushed"
+        else
+          echo "ℹ️ No changes to commit"
         fi
 
-  notify-success:
+    - name: Document Update Summary
+      if: always()
+      run: |
+        echo "## 📝 Deployment Documentation Update" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "- **Image Tag**: ${GITHUB_REF##*/}-${GITHUB_SHA:0:7}" >> $GITHUB_STEP_SUMMARY
+        echo "- **Full Image**: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${GITHUB_REF##*/}-${GITHUB_SHA:0:7}" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "Updated files:" >> $GITHUB_STEP_SUMMARY
+        echo "- docker-compose*.yml files" >> $GITHUB_STEP_SUMMARY
+        echo "- DEPLOYMENT.md (if exists)" >> $GITHUB_STEP_SUMMARY
+        echo "- README.md (if exists)" >> $GITHUB_STEP_SUMMARY
+
+  notify-completion:
     runs-on: ubuntu-latest
-    needs: [build-and-test]
-    if: always() && github.ref == 'refs/heads/main'
+    needs: [build-and-publish, update-deployment-docs]
+    if: always() && github.ref == 'refs/heads/main' && github.event_name == 'push'
     
     steps:
-    - name: Notify on success
-      if: needs.build-and-test.result == 'success'
+    - name: Final Status Summary
       run: |
-        echo "🎉 All-in-one Docker build and test completed successfully!"
-        echo "📦 Image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:main-${{ github.sha }}"
-        echo "🔍 Digest: ${{ needs.build-and-test.outputs.image-digest }}"
+        echo "## 🎯 Workflow Completion Summary" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "| Step | Status |" >> $GITHUB_STEP_SUMMARY
+        echo "|------|--------|" >> $GITHUB_STEP_SUMMARY
+        echo "| Build & Publish | ${{ needs.build-and-publish.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Update Docs | ${{ needs.update-deployment-docs.result }} |" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
         
-    - name: Notify on failure  
-      if: needs.build-and-test.result == 'failure'
+        if [ "${{ needs.build-and-publish.result }}" == "success" ]; then
+          echo "### ✅ Build Successful" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Pull the image:**" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`bash" >> $GITHUB_STEP_SUMMARY
+          echo "docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${GITHUB_REF##*/}-${GITHUB_SHA:0:7}" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Run the container:**" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`bash" >> $GITHUB_STEP_SUMMARY
+          echo "docker run -d -p 8080:8080 ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${GITHUB_REF##*/}-${GITHUB_SHA:0:7}" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "### ❌ Build Failed" >> $GITHUB_STEP_SUMMARY
+          echo "Please check the logs above for details." >> $GITHUB_STEP_SUMMARY
+          exit 1
+        fi
+
+  # Release notification for tagged releases
+  release-notification:
+    runs-on: ubuntu-latest
+    needs: [build-and-publish]
+    if: github.event_name == 'release'
+    
+    steps:
+    - name: Release Summary
       run: |
-        echo "❌ All-in-one Docker build or test failed!"
-        echo "Please check the logs above for details."
-        exit 1
+        echo "## 🚀 Release Published" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "**Version**: ${{ github.event.release.tag_name }}" >> $GITHUB_STEP_SUMMARY
+        echo "**Release**: ${{ github.event.release.name }}" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "### Docker Images Available" >> $GITHUB_STEP_SUMMARY
+        echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+        echo "${{ needs.build-and-publish.outputs.image-tags }}" >> $GITHUB_STEP_SUMMARY
+        echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "**Digest**: ${{ needs.build-and-publish.outputs.image-digest }}" >> $GITHUB_STEP_SUMMARY

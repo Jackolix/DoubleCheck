@@ -2,15 +2,17 @@ name: Build MSI Installer
 
 on:
   push:
-    branches: [ main, Refactor ]
+    branches: [ main, dev ]
     paths:
       - 'windows-credential-provider/**'
+      - 'RegisterUI/**'
       - 'installer/**'
       - '.github/workflows/build-msi.yml'
   pull_request:
     branches: [ main ]
     paths:
       - 'windows-credential-provider/**'
+      - 'RegisterUI/**'
       - 'installer/**'
   release:
     types: [ published ]
@@ -20,6 +22,11 @@ on:
         description: 'Version number (e.g., 1.0.0.0)'
         required: false
         default: '1.0.0.0'
+
+# Cancel in-progress runs for PRs
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   SOLUTION_PATH: windows-credential-provider/SampleV2CredentialProvider.sln
@@ -39,36 +46,102 @@ jobs:
       uses: actions/setup-dotnet@v4
       with:
         dotnet-version: '6.0'
+    
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/*.sln') }}
+        restore-keys: |
+          ${{ runner.os }}-nuget-
+    
+    - name: Cache MSBuild outputs
+      uses: actions/cache@v4
+      with:
+        path: |
+          windows-credential-provider/obj
+          windows-credential-provider/x64
+          RegisterUI/obj
+          RegisterUI/x64
+        key: ${{ runner.os }}-msbuild-${{ hashFiles('**/*.csproj', '**/*.cpp', '**/*.h', '**/*.cs') }}
+        restore-keys: |
+          ${{ runner.os }}-msbuild-
         
     - name: Setup MSBuild
       uses: microsoft/setup-msbuild@v2
       
     - name: Install WiX v4
-      run: |
-        dotnet tool install --global wix
-        Write-Host "WiX version:"
-        wix --version
-      shell: powershell
+      uses: nick-fields/retry-action@v3
+      with:
+        timeout_minutes: 5
+        max_attempts: 3
+        retry_on: error
+        shell: powershell
+        command: |
+          dotnet tool install --global wix
+          Write-Host "WiX version:" -ForegroundColor Cyan
+          wix --version
       
     - name: Restore NuGet packages
       run: nuget restore ${{ env.SOLUTION_PATH }}
       
     - name: Build Credential Provider
       run: |
-        Write-Host "Building credential provider..."
-        msbuild ${{ env.SOLUTION_PATH }} `
-          /p:Configuration=${{ env.BUILD_CONFIGURATION }} `
-          /p:Platform=${{ env.BUILD_PLATFORM }} `
-          /p:OutputPath="x64\${{ env.BUILD_CONFIGURATION }}\" `
-          /verbosity:minimal
+        Write-Host "Building credential provider for x64..." -ForegroundColor Cyan
         
-        # Verify DLL was built
-        $dllPath = "windows-credential-provider\x64\${{ env.BUILD_CONFIGURATION }}\SampleV2CredentialProvider.dll"
-        if (Test-Path $dllPath) {
-          Write-Host "✅ Credential provider DLL built successfully: $dllPath"
-          Get-Item $dllPath | Select-Object Name, Length, LastWriteTime
-        } else {
-          Write-Error "❌ Credential provider DLL not found at: $dllPath"
+        try {
+          msbuild ${{ env.SOLUTION_PATH }} `
+            /p:Configuration=${{ env.BUILD_CONFIGURATION }} `
+            /p:Platform=${{ env.BUILD_PLATFORM }} `
+            /p:OutputPath="x64\${{ env.BUILD_CONFIGURATION }}\" `
+            /verbosity:minimal `
+            /consoleloggerparameters:ErrorsOnly
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Build failed with exit code $LASTEXITCODE"
+          }
+
+          # Verify DLL was built
+          $dllPath = "windows-credential-provider\x64\${{ env.BUILD_CONFIGURATION }}\SampleV2CredentialProvider.dll"
+          if (!(Test-Path $dllPath)) {
+            throw "Credential provider DLL not found at: $dllPath"
+          }
+          
+          Write-Host "✅ Credential provider DLL built successfully" -ForegroundColor Green
+          Get-Item $dllPath | Format-Table Name, Length, LastWriteTime -AutoSize
+          
+        } catch {
+          Write-Host "❌ Build failed: $_" -ForegroundColor Red
+          exit 1
+        }
+      shell: powershell
+
+    - name: Build RegisterUI
+      run: |
+        Write-Host "Building RegisterUI for x64..." -ForegroundColor Cyan
+        
+        try {
+          msbuild RegisterUI\RegisterUI.sln `
+            /p:Configuration=${{ env.BUILD_CONFIGURATION }} `
+            /p:Platform=${{ env.BUILD_PLATFORM }} `
+            /verbosity:minimal `
+            /consoleloggerparameters:ErrorsOnly
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Build failed with exit code $LASTEXITCODE"
+          }
+
+          # Verify RegisterUI.exe was built
+          $exePath = "RegisterUI\x64\${{ env.BUILD_CONFIGURATION }}\RegisterUI.exe"
+          if (!(Test-Path $exePath)) {
+            throw "RegisterUI.exe not found at: $exePath"
+          }
+          
+          Write-Host "✅ RegisterUI built successfully" -ForegroundColor Green
+          Get-Item $exePath | Format-Table Name, Length, LastWriteTime -AutoSize
+          
+        } catch {
+          Write-Host "❌ Build failed: $_" -ForegroundColor Red
           exit 1
         }
       shell: powershell
@@ -82,7 +155,7 @@ jobs:
           $version = "${{ github.event.release.tag_name }}" -replace '^v', ''
         }
         
-        Write-Host "Setting MSI version to: $version"
+        Write-Host "Setting MSI version to: $version" -ForegroundColor Cyan
         
         # Update version in WiX file
         $wixFile = "${{ env.MSI_SOURCE }}"
@@ -90,41 +163,55 @@ jobs:
         $content = $content -replace 'Version="[^"]*"', "Version=`"$version`""
         Set-Content $wixFile $content
         
-        Write-Host "Updated WiX version in $wixFile"
+        Write-Host "✅ Updated WiX version in $wixFile" -ForegroundColor Green
+        
+        # Set environment variable for later steps
+        echo "MSI_VERSION=$version" >> $env:GITHUB_ENV
       shell: powershell
       
     - name: Build MSI Installer
       run: |
-        Write-Host "Building MSI installer..."
+        Write-Host "Building MSI installer for x64 Windows 11..." -ForegroundColor Cyan
         cd installer
         
-        # Build MSI with WiX v4
-        wix build Product-configurable.wxs -arch x64 -o Enterprise2FACredentialProvider.msi -v
-        
-        if (Test-Path "Enterprise2FACredentialProvider.msi") {
-          Write-Host "✅ MSI built successfully"
-          Get-Item "Enterprise2FACredentialProvider.msi" | Select-Object Name, Length, LastWriteTime
+        try {
+          # Build MSI with WiX v4
+          wix build Product-configurable.wxs -arch x64 -o Enterprise2FACredentialProvider.msi -v
+          
+          if ($LASTEXITCODE -ne 0) {
+            throw "WiX build failed with exit code $LASTEXITCODE"
+          }
+          
+          if (!(Test-Path "Enterprise2FACredentialProvider.msi")) {
+            throw "MSI file was not created"
+          }
+
+          Write-Host "✅ MSI built successfully" -ForegroundColor Green
+          $msi = Get-Item "Enterprise2FACredentialProvider.msi"
+          Write-Host "MSI Details:" -ForegroundColor Cyan
+          $msi | Format-Table Name, Length, LastWriteTime -AutoSize
           
           # Create artifacts directory
-          New-Item -ItemType Directory -Force -Path "../artifacts"
+          New-Item -ItemType Directory -Force -Path "../artifacts" | Out-Null
           Copy-Item "Enterprise2FACredentialProvider.msi" "../artifacts/"
           
-          # Copy PowerShell deployment script
-          Copy-Item "Deploy-CredentialProvider-Enhanced.ps1" "../artifacts/"
-          Copy-Item "Deploy-Examples.md" "../artifacts/"
+          # Copy README if exists
+          if (Test-Path "README.md") {
+            Copy-Item "README.md" "../artifacts/"
+          }
+
+          Write-Host "✅ Artifacts prepared for upload" -ForegroundColor Green
           
-          Write-Host "Artifacts prepared for upload"
-        } else {
-          Write-Error "❌ MSI build failed"
+        } catch {
+          Write-Host "❌ MSI build failed: $_" -ForegroundColor Red
           exit 1
         }
       shell: powershell
       
     - name: Test MSI Properties
       run: |
-        Write-Host "Testing MSI properties and metadata..."
+        Write-Host "Testing MSI properties and metadata..." -ForegroundColor Cyan
         
-        # Use PowerShell to inspect MSI properties
         $msiPath = "artifacts\Enterprise2FACredentialProvider.msi"
         
         try {
@@ -135,7 +222,7 @@ jobs:
           $view = $database.GetType().InvokeMember("OpenView", "InvokeMethod", $null, $database, @("SELECT Property, Value FROM Property"))
           $view.GetType().InvokeMember("Execute", "InvokeMethod", $null, $view, @())
           
-          Write-Host "MSI Properties:"
+          Write-Host "MSI Properties:" -ForegroundColor Cyan
           do {
             $record = $view.GetType().InvokeMember("Fetch", "InvokeMethod", $null, $view, @())
             if ($record -ne $null) {
@@ -147,20 +234,37 @@ jobs:
             }
           } while ($record -ne $null)
           
-          Write-Host "✅ MSI properties verified"
+          Write-Host "✅ MSI properties verified" -ForegroundColor Green
         } catch {
-          Write-Host "⚠️ Could not inspect MSI properties (this is normal on GitHub runners)"
+          Write-Host "⚠️ Could not inspect MSI properties (this is normal on GitHub runners)" -ForegroundColor Yellow
+        }
+      shell: powershell
+      
+    - name: Generate Build Summary
+      if: always()
+      run: |
+        echo "## 🎯 MSI Build Results" >> $env:GITHUB_STEP_SUMMARY
+        echo "" >> $env:GITHUB_STEP_SUMMARY
+        echo "- **Status**: ${{ job.status }}" >> $env:GITHUB_STEP_SUMMARY
+        echo "- **Platform**: x64 (Windows 11)" >> $env:GITHUB_STEP_SUMMARY
+        echo "- **Configuration**: ${{ env.BUILD_CONFIGURATION }}" >> $env:GITHUB_STEP_SUMMARY
+        echo "- **Commit**: ${{ github.sha }}" >> $env:GITHUB_STEP_SUMMARY
+        if (Test-Path "artifacts\Enterprise2FACredentialProvider.msi") {
+          $size = [math]::Round((Get-Item "artifacts\Enterprise2FACredentialProvider.msi").Length / 1MB, 2)
+          echo "- **MSI Size**: ${size} MB" >> $env:GITHUB_STEP_SUMMARY
+        }
+        if ("${{ env.MSI_VERSION }}" -ne "") {
+          echo "- **Version**: ${{ env.MSI_VERSION }}" >> $env:GITHUB_STEP_SUMMARY
         }
       shell: powershell
       
     - name: Upload MSI Artifact
       uses: actions/upload-artifact@v4
       with:
-        name: Enterprise-2FA-MSI-${{ github.run_number }}
+        name: Enterprise-2FA-MSI-x64-${{ github.run_number }}
         path: |
           artifacts/Enterprise2FACredentialProvider.msi
-          artifacts/Deploy-CredentialProvider-Enhanced.ps1
-          artifacts/Deploy-Examples.md
+          artifacts/README.md
         retention-days: 30
         
     - name: Upload to Release
@@ -169,44 +273,45 @@ jobs:
       with:
         files: |
           artifacts/Enterprise2FACredentialProvider.msi
-          artifacts/Deploy-CredentialProvider-Enhanced.ps1
-          artifacts/Deploy-Examples.md
+          artifacts/README.md
         name: ${{ github.event.release.name }}
         tag_name: ${{ github.event.release.tag_name }}
         body: |
           ## 🚀 Enterprise 2FA Credential Provider v${{ github.event.release.tag_name }}
-          
+
+          ### 💻 Platform Support
+          - **Windows 11 x64** only
+          - Requires administrator privileges for installation
+
           ### 📦 Installation
           ```cmd
           # Basic installation
           msiexec /i Enterprise2FACredentialProvider.msi
-          
+
           # With custom server endpoint
           msiexec /i Enterprise2FACredentialProvider.msi SERVER_ENDPOINT="https://2fa.company.com:8443/api/v1"
-          
+
           # Silent installation for deployment
           msiexec /i Enterprise2FACredentialProvider.msi /quiet SERVER_ENDPOINT="https://your-server/api/v1"
           ```
-          
+
           ### 📋 What's Included
-          - `Enterprise2FACredentialProvider.msi` - Configurable MSI installer
-          - `Deploy-CredentialProvider-Enhanced.ps1` - PowerShell deployment script
-          - `Deploy-Examples.md` - Complete deployment documentation
-          
+          - `Enterprise2FACredentialProvider.msi` - Configurable MSI installer (x64)
+          - `README.md` - Complete deployment documentation
+
           ### ⚙️ Configuration
           All settings can be configured during installation using MSI properties:
           - `SERVER_ENDPOINT` - 2FA server URL
           - `ENFORCEMENT_MODE` - all_users or registered_only
           - `LOGGING_LEVEL` - debug, info, warn, error
-          - And more... (see Deploy-Examples.md)
-          
+          - And more... (see README.md)
+
           ### 🔧 Requirements
-          - Windows 10/11 or Windows Server 2016+
+          - Windows 11 x64
           - Administrator privileges for installation
           - .NET Framework 4.7.2+ (usually pre-installed)
-          
+
           ---
           Built with GitHub Actions 🤖
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
