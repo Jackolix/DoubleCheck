@@ -62,7 +62,7 @@ bool YubiKeyInterface::Initialize() {
     LONG result = SCardEstablishContext(SCARD_SCOPE_USER, NULL, NULL, &hContext);
     if (result != SCARD_S_SUCCESS) {
         std::string errorMsg = "Failed to establish PC/SC context. Error code: " + std::to_string(result);
-        
+
         // Add specific error descriptions
         switch (result) {
         case SCARD_E_NO_SERVICE:
@@ -83,7 +83,7 @@ bool YubiKeyInterface::Initialize() {
             errorMsg += "\nService Status: " + CheckSmartCardService();
             break;
         }
-        
+
         SetLastError(errorMsg);
         return false;
     }

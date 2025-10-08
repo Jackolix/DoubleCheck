@@ -1,6 +1,7 @@
 #include "UIManager.h"
 #include "NetworkService.h"
 #include "FileLogger.h"
+#include "YubiKeyOATH.h"
 #include <windows.h>
 #include <lmcons.h>
 #include <iostream>
@@ -645,9 +646,26 @@ void UIManager::RenderYubiKeySetupScreen()
         ImGui::Spacing();
 
         if (ImGui::Button("Detect YubiKey", ImVec2(150, 30))) {
-            yubiKeyDetected = true;
-            m_appState.yubiKeyConnected = true;
-            ShowStatusMessage("YubiKey detected successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
+            // Actually check if YubiKey is present
+            YubiKeyOATH::YubiKeyInterface yubikey;
+            if (yubikey.Initialize()) {
+                if (yubikey.IsYubiKeyPresent()) {
+                    yubiKeyDetected = true;
+                    m_appState.yubiKeyConnected = true;
+                    ShowStatusMessage("YubiKey detected successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
+                    FileLogger::GetInstance().LogInfo("YubiKey detected", "UIManager");
+                } else {
+                    yubiKeyDetected = false;
+                    m_appState.yubiKeyConnected = false;
+                    ShowStatusMessage("No YubiKey found. Please insert a YubiKey and try again.", ImVec4(1.0f, 0.5f, 0.0f, 1.0f));
+                    FileLogger::GetInstance().LogWarning("No YubiKey detected", "UIManager");
+                }
+            } else {
+                yubiKeyDetected = false;
+                m_appState.yubiKeyConnected = false;
+                ShowStatusMessage("Failed to initialize YubiKey interface: " + yubikey.GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                FileLogger::GetInstance().LogError("YubiKey initialization failed: " + yubikey.GetLastError(), "UIManager");
+            }
         }
 
         ImGui::SameLine();
@@ -665,30 +683,18 @@ void UIManager::RenderYubiKeySetupScreen()
         ImGui::Text("Step 2: Configuration");
         if (m_fontMedium) ImGui::PopFont();
 
-        // OATH Type selection
-        ImGui::Text("Authentication Type:");
-        static int authType = 0; // 0 = TOTP, 1 = HOTP
-        ImGui::RadioButton("TOTP (Time-based)", &authType, 0);
-        ImGui::SameLine();
-        ImGui::RadioButton("HOTP (Counter-based)", &authType, 1);
-
-        ImGui::Spacing();
-
-        // Slot selection
-        ImGui::Text("YubiKey Slot:");
-        ImGui::SetNextItemWidth(100);
-        ImGui::SliderInt("##slot", &m_appState.selectedSlot, 1, 32, "Slot %d");
-
+        ImGui::TextWrapped("Your YubiKey will be programmed with a time-based one-time password (TOTP) credential.");
         ImGui::Spacing();
 
         // Device name
         ImGui::Text("Device Name:");
         static char deviceNameBuffer[256];
         strcpy_s(deviceNameBuffer, m_appState.deviceName.c_str());
-        ImGui::SetNextItemWidth(200);
+        ImGui::SetNextItemWidth(300);
         if (ImGui::InputText("##devicename", deviceNameBuffer, sizeof(deviceNameBuffer))) {
             m_appState.deviceName = std::string(deviceNameBuffer);
         }
+        ImGui::TextWrapped("(This name helps you identify this YubiKey in the future)");
 
         ImGui::Spacing();
         ImGui::Separator();
@@ -702,26 +708,82 @@ void UIManager::RenderYubiKeySetupScreen()
         if (!setupInProgress) {
             if (ImGui::Button("Program YubiKey", ImVec2(150, 40))) {
                 setupInProgress = true;
-                ShowStatusMessage("Programming YubiKey...", ImVec4(1.0f, 1.0f, 0.0f, 1.0f));
+                ShowStatusMessage("Contacting server...", ImVec4(1.0f, 1.0f, 0.0f, 1.0f));
 
-                // Call real backend to register YubiKey OATH
+                // Step 1: Call backend to get the secret
                 YubiKeyOATHRegistrationRequest request;
                 request.username = m_appState.username;
                 request.domain = m_appState.domain;
-                request.device_name = m_appState.deviceName + " (Slot " + std::to_string(m_appState.selectedSlot) + ")";
-                request.slot = m_appState.selectedSlot;
-                request.oath_type = (authType == 0) ? "totp" : "hotp";
+                request.device_name = m_appState.deviceName.empty() ? "YubiKey" : m_appState.deviceName;
+                request.slot = 1; // Always use slot 1
+                request.oath_type = "totp"; // Always use TOTP (time-based)
 
                 TOTPRegistrationResponse response;
                 NetworkService& networkService = NetworkService::GetInstance();
 
-                if (networkService.RegisterYubiKeyOATH(request, response) && response.success) {
+                if (!networkService.RegisterYubiKeyOATH(request, response) || !response.success) {
+                    ShowStatusMessage("Server registration failed: " + response.message, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                    FileLogger::GetInstance().LogError("YubiKey server registration failed: " + response.message, "UIManager");
+                    setupInProgress = false;
+                } else {
+                    // Step 2: Decode the secret from Base32
                     m_appState.setupToken = response.setup_token;
                     m_appState.methodId = response.method_id;
-                    ShowStatusMessage("YubiKey registration successful!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
-                } else {
-                    ShowStatusMessage("YubiKey registration failed: " + response.message, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
-                    setupInProgress = false;
+                    m_appState.totpSecret = response.secret;
+
+                    ShowStatusMessage("Programming YubiKey hardware...", ImVec4(1.0f, 1.0f, 0.0f, 1.0f));
+                    FileLogger::GetInstance().LogInfo("Secret received from server, programming YubiKey", "UIManager");
+
+                    // Step 3: Program the YubiKey with the secret
+                    YubiKeyOATH::YubiKeyInterface yubikey;
+                    if (!yubikey.Initialize()) {
+                        ShowStatusMessage("Failed to initialize YubiKey: " + yubikey.GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                        FileLogger::GetInstance().LogError("YubiKey init failed: " + yubikey.GetLastError(), "UIManager");
+                        setupInProgress = false;
+                    } else if (!yubikey.Connect()) {
+                        ShowStatusMessage("Failed to connect to YubiKey: " + yubikey.GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                        FileLogger::GetInstance().LogError("YubiKey connect failed: " + yubikey.GetLastError(), "UIManager");
+                        setupInProgress = false;
+                    } else {
+                        // Decode Base32 secret
+                        std::vector<BYTE> secretBytes = YubiKeyOATH::YubiKeyInterface::Base32Decode(response.secret);
+                        if (secretBytes.empty()) {
+                            ShowStatusMessage("Failed to decode secret from server", ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                            FileLogger::GetInstance().LogError("Base32 decode failed for secret", "UIManager");
+                            setupInProgress = false;
+                        } else {
+                            // CRITICAL: YubiKey requires exactly 20-byte secrets
+                            if (secretBytes.size() != 20) {
+                                FileLogger::GetInstance().LogInfo("Secret size is " + std::to_string(secretBytes.size()) +
+                                    " bytes, resizing to 20 bytes", "UIManager");
+                                secretBytes.resize(20, 0);
+                            }
+
+                            // Build credential (always TOTP)
+                            YubiKeyOATH::OATHCredential credential;
+                            credential.name = m_appState.username + (m_appState.domain.empty() ? "" : "@" + m_appState.domain);
+                            credential.secret = secretBytes;
+                            credential.type = YubiKeyOATH::OATH_TYPE_TOTP;
+                            credential.algorithm = YubiKeyOATH::OATH_ALG_SHA1;
+                            credential.digits = 6;
+                            credential.counter = 0;
+                            credential.touch_required = false;
+
+                            FileLogger::GetInstance().LogInfo("Programming YubiKey with credential: " + credential.name, "UIManager");
+
+                            // Program the YubiKey
+                            if (!yubikey.PutCredential(credential)) {
+                                std::string errorMsg = "Failed to program YubiKey: " + yubikey.GetLastError();
+                                ShowStatusMessage(errorMsg, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                                FileLogger::GetInstance().LogError(errorMsg, "UIManager");
+                                setupInProgress = false;
+                            } else {
+                                ShowStatusMessage("YubiKey programmed successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
+                                FileLogger::GetInstance().LogInfo("YubiKey programmed successfully", "UIManager");
+                                // setupInProgress stays true to show the progress bar
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -740,14 +802,37 @@ void UIManager::RenderYubiKeySetupScreen()
                 if (m_fontMedium) ImGui::PushFont(m_fontMedium);
                 ImGui::Text("Step 4: Test YubiKey");
                 if (m_fontMedium) ImGui::PopFont();
-                ImGui::TextWrapped("Touch your YubiKey to generate a test code:");
+                ImGui::TextWrapped("Generate a code from your YubiKey to verify it was programmed correctly:");
 
-                if (ImGui::Button("Generate Test Code", ImVec2(150, 30))) {
-                    strcpy_s(testCode, "123456");
+                if (ImGui::Button("Generate Code from YubiKey", ImVec2(200, 30))) {
+                    // Generate real code from YubiKey
+                    YubiKeyOATH::YubiKeyInterface yubikey;
+                    if (!yubikey.Initialize()) {
+                        ShowStatusMessage("Failed to initialize YubiKey: " + yubikey.GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                        FileLogger::GetInstance().LogError("YubiKey init failed: " + yubikey.GetLastError(), "UIManager");
+                    } else if (!yubikey.Connect()) {
+                        ShowStatusMessage("Failed to connect to YubiKey: " + yubikey.GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                        FileLogger::GetInstance().LogError("YubiKey connect failed: " + yubikey.GetLastError(), "UIManager");
+                    } else {
+                        // Generate code from the credential we just programmed (TOTP)
+                        std::string credentialName = m_appState.username + (m_appState.domain.empty() ? "" : "@" + m_appState.domain);
+                        std::string generatedCode = yubikey.CalculateTOTP(credentialName);
+
+                        if (generatedCode.empty()) {
+                            ShowStatusMessage("Failed to generate code: " + yubikey.GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                            FileLogger::GetInstance().LogError("YubiKey code generation failed: " + yubikey.GetLastError(), "UIManager");
+                        } else {
+                            strcpy_s(testCode, generatedCode.c_str());
+                            ShowStatusMessage("Code generated successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
+                            FileLogger::GetInstance().LogInfo("YubiKey generated code: " + generatedCode, "UIManager");
+                        }
+                    }
                 }
 
                 if (strlen(testCode) > 0) {
+                    ImGui::Spacing();
                     ImGui::Text("Generated Code: %s", testCode);
+                    ImGui::Spacing();
 
                     if (ImGui::Button("Verify & Complete Setup", ImVec2(200, 40))) {
                         // Call real backend to verify YubiKey OATH
@@ -831,7 +916,6 @@ void UIManager::RenderSetupCompleteScreen()
     ImGui::BulletText("2FA Method: %s", m_appState.selectedMethod.c_str());
 
     if (m_appState.selectedMethod == "YubiKey") {
-        ImGui::BulletText("YubiKey Slot: %d", m_appState.selectedSlot);
         ImGui::BulletText("Device Name: %s", m_appState.deviceName.c_str());
     }
 

@@ -30,8 +30,6 @@ struct AppState {
     std::string methodId;
 
     // YubiKey specific
-    int selectedSlot = 1;
     std::string deviceName = "YubiKey";
     bool yubiKeyConnected = false;
-    std::string yubiKeyTestCode;
 };
