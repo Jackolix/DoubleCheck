@@ -348,56 +348,235 @@ void UIManager::RenderUserSetupScreen()
     ImGui::SetCursorPos(ImVec2(windowWidth * 0.5f - 400, windowHeight * 0.5f - 300));
     ImGui::BeginChild("UserSetupContent", ImVec2(800, 600), true, ImGuiWindowFlags_NoScrollbar);
 
-    // Header
+    // Header with gradient effect (simulated with color)
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.26f, 0.59f, 0.98f, 1.0f));
     if (m_fontLarge) ImGui::PushFont(m_fontLarge);
-    float headerWidth = ImGui::CalcTextSize("User Account Setup").x;
+    float headerWidth = ImGui::CalcTextSize("Choose Your Authentication Method").x;
     ImGui::SetCursorPosX((800 - headerWidth) * 0.5f);
-    ImGui::Text("User Account Setup");
+    ImGui::Text("Choose Your Authentication Method");
     if (m_fontLarge) ImGui::PopFont();
     ImGui::PopStyleColor();
 
     ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
 
-    // 2FA Method selection
-    if (m_fontMedium) ImGui::PushFont(m_fontMedium);
-    ImGui::Text("Choose your two-factor authentication method:");
-    if (m_fontMedium) ImGui::PopFont();
-    ImGui::Spacing();
-
-    // TOTP Option
-    ImGui::BeginChild("TOTPOption", ImVec2(380, 120), true);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.26f, 0.59f, 0.98f, 1.0f));
-    ImGui::Text("Authenticator App (TOTP)");
+    // Subtitle
+    if (m_fontRegular) ImGui::PushFont(m_fontRegular);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
+    std::string subtitle = "Select the security method that works best for you";
+    float subtitleWidth = ImGui::CalcTextSize(subtitle.c_str()).x;
+    ImGui::SetCursorPosX((800 - subtitleWidth) * 0.5f);
+    ImGui::Text("%s", subtitle.c_str());
     ImGui::PopStyleColor();
+    if (m_fontRegular) ImGui::PopFont();
+
     ImGui::Spacing();
-    ImGui::TextWrapped("Use apps like Google Authenticator, Microsoft Authenticator, or Authy to generate time-based codes.");
     ImGui::Spacing();
-    if (ImGui::Button("Setup TOTP", ImVec2(-1, 30))) {
+
+    // 2FA Method selection with modern cards
+    float cardWidth = 360;
+    float cardHeight = 280;
+    float spacing = 20;
+    float totalWidth = cardWidth * 2 + spacing;
+    float startX = (800 - totalWidth) * 0.5f;
+
+    ImGui::SetCursorPosX(startX);
+    float cursorY = ImGui::GetCursorPosY();
+
+    // TOTP Option Card
+    ImVec2 totpCardPos = ImGui::GetCursorScreenPos();
+
+    // Invisible button covering the entire card area
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.12f, 0.12f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.15f, 0.15f, 0.15f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.18f, 0.18f, 0.18f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.3f, 0.3f, 0.3f, 1.0f));
+
+    bool totpClicked = ImGui::Button("##totpCard", ImVec2(cardWidth, cardHeight));
+
+    ImGui::PopStyleColor(4);
+    ImGui::PopStyleVar(2);
+
+    // Draw card content on top
+    ImGui::SetCursorScreenPos(totpCardPos);
+    ImGui::BeginChild("TOTPOption", ImVec2(cardWidth, cardHeight), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoInputs);
+
+    ImGui::Spacing();
+
+    // Icon area with symbol
+    float iconSize = 64;
+    float iconX = (cardWidth - iconSize) * 0.5f;
+
+    // Draw circular background
+    ImGui::SetCursorPosX(iconX);
+    float iconPosY = ImGui::GetCursorPosY();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.26f, 0.59f, 0.98f, 0.25f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.59f, 0.98f, 0.25f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.26f, 0.59f, 0.98f, 0.25f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 32.0f);
+    ImGui::Button("##totpIcon", ImVec2(iconSize, iconSize));
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(3);
+
+    // Draw icon symbol (phone emoji/unicode)
+    const char* phoneIcon = u8"\U0001F4F1"; // 📱 smartphone emoji
+    if (m_fontLarge) ImGui::PushFont(m_fontLarge);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.26f, 0.59f, 0.98f, 1.0f));
+    float iconTextWidth = ImGui::CalcTextSize(phoneIcon).x;
+    ImGui::SetCursorPosX((cardWidth - iconTextWidth) * 0.5f);
+    ImGui::SetCursorPosY(iconPosY + 16);
+    ImGui::Text("%s", phoneIcon);
+    ImGui::PopStyleColor();
+    if (m_fontLarge) ImGui::PopFont();
+
+    ImGui::Spacing();
+
+    // Title
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    if (m_fontMedium) ImGui::PushFont(m_fontMedium);
+    float titleWidth = ImGui::CalcTextSize("Authenticator App").x;
+    ImGui::SetCursorPosX((cardWidth - titleWidth) * 0.5f);
+    ImGui::Text("Authenticator App");
+    if (m_fontMedium) ImGui::PopFont();
+    ImGui::PopStyleColor();
+
+    ImGui::Spacing();
+
+    // Description
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
+    ImGui::SetCursorPosX(25);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + cardWidth - 50);
+    ImGui::Text("Use your smartphone with apps like Google Authenticator or Microsoft Authenticator.");
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+
+    ImGui::Spacing();
+
+    // Features
+    ImGui::SetCursorPosX(25);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.8f, 0.6f, 1.0f));
+    ImGui::Text("  Easy to use");
+    ImGui::SetCursorPosX(25);
+    ImGui::Text("  Works offline");
+    ImGui::PopStyleColor();
+
+    ImGui::Spacing();
+
+    // Click instruction
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.5f, 0.5f, 1.0f));
+    std::string clickText = "Click to setup";
+    float clickTextWidth = ImGui::CalcTextSize(clickText.c_str()).x;
+    ImGui::SetCursorPosX((cardWidth - clickTextWidth) * 0.5f);
+    ImGui::Text("%s", clickText.c_str());
+    ImGui::PopStyleColor();
+
+    ImGui::EndChild();
+
+    // Handle card click
+    if (totpClicked) {
         m_appState.selectedMethod = "TOTP";
         m_appState.currentState = UIState::TOTP_SETUP;
         FileLogger::GetInstance().LogInfo("User selected TOTP authentication method", "UIManager");
     }
+
+    // YubiKey Option Card
+    ImGui::SameLine();
+    ImGui::SetCursorPosY(cursorY);
+
+    ImVec2 yubiCardPos = ImGui::GetCursorScreenPos();
+
+    // Invisible button covering the entire card area
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.12f, 0.12f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.15f, 0.15f, 0.15f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.18f, 0.18f, 0.18f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 12.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.3f, 0.3f, 0.3f, 1.0f));
+
+    bool yubiClicked = ImGui::Button("##yubiCard", ImVec2(cardWidth, cardHeight));
+
+    ImGui::PopStyleColor(4);
+    ImGui::PopStyleVar(2);
+
+    // Draw card content on top
+    ImGui::SetCursorScreenPos(yubiCardPos);
+    ImGui::BeginChild("YubiKeyOption", ImVec2(cardWidth, cardHeight), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoInputs);
+
+    ImGui::Spacing();
+
+    // Icon area with symbol
+    float yubiIconPosY = ImGui::GetCursorPosY();
+
+    // Draw circular background
+    ImGui::SetCursorPosX(iconX);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.6f, 0.8f, 0.4f, 0.25f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.6f, 0.8f, 0.4f, 0.25f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.6f, 0.8f, 0.4f, 0.25f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 32.0f);
+    ImGui::Button("##yubi", ImVec2(iconSize, iconSize));
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(3);
+
+    // Draw icon symbol (key emoji/unicode)
+    const char* keyIcon = u8"\U0001F511"; // 🔑 key emoji
+    if (m_fontLarge) ImGui::PushFont(m_fontLarge);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.8f, 0.4f, 1.0f));
+    float keyIconWidth = ImGui::CalcTextSize(keyIcon).x;
+    ImGui::SetCursorPosX((cardWidth - keyIconWidth) * 0.5f);
+    ImGui::SetCursorPosY(yubiIconPosY + 16);
+    ImGui::Text("%s", keyIcon);
+    ImGui::PopStyleColor();
+    if (m_fontLarge) ImGui::PopFont();
+
+    ImGui::Spacing();
+
+    // Title
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    if (m_fontMedium) ImGui::PushFont(m_fontMedium);
+    float yubiTitleWidth = ImGui::CalcTextSize("YubiKey Hardware").x;
+    ImGui::SetCursorPosX((cardWidth - yubiTitleWidth) * 0.5f);
+    ImGui::Text("YubiKey Hardware");
+    if (m_fontMedium) ImGui::PopFont();
+    ImGui::PopStyleColor();
+
+    ImGui::Spacing();
+
+    // Description
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
+    ImGui::SetCursorPosX(25);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + cardWidth - 50);
+    ImGui::Text("Use a YubiKey hardware security key for maximum security and phishing protection.");
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+
+    ImGui::Spacing();
+
+    // Features
+    ImGui::SetCursorPosX(25);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.8f, 0.6f, 1.0f));
+    ImGui::Text("  Maximum security");
+    ImGui::SetCursorPosX(25);
+    ImGui::Text("  Phishing-resistant");
+    ImGui::PopStyleColor();
+
+    ImGui::Spacing();
+
+    // Click instruction
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.5f, 0.5f, 1.0f));
+    float clickTextWidth2 = ImGui::CalcTextSize(clickText.c_str()).x;
+    ImGui::SetCursorPosX((cardWidth - clickTextWidth2) * 0.5f);
+    ImGui::Text("%s", clickText.c_str());
+    ImGui::PopStyleColor();
+
     ImGui::EndChild();
 
-    ImGui::SameLine();
-
-    // YubiKey Option
-    ImGui::BeginChild("YubiKeyOption", ImVec2(380, 120), true);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.26f, 0.59f, 0.98f, 1.0f));
-    ImGui::Text("YubiKey Hardware");
-    ImGui::PopStyleColor();
-    ImGui::Spacing();
-    ImGui::TextWrapped("Use a YubiKey hardware security key for the highest level of security with OATH or OTP.");
-    ImGui::Spacing();
-    if (ImGui::Button("Setup YubiKey", ImVec2(-1, 30))) {
+    // Handle card click
+    if (yubiClicked) {
         m_appState.selectedMethod = "YubiKey";
         m_appState.currentState = UIState::YUBIKEY_SETUP;
         FileLogger::GetInstance().LogInfo("User selected YubiKey authentication method", "UIManager");
     }
-    ImGui::EndChild();
 
     ImGui::Spacing();
     ImGui::Separator();
@@ -412,17 +591,28 @@ void UIManager::RenderUserSetupScreen()
         ImGui::PopStyleColor();
     }
 
-    // Navigation buttons
-    if (ImGui::Button("Back", ImVec2(100, 30))) {
+    ImGui::Spacing();
+
+    // Navigation buttons with modern styling
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25f, 0.25f, 0.25f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.30f, 0.30f, 0.30f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.35f, 0.35f, 0.35f, 1.0f));
+
+    ImGui::SetCursorPosX(20);
+    if (ImGui::Button("  Back", ImVec2(120, 35))) {
         m_appState.currentState = UIState::WELCOME;
     }
 
     ImGui::SameLine();
-    ImGui::SetCursorPosX(700 - 100);
+    ImGui::SetCursorPosX(800 - 140);
 
-    if (ImGui::Button("Skip Setup", ImVec2(100, 30))) {
+    if (ImGui::Button("Skip Setup  ", ImVec2(120, 35))) {
         m_appState.setupComplete = true;
     }
+
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar();
 
     ImGui::EndChild();
 }
@@ -613,40 +803,94 @@ void UIManager::RenderYubiKeySetupScreen()
     ImGui::BeginChild("YubiKeySetupContent", ImVec2(800, 700), true, ImGuiWindowFlags_NoScrollbar);
 
     // Header
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.26f, 0.59f, 0.98f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.8f, 0.4f, 1.0f));
+    if (m_fontLarge) ImGui::PushFont(m_fontLarge);
     float headerWidth = ImGui::CalcTextSize("YubiKey Hardware Setup").x;
     ImGui::SetCursorPosX((800 - headerWidth) * 0.5f);
     ImGui::Text("YubiKey Hardware Setup");
+    if (m_fontLarge) ImGui::PopFont();
     ImGui::PopStyleColor();
 
     ImGui::Spacing();
-    ImGui::Separator();
     ImGui::Spacing();
 
     static bool yubiKeyDetected = false;
     static bool setupInProgress = false;
+    static bool autoDetectionAttempted = false;
+    static bool isAutoDetecting = false;
     static char testCode[16] = "";
 
-    ImGui::TextWrapped("Setting up YubiKey authentication for user: %s", m_appState.username.c_str());
-    if (!m_appState.domain.empty()) {
-        ImGui::TextWrapped("Domain: %s", m_appState.domain.c_str());
+    // Auto-detection when entering this screen for the first time
+    if (!autoDetectionAttempted && !isAutoDetecting) {
+        isAutoDetecting = true;
+        autoDetectionAttempted = true;
+        FileLogger::GetInstance().LogInfo("Starting automatic YubiKey detection", "UIManager");
     }
 
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
+    // Perform auto-detection
+    if (isAutoDetecting) {
+        // Check if YubiKey is present
+        YubiKeyOATH::YubiKeyInterface yubikey;
+        if (yubikey.Initialize()) {
+            if (yubikey.IsYubiKeyPresent()) {
+                yubiKeyDetected = true;
+                m_appState.yubiKeyConnected = true;
+                isAutoDetecting = false;
+                ShowStatusMessage("YubiKey detected successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
+                FileLogger::GetInstance().LogInfo("YubiKey auto-detected", "UIManager");
+            } else {
+                yubiKeyDetected = false;
+                m_appState.yubiKeyConnected = false;
+                isAutoDetecting = false;
+                ShowStatusMessage("No YubiKey found. Please connect your YubiKey and click 'Detect YubiKey'.", ImVec4(1.0f, 0.5f, 0.0f, 1.0f));
+                FileLogger::GetInstance().LogWarning("No YubiKey detected during auto-scan", "UIManager");
+            }
+        } else {
+            yubiKeyDetected = false;
+            m_appState.yubiKeyConnected = false;
+            isAutoDetecting = false;
+            ShowStatusMessage("Failed to initialize YubiKey interface: " + yubikey.GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+            FileLogger::GetInstance().LogError("YubiKey initialization failed: " + yubikey.GetLastError(), "UIManager");
+        }
+    }
 
-    // YubiKey detection
+    // Step 1: YubiKey Detection Card
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.12f, 0.12f, 0.12f, 1.0f));
+    ImGui::BeginChild("DetectionCard", ImVec2(760, isAutoDetecting ? 130 : (yubiKeyDetected ? 120 : 160)), true, ImGuiWindowFlags_NoScrollbar);
+
+    // Step header with icon
+    const char* keyIcon = u8"\U0001F511"; // 🔑
     if (m_fontMedium) ImGui::PushFont(m_fontMedium);
-    ImGui::Text("Step 1: YubiKey Detection");
+    ImGui::Text("%s  Step 1: YubiKey Detection", keyIcon);
     if (m_fontMedium) ImGui::PopFont();
 
-    if (!yubiKeyDetected) {
-        ImGui::TextWrapped("Please insert your YubiKey and ensure it's in CCID mode for OATH functionality.");
+    ImGui::Spacing();
+
+    if (isAutoDetecting) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
+        ImGui::Text("Scanning for YubiKey...");
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.6f, 0.8f, 0.4f, 1.0f));
+        ImGui::ProgressBar(-1.0f * ImGui::GetTime(), ImVec2(-1, 8), "");
+        ImGui::PopStyleColor();
+    } else if (!yubiKeyDetected) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.6f, 0.4f, 1.0f));
+        ImGui::Text("  No YubiKey detected");
+        ImGui::PopStyleColor();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
+        ImGui::Text("  Please insert your YubiKey in CCID mode");
+        ImGui::PopStyleColor();
         ImGui::Spacing();
 
-        if (ImGui::Button("Detect YubiKey", ImVec2(150, 30))) {
-            // Actually check if YubiKey is present
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.6f, 0.8f, 0.4f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.65f, 0.85f, 0.45f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.55f, 0.75f, 0.35f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+
+        if (ImGui::Button("  Retry Detection", ImVec2(160, 32))) {
+            // Manually check if YubiKey is present
             YubiKeyOATH::YubiKeyInterface yubikey;
             if (yubikey.Initialize()) {
                 if (yubikey.IsYubiKeyPresent()) {
@@ -668,46 +912,95 @@ void UIManager::RenderYubiKeySetupScreen()
             }
         }
 
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.7f, 1.0f), "Status: No YubiKey detected");
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(3);
     } else {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
-        ImGui::Text("YubiKey detected and connected");
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.9f, 0.6f, 1.0f));
+        ImGui::Text("  YubiKey connected and ready");
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.6f, 0.9f, 0.6f, 1.0f));
+        ImGui::ProgressBar(1.0f, ImVec2(-1, 8), "");
         ImGui::PopStyleColor();
     }
+
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
 
     ImGui::Spacing();
 
     if (yubiKeyDetected) {
+        // Step 2: Configuration Card
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.12f, 0.12f, 0.12f, 1.0f));
+        ImGui::BeginChild("ConfigCard", ImVec2(760, 170), true, ImGuiWindowFlags_NoScrollbar);
+
+        // Step header
+        const char* gearIcon = u8"\U00002699"; // ⚙
         if (m_fontMedium) ImGui::PushFont(m_fontMedium);
-        ImGui::Text("Step 2: Configuration");
+        ImGui::Text("%s  Step 2: Configuration", gearIcon);
         if (m_fontMedium) ImGui::PopFont();
 
-        ImGui::TextWrapped("Your YubiKey will be programmed with a time-based one-time password (TOTP) credential.");
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
+        ImGui::Text("  Your YubiKey will be programmed with TOTP credentials");
+        ImGui::PopStyleColor();
         ImGui::Spacing();
 
         // Device name
-        ImGui::Text("Device Name:");
+        ImGui::Text("  Device Name:");
+        ImGui::SameLine(ImGui::GetCursorPosX() + 80);
         static char deviceNameBuffer[256];
         strcpy_s(deviceNameBuffer, m_appState.deviceName.c_str());
-        ImGui::SetNextItemWidth(300);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+        ImGui::SetNextItemWidth(400);
         if (ImGui::InputText("##devicename", deviceNameBuffer, sizeof(deviceNameBuffer))) {
             m_appState.deviceName = std::string(deviceNameBuffer);
         }
-        ImGui::TextWrapped("(This name helps you identify this YubiKey in the future)");
+        ImGui::PopStyleVar();
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 90);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.6f, 0.6f, 1.0f));
+        ImGui::Text("(Optional: helps you identify this YubiKey)");
+        ImGui::PopStyleColor();
+
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
 
         ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
 
-        // Programming
+        // Step 3: Programming Card
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.12f, 0.12f, 0.12f, 1.0f));
+        ImGui::BeginChild("ProgramCard", ImVec2(760, setupInProgress ? 150 : 200), true, ImGuiWindowFlags_NoScrollbar);
+
+        // Step header
+        const char* checkIcon = u8"\U00002705"; // ✅
         if (m_fontMedium) ImGui::PushFont(m_fontMedium);
-        ImGui::Text("Step 3: Programming YubiKey");
+        ImGui::Text("%s  Step 3: Program & Verify", checkIcon);
         if (m_fontMedium) ImGui::PopFont();
 
+        ImGui::Spacing();
+
         if (!setupInProgress) {
-            if (ImGui::Button("Program YubiKey", ImVec2(150, 40))) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
+            ImGui::Text("  Ready to program your YubiKey with secure credentials");
+            ImGui::PopStyleColor();
+            ImGui::Spacing();
+            ImGui::Spacing();
+
+            // Center the button
+            float buttonWidth = 220;
+            ImGui::SetCursorPosX((760 - buttonWidth) * 0.5f);
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.6f, 0.8f, 0.4f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.65f, 0.85f, 0.45f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.55f, 0.75f, 0.35f, 1.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
+
+            if (ImGui::Button("  Program & Verify YubiKey", ImVec2(buttonWidth, 45))) {
                 setupInProgress = true;
+                memset(testCode, 0, sizeof(testCode)); // Clear any old codes
                 ShowStatusMessage("Contacting server...", ImVec4(1.0f, 1.0f, 0.0f, 1.0f));
 
                 // Step 1: Call backend to get the secret
@@ -786,33 +1079,49 @@ void UIManager::RenderYubiKeySetupScreen()
                     }
                 }
             }
+
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor(3);
+
+            ImGui::Spacing();
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.6f, 0.6f, 1.0f));
+            ImGui::SetCursorPosX(20);
+            ImGui::Text("This will automatically program and verify your YubiKey");
+            ImGui::PopStyleColor();
         } else {
-            // Simulate programming progress
+            // Simulate programming progress and auto-validation
             static float progress = 0.0f;
+            static bool verificationStarted = false;
             progress += 0.02f;
 
-            if (progress < 1.0f) {
-                ImGui::ProgressBar(progress, ImVec2(-1, 0), "Programming YubiKey...");
-            } else {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
-                ImGui::Text("YubiKey programmed successfully!");
+            if (progress < 0.5f) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
+                ImGui::Text("  Programming YubiKey hardware...");
                 ImGui::PopStyleColor();
-
                 ImGui::Spacing();
-                if (m_fontMedium) ImGui::PushFont(m_fontMedium);
-                ImGui::Text("Step 4: Test YubiKey");
-                if (m_fontMedium) ImGui::PopFont();
-                ImGui::TextWrapped("Generate a code from your YubiKey to verify it was programmed correctly:");
+                ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.6f, 0.8f, 0.4f, 1.0f));
+                ImGui::ProgressBar(progress * 2.0f, ImVec2(-1, 12), "");
+                ImGui::PopStyleColor();
+            } else if (progress < 1.0f) {
+                // Auto-generate code in the background
+                if (!verificationStarted) {
+                    verificationStarted = true;
+                    ShowStatusMessage("Generating verification code...", ImVec4(1.0f, 1.0f, 0.0f, 1.0f));
 
-                if (ImGui::Button("Generate Code from YubiKey", ImVec2(200, 30))) {
                     // Generate real code from YubiKey
                     YubiKeyOATH::YubiKeyInterface yubikey;
                     if (!yubikey.Initialize()) {
                         ShowStatusMessage("Failed to initialize YubiKey: " + yubikey.GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
                         FileLogger::GetInstance().LogError("YubiKey init failed: " + yubikey.GetLastError(), "UIManager");
+                        setupInProgress = false;
+                        progress = 0.0f;
+                        verificationStarted = false;
                     } else if (!yubikey.Connect()) {
                         ShowStatusMessage("Failed to connect to YubiKey: " + yubikey.GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
                         FileLogger::GetInstance().LogError("YubiKey connect failed: " + yubikey.GetLastError(), "UIManager");
+                        setupInProgress = false;
+                        progress = 0.0f;
+                        verificationStarted = false;
                     } else {
                         // Generate code from the credential we just programmed (TOTP)
                         std::string credentialName = m_appState.username + (m_appState.domain.empty() ? "" : "@" + m_appState.domain);
@@ -821,47 +1130,68 @@ void UIManager::RenderYubiKeySetupScreen()
                         if (generatedCode.empty()) {
                             ShowStatusMessage("Failed to generate code: " + yubikey.GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
                             FileLogger::GetInstance().LogError("YubiKey code generation failed: " + yubikey.GetLastError(), "UIManager");
+                            setupInProgress = false;
+                            progress = 0.0f;
+                            verificationStarted = false;
                         } else {
                             strcpy_s(testCode, generatedCode.c_str());
-                            ShowStatusMessage("Code generated successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
                             FileLogger::GetInstance().LogInfo("YubiKey generated code: " + generatedCode, "UIManager");
                         }
                     }
                 }
-
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
+                ImGui::Text("  Verifying credentials...");
+                ImGui::PopStyleColor();
+                ImGui::Spacing();
+                ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.6f, 0.8f, 0.4f, 1.0f));
+                ImGui::ProgressBar((progress - 0.5f) * 2.0f, ImVec2(-1, 12), "");
+                ImGui::PopStyleColor();
+            } else {
+                // Auto-verify
                 if (strlen(testCode) > 0) {
-                    ImGui::Spacing();
-                    ImGui::Text("Generated Code: %s", testCode);
-                    ImGui::Spacing();
+                    // Call real backend to verify YubiKey OATH
+                    TOTPVerificationRequest request;
+                    request.username = m_appState.username;
+                    request.domain = m_appState.domain;
+                    request.otp_code = testCode;
+                    request.setup_token = m_appState.setupToken;
+                    request.method_id = m_appState.methodId;
 
-                    if (ImGui::Button("Verify & Complete Setup", ImVec2(200, 40))) {
-                        // Call real backend to verify YubiKey OATH
-                        TOTPVerificationRequest request;
-                        request.username = m_appState.username;
-                        request.domain = m_appState.domain;
-                        request.otp_code = testCode;
-                        request.setup_token = m_appState.setupToken;
-                        request.method_id = m_appState.methodId;
+                    TOTPRegistrationResponse response;
+                    NetworkService& networkService = NetworkService::GetInstance();
 
-                        TOTPRegistrationResponse response;
-                        NetworkService& networkService = NetworkService::GetInstance();
+                    FileLogger::GetInstance().LogInfo("Auto-verifying YubiKey OATH with code: " + std::string(testCode), "UIManager");
 
-                        if (networkService.VerifyYubiKeyOATH(request, response) && response.success) {
-                            m_appState.currentState = UIState::SETUP_COMPLETE;
-                            ShowStatusMessage("YubiKey setup completed successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
-                            FileLogger::GetInstance().LogInfo("YubiKey OATH setup and verification successful", "UIManager");
-                        } else {
-                            ShowStatusMessage("YubiKey verification failed: " + response.message, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
-                            FileLogger::GetInstance().LogError("YubiKey OATH verification failed: " + response.message, "UIManager");
-                        }
+                    if (networkService.VerifyYubiKeyOATH(request, response) && response.success) {
+                        m_appState.currentState = UIState::SETUP_COMPLETE;
+                        ShowStatusMessage("YubiKey setup completed successfully!", ImVec4(0.0f, 1.0f, 0.0f, 1.0f));
+                        FileLogger::GetInstance().LogInfo("YubiKey OATH setup and verification successful", "UIManager");
+                        // Reset for next time
+                        progress = 0.0f;
+                        verificationStarted = false;
+                    } else {
+                        ShowStatusMessage("YubiKey verification failed: " + response.message, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                        FileLogger::GetInstance().LogError("YubiKey OATH verification failed: " + response.message, "UIManager");
+                        setupInProgress = false;
+                        progress = 0.0f;
+                        verificationStarted = false;
                     }
+                } else {
+                    ShowStatusMessage("No verification code generated!", ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                    FileLogger::GetInstance().LogError("Verification attempted with empty code", "UIManager");
+                    setupInProgress = false;
+                    progress = 0.0f;
+                    verificationStarted = false;
                 }
             }
         }
+
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
     }
 
     ImGui::Spacing();
-    ImGui::Separator();
     ImGui::Spacing();
 
     // Status message display
@@ -871,15 +1201,27 @@ void UIManager::RenderYubiKeySetupScreen()
         ImGui::SetCursorPosX((800 - msgWidth) * 0.5f);
         ImGui::Text("%s", m_appState.statusMessage.c_str());
         ImGui::PopStyleColor();
+        ImGui::Spacing();
     }
 
     // Navigation
-    if (ImGui::Button("Back to User Setup", ImVec2(150, 30))) {
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25f, 0.25f, 0.25f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.30f, 0.30f, 0.30f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.35f, 0.35f, 0.35f, 1.0f));
+
+    ImGui::SetCursorPosX(20);
+    if (ImGui::Button("  Back to User Setup", ImVec2(180, 35))) {
         m_appState.currentState = UIState::USER_SETUP;
         yubiKeyDetected = false;
         setupInProgress = false;
+        autoDetectionAttempted = false;
+        isAutoDetecting = false;
         memset(testCode, 0, sizeof(testCode));
     }
+
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar();
 
     ImGui::EndChild();
 }

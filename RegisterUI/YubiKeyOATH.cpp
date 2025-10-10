@@ -201,7 +201,7 @@ bool YubiKeyInterface::Connect(const std::string& reader) {
 #else
     LPCSTR readerPtr = targetReader.c_str();
 #endif
-    
+     
     // Try to connect with timeout and retry logic
     LONG result = SCARD_F_INTERNAL_ERROR;
     int maxRetries = 3;

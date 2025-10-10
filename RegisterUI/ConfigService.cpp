@@ -33,7 +33,6 @@ bool ConfigService::Initialize() {
 }
 
 bool ConfigService::ValidateConfiguration() {
-    return true; //DEBUG
     HKEY hKey;
     LONG result = RegOpenKeyExA(HKEY_LOCAL_MACHINE, REGISTRY_KEY_PATH.c_str(), 0, KEY_READ, &hKey);
 

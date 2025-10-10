@@ -306,15 +306,18 @@ std::string NetworkService::CreateJsonFromTOTPRequest(const TOTPRegistrationRequ
 }
 
 std::string NetworkService::CreateJsonFromTOTPVerifyRequest(const TOTPVerificationRequest& request) {
+    FileLogger::GetInstance().LogInfo("Creating verification JSON - otp_code length: " + std::to_string(request.otp_code.length()) + ", value: '" + request.otp_code + "'", "NetworkService");
+
     std::ostringstream json;
     json << "{"
-         << "\"username\":\"" << EscapeJsonString(request.username) << "\","
-         << "\"domain\":\"" << EscapeJsonString(request.domain) << "\","
-         << "\"otp_code\":\"" << EscapeJsonString(request.otp_code) << "\","
          << "\"setup_token\":\"" << EscapeJsonString(request.setup_token) << "\","
+         << "\"verification_code\":\"" << EscapeJsonString(request.otp_code) << "\","
          << "\"method_id\":\"" << EscapeJsonString(request.method_id) << "\""
          << "}";
-    return json.str();
+
+    std::string result = json.str();
+    FileLogger::GetInstance().LogInfo("Verification JSON created: " + result, "NetworkService");
+    return result;
 }
 
 std::string NetworkService::CreateJsonFromYubiKeyOATHRequest(const YubiKeyOATHRegistrationRequest& request) {
