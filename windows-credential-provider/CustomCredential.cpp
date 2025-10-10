@@ -936,10 +936,14 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
 
                 if (!isRegistered)
                 {
-                    // Show 2FA setup dialog automatically for non-enrolled users
-                    OutputDebugStringW(L"[2FA-DEBUG] *** User not registered - about to show 2FA setup dialog ***\n");
-                    ApplicationLogger::GetInstance().LogInfo(L"User not registered - showing 2FA setup dialog", L"CustomCredential");
+                    // CREDENTIAL PROVIDER UI DISABLED - RegisterUI now handles registration
+                    OutputDebugStringW(L"[2FA-DEBUG] *** User not registered - credential provider UI DISABLED ***\n");
+                    ApplicationLogger::GetInstance().LogInfo(L"User not registered - skipping credential provider dialog (handled by RegisterUI)", L"CustomCredential");
 
+                    // Skip the credential provider registration dialog
+                    // The RegisterUI application will handle registration after login
+
+                    /* CREDENTIAL PROVIDER UI DISABLED - Uncomment to re-enable
                     OutputDebugStringW(L"[2FA-DEBUG] *** Calling ShowRegistrationFallback now ***\n");
                     BOOL dialogResult = CredentialUIManager::GetInstance().ShowRegistrationFallback(_hwndParent, _pszQualifiedUserName ? _pszQualifiedUserName : L"");
                     std::wstring dialogResultMsg = L"[2FA-DEBUG] *** ShowRegistrationFallback returned: " + std::wstring(dialogResult ? L"TRUE" : L"FALSE") + L" ***\n";
@@ -953,14 +957,15 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                         CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"User cancelled 2FA setup dialog");
                         return hr;
                     }
+                    */
 
-                    // User accepted the setup - set post-login 2FA flag
+                    // Set post-login 2FA flag (RegisterUI will handle this)
                     SetPostLogin2FARequired();
 
                     // Mark as pending registration (so they won't be asked again this session)
                     CredentialUtilityManager::GetInstance().MarkUserAsRegistered(_pszQualifiedUserName ? _pszQualifiedUserName : L"");
 
-                    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Password valid, 2FA setup accepted, deferred to post-login");
+                    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Password valid, 2FA setup deferred to RegisterUI");
                     // Continue to credential serialization below
                 }
                 else
