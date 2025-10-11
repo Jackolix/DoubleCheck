@@ -39,7 +39,7 @@ struct TwoFAConfig {
     // Logging configuration
     struct {
         std::wstring level = L"info"; // "debug", "info", "warn", "error"
-        std::wstring local_file = L"C:\\ProgramData\\YourCompany\\2FA\\logs\\credprov.log";
+        std::wstring local_file = L"C:\\ProgramData\\DoubleCheck\\logs\\credprov.log";
         bool send_to_server = false; // Disabled for local testing
         DWORD buffer_size = 100;
     } logging;

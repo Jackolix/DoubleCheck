@@ -7,7 +7,7 @@
 
 #pragma comment(lib, "rpcrt4.lib")
 
-const std::string ConfigService::REGISTRY_KEY_PATH = "SOFTWARE\\YourCompany\\2FA";
+const std::string ConfigService::REGISTRY_KEY_PATH = "SOFTWARE\\DoubleCheck\\2FA";
 
 ConfigService& ConfigService::GetInstance() {
     static ConfigService instance;

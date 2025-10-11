@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <cctype>
 
-const std::string FileLogger::REGISTRY_KEY_PATH = "SOFTWARE\\YourCompany\\2FA";
+const std::string FileLogger::REGISTRY_KEY_PATH = "SOFTWARE\\DoubleCheck\\2FA";
 
 FileLogger& FileLogger::GetInstance() {
     static FileLogger instance;
@@ -119,7 +119,7 @@ bool FileLogger::LoadConfigFromRegistry() {
     }
 
     // Read log file path
-    ReadRegistryString(hKey, "LogFile", logFilePath_, "C:\\ProgramData\\YourCompany\\2FA\\logs\\registerui.log");
+    ReadRegistryString(hKey, "LogFile", logFilePath_, "C:\\ProgramData\\DoubleCheck\\logs\\registerui.log");
 
     RegCloseKey(hKey);
 
@@ -144,7 +144,7 @@ void FileLogger::CreateDefaultRegistryConfig() {
                       static_cast<DWORD>(defaultLevel.size() + 1));
 
         // Set default log file path
-        std::string defaultPath = "C:\\ProgramData\\YourCompany\\2FA\\logs\\registerui.log";
+        std::string defaultPath = "C:\\ProgramData\\DoubleCheck\\logs\\registerui.log";
         RegSetValueExA(hKey, "LogFile", 0, REG_SZ,
                       reinterpret_cast<const BYTE*>(defaultPath.c_str()),
                       static_cast<DWORD>(defaultPath.size() + 1));

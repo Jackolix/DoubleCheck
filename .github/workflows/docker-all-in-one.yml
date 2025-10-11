@@ -108,94 +108,9 @@ jobs:
         echo "${{ steps.meta.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
         echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
 
-  update-deployment-docs:
-    runs-on: ubuntu-latest
-    needs: [build-and-publish]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    permissions:
-      contents: write
-    
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v5
-      with:
-        token: ${{ secrets.GITHUB_TOKEN }}
-        fetch-depth: 0
-        submodules: recursive
-
-    - name: Update deployment documentation
-      run: |
-        echo "📝 Updating deployment documentation..."
-        
-        # Create short SHA for image tag
-        SHORT_SHA="${GITHUB_SHA:0:7}"
-        IMAGE_TAG="${GITHUB_REF##*/}-${SHORT_SHA}"
-        FULL_IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG}"
-        
-        echo "New image reference: ${FULL_IMAGE}"
-        
-        # Update docker-compose files
-        find . -maxdepth 1 -name "docker-compose*.yml" -type f | while read file; do
-          if [ -f "$file" ]; then
-            # Update all-in-one image references
-            sed -i "s|image: ghcr.io/.*/all-in-one:.*|image: ${FULL_IMAGE}|g" "$file"
-            echo "✅ Updated $file"
-          fi
-        done
-        
-        # Update deployment documentation
-        if [ -f DEPLOYMENT.md ]; then
-          sed -i "s|docker pull ghcr.io/.*/all-in-one:.*|docker pull ${FULL_IMAGE}|g" DEPLOYMENT.md
-          echo "✅ Updated DEPLOYMENT.md"
-        fi
-        
-        # Update README if it has docker pull instructions
-        if [ -f README.md ]; then
-          sed -i "s|docker pull ghcr.io/.*/all-in-one:.*|docker pull ${FULL_IMAGE}|g" README.md
-          echo "✅ Updated README.md"
-        fi
-        
-        # Create a summary of changes
-        echo "" >> update-summary.txt
-        echo "Docker Image Updated" >> update-summary.txt
-        echo "===================" >> update-summary.txt
-        echo "Image: ${FULL_IMAGE}" >> update-summary.txt
-        echo "Commit: ${GITHUB_SHA}" >> update-summary.txt
-        echo "Date: $(date -u)" >> update-summary.txt
-        
-        echo "✅ Documentation update complete"
-
-    - name: Commit changes
-      run: |
-        git config user.name "github-actions[bot]"
-        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        
-        # Check if there are any changes
-        if ! git diff --quiet; then
-          git add -A
-          git commit -m "🤖 Update deployment docs with image: ${GITHUB_REF##*/}-${GITHUB_SHA:0:7} [skip ci]"
-          git push
-          echo "✅ Changes committed and pushed"
-        else
-          echo "ℹ️ No changes to commit"
-        fi
-
-    - name: Document Update Summary
-      if: always()
-      run: |
-        echo "## 📝 Deployment Documentation Update" >> $GITHUB_STEP_SUMMARY
-        echo "" >> $GITHUB_STEP_SUMMARY
-        echo "- **Image Tag**: ${GITHUB_REF##*/}-${GITHUB_SHA:0:7}" >> $GITHUB_STEP_SUMMARY
-        echo "- **Full Image**: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${GITHUB_REF##*/}-${GITHUB_SHA:0:7}" >> $GITHUB_STEP_SUMMARY
-        echo "" >> $GITHUB_STEP_SUMMARY
-        echo "Updated files:" >> $GITHUB_STEP_SUMMARY
-        echo "- docker-compose*.yml files" >> $GITHUB_STEP_SUMMARY
-        echo "- DEPLOYMENT.md (if exists)" >> $GITHUB_STEP_SUMMARY
-        echo "- README.md (if exists)" >> $GITHUB_STEP_SUMMARY
-
   notify-completion:
     runs-on: ubuntu-latest
-    needs: [build-and-publish, update-deployment-docs]
+    needs: [build-and-publish]
     if: always() && github.ref == 'refs/heads/main' && github.event_name == 'push'
     
     steps:
@@ -206,7 +121,6 @@ jobs:
         echo "| Step | Status |" >> $GITHUB_STEP_SUMMARY
         echo "|------|--------|" >> $GITHUB_STEP_SUMMARY
         echo "| Build & Publish | ${{ needs.build-and-publish.result }} |" >> $GITHUB_STEP_SUMMARY
-        echo "| Update Docs | ${{ needs.update-deployment-docs.result }} |" >> $GITHUB_STEP_SUMMARY
         echo "" >> $GITHUB_STEP_SUMMARY
         
         if [ "${{ needs.build-and-publish.result }}" == "success" ]; then

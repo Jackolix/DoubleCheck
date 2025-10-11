@@ -49,7 +49,7 @@ bool CredentialUtilityManager::IsUserRegisteredFor2FA(const std::wstring& qualif
 
     // Check if user has a registry entry indicating registration
     HKEY hKey;
-    std::wstring regPath = L"SOFTWARE\\YourCompany\\2FA\\RegisteredUsers";
+    std::wstring regPath = L"SOFTWARE\\DoubleCheck\\2FA\\RegisteredUsers";
     LONG result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, regPath.c_str(), 0, KEY_READ, &hKey);
 
     if (result == ERROR_SUCCESS) {
@@ -89,7 +89,7 @@ bool CredentialUtilityManager::MarkUserAsRegistered(const std::wstring& qualifie
 
     // Create registry entry to mark user as registered
     HKEY hKey;
-    std::wstring regPath = L"SOFTWARE\\YourCompany\\2FA\\RegisteredUsers";
+    std::wstring regPath = L"SOFTWARE\\DoubleCheck\\2FA\\RegisteredUsers";
 
     // Create the key if it doesn't exist
     LONG result = RegCreateKeyExW(HKEY_LOCAL_MACHINE, regPath.c_str(), 0, NULL,
@@ -146,11 +146,11 @@ std::wstring CredentialUtilityManager::GenerateQRCodeData(const std::wstring& se
     // Generate QR code data string for TOTP
     // Format: otpauth://totp/Label?secret=SECRET&issuer=ISSUER
     std::wstring qrData = L"otpauth://totp/";
-    qrData += L"YourCompany:";
+    qrData += L"DoubleCheck:";
     qrData += username;
     qrData += L"?secret=";
     qrData += secret;
-    qrData += L"&issuer=YourCompany";
+    qrData += L"&issuer=DoubleCheck";
     qrData += L"&algorithm=SHA1";
     qrData += L"&digits=6";
     qrData += L"&period=30";
@@ -233,7 +233,7 @@ bool CredentialUtilityManager::TryAutoRegistration(const std::wstring& qualified
                     // Generate and store TOTP secret for the user
                     std::wstring secret = GenerateTOTPSecret();
                     HKEY hKey;
-                    std::wstring regPath = L"SOFTWARE\\YourCompany\\2FA\\Users\\" + username;
+                    std::wstring regPath = L"SOFTWARE\\DoubleCheck\\2FA\\Users\\" + username;
                     
                     LONG result = RegCreateKeyExW(HKEY_LOCAL_MACHINE, regPath.c_str(), 0, NULL,
                         REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &hKey, NULL);

@@ -73,16 +73,16 @@ msiexec /i Product-configurable.msi /quiet /l*v C:\Windows\Temp\2FA-Install.log 
 
 - **Credential provider DLL:** `C:\Windows\System32\SampleV2CredentialProvider.dll`
 - **RegisterUI app:** `C:\Program Files\2FA Credential Provider\RegisterUI.exe`
-- **Configuration:** `HKLM\SOFTWARE\YourCompany\2FA`
+- **Configuration:** `HKLM\SOFTWARE\DoubleCheck\2FA`
 - **Winlogon override:** `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\Userinit`
-- **Logs directory:** `C:\ProgramData\2FA\logs\`
+- **Logs directory:** `C:\ProgramData\DoubleCheck\2FA\logs\`
 
 ## Verification
 
 After installation, verify configuration:
 ```cmd
 # Check registry
-reg query "HKLM\SOFTWARE\YourCompany\2FA" /v ServerEndpoint
+reg query "HKLM\SOFTWARE\DoubleCheck\2FA" /v ServerEndpoint
 
 # Check DLL
 dir "C:\Windows\System32\SampleV2CredentialProvider.dll"

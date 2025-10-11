@@ -67,7 +67,7 @@ private:
     LogLevel minLogLevel_ = LogLevel::Info;
     bool debugOutputEnabled_ = true;
     bool fileOutputEnabled_ = true;
-    std::wstring logFilePath_ = L"C:\\ProgramData\\YourCompany\\2FA\\logs\\application.log";
+    std::wstring logFilePath_ = L"C:\\ProgramData\\DoubleCheck\\logs\\application.log";
     
     // Remote logging buffer
     struct LogEntry {

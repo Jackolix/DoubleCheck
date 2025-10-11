@@ -15,7 +15,7 @@
 #pragma comment(lib, "shlwapi.lib")
 
 // Registry constants
-const std::string SecretStorage::REGISTRY_PATH = "SOFTWARE\\YourCompany\\2FA";
+const std::string SecretStorage::REGISTRY_PATH = "SOFTWARE\\DoubleCheck\\2FA";
 const std::string SecretStorage::VALUE_CLIENT_SECRET = "ClientSecret";
 const std::string SecretStorage::VALUE_MACHINE_ID = "MachineId";
 const std::string SecretStorage::VALUE_HOSTNAME = "Hostname";

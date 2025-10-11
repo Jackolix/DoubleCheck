@@ -370,7 +370,7 @@ export const GlobalSettings: React.FC = () => {
                 name={['logging', 'local_file']}
                 rules={[{ required: true, message: 'Log file path is required' }]}
               >
-                <Input placeholder="C:\ProgramData\YourCompany\2FA\logs\credprov.log" />
+                <Input placeholder="C:\ProgramData\DoubleCheck\logs\credprov.log" />
               </Form.Item>
 
               <Form.Item

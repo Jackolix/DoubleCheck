@@ -1294,7 +1294,7 @@ void CustomCredential::SetPostLogin2FARequired()
         // METHOD 1: Use the user's SID to write to their registry
         if (_pszUserSid) {
             std::wstring userSid(_pszUserSid);
-            std::wstring regPath = L"HKU\\" + userSid + L"\\SOFTWARE\\YourCompany\\2FA\\PostLogin";
+            std::wstring regPath = L"HKU\\" + userSid + L"\\SOFTWARE\\DoubleCheck\\2FA\\PostLogin";
 
             OutputDebugStringW(L"[2FA-DEBUG] Using user SID registry path\n");
             std::wstring sidMsg = L"[2FA-DEBUG] User SID: " + userSid + L"\n";
@@ -1302,7 +1302,7 @@ void CustomCredential::SetPostLogin2FARequired()
 
             HKEY hKey;
             LONG result = RegCreateKeyExW(HKEY_USERS,
-                (userSid + L"\\SOFTWARE\\YourCompany\\2FA\\PostLogin").c_str(),
+                (userSid + L"\\SOFTWARE\\DoubleCheck\\2FA\\PostLogin").c_str(),
                 0, NULL, REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &hKey, NULL);
 
             std::wstring resultMsg = L"[2FA-DEBUG] RegCreateKeyEx (user SID) result: " + std::to_wstring(result) + L"\n";
@@ -1342,7 +1342,7 @@ void CustomCredential::SetPostLogin2FARequired()
         OutputDebugStringW(L"[2FA-DEBUG] Fallback: Using HKEY_LOCAL_MACHINE shared location\n");
 
         HKEY hKey;
-        std::wstring regPath = L"SOFTWARE\\YourCompany\\2FA\\PendingSetup";
+        std::wstring regPath = L"SOFTWARE\\DoubleCheck\\2FA\\PendingSetup";
 
         LONG result = RegCreateKeyExW(HKEY_LOCAL_MACHINE, regPath.c_str(), 0, NULL,
             REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &hKey, NULL);

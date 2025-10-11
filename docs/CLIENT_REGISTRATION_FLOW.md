@@ -71,18 +71,18 @@ Server → Client: "Token valid. Here's your secret: ghi789..."
 
 **Storage Location Options:**
 1. **Windows Registry** (Recommended)
-   - Location: `HKLM\SOFTWARE\YourCompany\2FA\ClientSecret`
+   - Location: `HKLM\SOFTWARE\DoubleCheck\2FA\ClientSecret`
    - Encrypted with DPAPI (Machine scope)
    - Accessible only to SYSTEM and Administrators
 
 2. **Encrypted File**
-   - Location: `C:\ProgramData\YourCompany\2FA\client.dat`
+   - Location: `C:\ProgramData\DoubleCheck\2FA\client.dat`
    - AES-256 encrypted with machine-specific key
    - Protected by NTFS permissions
 
 3. **Windows Credential Manager**
    - Stored as Generic Credential
-   - Target: `YourCompany_2FA_ClientSecret`
+   - Target: `DoubleCheck_2FA_ClientSecret`
    - Encrypted by Windows automatically
 
 **Recommended Implementation: Registry + DPAPI**

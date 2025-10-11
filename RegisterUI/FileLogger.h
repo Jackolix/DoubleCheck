@@ -60,7 +60,7 @@ private:
     bool initialized_ = false;
     LogLevel minLogLevel_ = LogLevel::Info;
     bool fileOutputEnabled_ = true;
-    std::string logFilePath_ = "C:\\ProgramData\\YourCompany\\2FA\\logs\\registerui.log";
+    std::string logFilePath_ = "C:\\ProgramData\\DoubleCheck\\logs\\registerui.log";
 
     // Thread safety
     std::mutex logMutex_;

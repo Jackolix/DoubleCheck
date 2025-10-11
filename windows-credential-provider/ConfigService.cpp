@@ -111,7 +111,7 @@ bool ConfigService::Is2FARequired(const std::wstring& username, const std::wstri
 
 
 std::wstring ConfigService::GetRegistryKeyPath() const {
-    return L"SOFTWARE\\YourCompany\\2FA";
+    return L"SOFTWARE\\DoubleCheck\\2FA";
 }
 
 bool ConfigService::LoadFromRegistry() {
@@ -164,7 +164,7 @@ bool ConfigService::LoadFromRegistry() {
 
     // Load logging settings
     ReadRegistryValue(hKey, L"LoggingLevel", config_.logging.level, L"info");
-    ReadRegistryValue(hKey, L"LoggingLocalFile", config_.logging.local_file, L"C:\\ProgramData\\YourCompany\\2FA\\logs\\credprov.log");
+    ReadRegistryValue(hKey, L"LoggingLocalFile", config_.logging.local_file, L"C:\\ProgramData\\DoubleCheck\\logs\\credprov.log");
     ReadRegistryValue(hKey, L"LoggingSendToServer", config_.logging.send_to_server, false);
     ReadRegistryValue(hKey, L"LoggingBufferSize", config_.logging.buffer_size, 100);
 

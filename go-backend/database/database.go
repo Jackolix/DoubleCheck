@@ -1545,7 +1545,7 @@ func insertDefaultData() error {
 				},
 				"logging": {
 					"level": "info",
-					"local_file": "C:\\ProgramData\\YourCompany\\2FA\\logs\\credprov.log",
+					"local_file": "C:\\ProgramData\\DoubleCheck\\logs\\credprov.log",
 					"send_to_server": true,
 					"buffer_size": 100
 				}

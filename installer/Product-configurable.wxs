@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="2FA Credential Provider" 
-           Language="1033" 
-           Version="1.0.0.0" 
-           Manufacturer="YourCompany" 
+  <Package Name="DoubleCheck 2FA Credential Provider"
+           Language="1033"
+           Version="1.0.0.0"
+           Manufacturer="DoubleCheck"
            UpgradeCode="12345678-1234-1234-1234-123456789012">
     
     <SummaryInformation Description="2FA Credential Provider for Windows" />
@@ -90,7 +90,7 @@
       
       <!-- 2FA Configuration Registry - Uses Properties -->
       <Component Id="TwoFAConfiguration" Guid="B4234567-1234-1234-1234-123456789012">
-        <RegistryKey Root="HKLM" Key="SOFTWARE\YourCompany\2FA">
+        <RegistryKey Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA">
           <RegistryValue Name="ServerEndpoint" Type="string" Value="[SERVER_ENDPOINT]" />
           <RegistryValue Name="TwoFAEnabled" Type="integer" Value="[TWOFA_ENABLED]" />
           <RegistryValue Name="TwoFAEnforcementMode" Type="string" Value="[ENFORCEMENT_MODE]" />
