@@ -12,7 +12,7 @@ wix build Product-configurable.wxs -arch x64 -o Product-configurable.msi
 ```
 
 **Prerequisites:**
-- Built credential provider DLL at `../windows-credential-provider/x64/Release/SampleV2CredentialProvider.dll`
+- Built credential provider DLL at `../windows-credential-provider/x64/Release/CredentialProvider.dll`
 - Built RegisterUI at `../RegisterUI/x64/Release/RegisterUI.exe`
 
 ## Configuration Properties
@@ -71,7 +71,7 @@ msiexec /i Product-configurable.msi /quiet /l*v C:\Windows\Temp\2FA-Install.log 
 
 ## What Gets Installed
 
-- **Credential provider DLL:** `C:\Windows\System32\SampleV2CredentialProvider.dll`
+- **Credential provider DLL:** `C:\Windows\System32\CredentialProvider.dll`
 - **RegisterUI app:** `C:\Program Files\2FA Credential Provider\RegisterUI.exe`
 - **Configuration:** `HKLM\SOFTWARE\DoubleCheck\2FA`
 - **Winlogon override:** `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\Userinit`
@@ -85,7 +85,7 @@ After installation, verify configuration:
 reg query "HKLM\SOFTWARE\DoubleCheck\2FA" /v ServerEndpoint
 
 # Check DLL
-dir "C:\Windows\System32\SampleV2CredentialProvider.dll"
+dir "C:\Windows\System32\CredentialProvider.dll"
 
 # Check RegisterUI
 dir "C:\Program Files\2FA Credential Provider\RegisterUI.exe"

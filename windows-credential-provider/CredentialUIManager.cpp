@@ -36,7 +36,7 @@ BOOL CredentialUIManager::ShowRegistrationFallback(HWND hwndParent, const std::w
     if (!hInstance) {
         OutputDebugStringW(L"[2FA-DEBUG] g_hinst is NULL, trying alternative methods\n");
         // Fallback: try to get our DLL handle
-        hInstance = GetModuleHandle(L"SampleV2CredentialProvider.dll");
+        hInstance = GetModuleHandle(L"CredentialProvider.dll");
         if (!hInstance) {
             OutputDebugStringW(L"[2FA-DEBUG] Could not get DLL module handle by name\n");
             hInstance = GetModuleHandle(NULL); // Last resort
@@ -598,7 +598,7 @@ BOOL CredentialUIManager::ShowQRRegistrationDialog(HWND hwndParent, const std::w
     // Get the DLL's module handle
     HINSTANCE hInstance = g_hinst;
     if (!hInstance) {
-        hInstance = GetModuleHandle(L"SampleV2CredentialProvider.dll");
+        hInstance = GetModuleHandle(L"CredentialProvider.dll");
         if (!hInstance) {
             hInstance = GetModuleHandle(NULL);
         }
@@ -638,7 +638,7 @@ BOOL CredentialUIManager::ShowYubiKeyOptionsDialog(HWND hwndParent, const std::w
     // Get the DLL's module handle
     HINSTANCE hInstance = g_hinst;
     if (!hInstance) {
-        hInstance = GetModuleHandle(L"SampleV2CredentialProvider.dll");
+        hInstance = GetModuleHandle(L"CredentialProvider.dll");
         if (!hInstance) {
             hInstance = GetModuleHandle(NULL);
         }
@@ -1038,7 +1038,7 @@ BOOL CredentialUIManager::ShowYubiKeyOATHSetup(HWND hwndParent, const std::wstri
         // Show YubiKey setup dialog
         HINSTANCE hInstance = g_hinst;
         if (!hInstance) {
-            hInstance = GetModuleHandle(L"SampleV2CredentialProvider.dll");
+            hInstance = GetModuleHandle(L"CredentialProvider.dll");
             if (!hInstance) {
                 hInstance = GetModuleHandle(NULL);
             }

@@ -48,8 +48,8 @@
       
       <!-- Credential Provider DLL - must go to System32 -->
       <Component Id="CredentialProviderDLL" Directory="System64Folder" Guid="B1234567-1234-1234-1234-123456789012">
-        <File Id="SampleV2CredentialProvider.dll" 
-              Source="..\windows-credential-provider\x64\Release\SampleV2CredentialProvider.dll" />
+        <File Id="CredentialProvider.dll"
+              Source="..\windows-credential-provider\x64\Release\CredentialProvider.dll" />
       </Component>
       
       <!-- Configuration files and documentation -->
@@ -83,7 +83,7 @@
         
         <!-- DLL path and threading model -->
         <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\CLSID\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}\InprocServer32">
-          <RegistryValue Type="string" Value="[System64Folder]SampleV2CredentialProvider.dll" />
+          <RegistryValue Type="string" Value="[System64Folder]CredentialProvider.dll" />
           <RegistryValue Name="ThreadingModel" Type="string" Value="Apartment" />
         </RegistryKey>
       </Component>

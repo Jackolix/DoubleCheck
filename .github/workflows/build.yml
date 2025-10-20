@@ -212,14 +212,14 @@ jobs:
         uses: microsoft/setup-msbuild@v2
 
       - name: Restore NuGet packages
-        run: nuget restore windows-credential-provider/SampleV2CredentialProvider.sln
+        run: nuget restore windows-credential-provider/CredentialProvider.sln
 
       - name: Build Credential Provider (x64)
         run: |
           Write-Host "Building Credential Provider for x64 Windows 11..." -ForegroundColor Cyan
           
           try {
-            msbuild windows-credential-provider/SampleV2CredentialProvider.sln `
+            msbuild windows-credential-provider/CredentialProvider.sln `
               /p:Configuration=Release `
               /p:Platform=x64 `
               /verbosity:minimal `

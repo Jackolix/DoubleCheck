@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  SOLUTION_PATH: windows-credential-provider/SampleV2CredentialProvider.sln
+  SOLUTION_PATH: windows-credential-provider/CredentialProvider.sln
   MSI_SOURCE: installer/Product-configurable.wxs
   BUILD_CONFIGURATION: Release
   BUILD_PLATFORM: x64
@@ -121,7 +121,7 @@ jobs:
           }
 
           # Verify DLL was built
-          $dllPath = "windows-credential-provider\x64\${{ env.BUILD_CONFIGURATION }}\SampleV2CredentialProvider.dll"
+          $dllPath = "windows-credential-provider\x64\${{ env.BUILD_CONFIGURATION }}\CredentialProvider.dll"
           if (!(Test-Path $dllPath)) {
             throw "Credential provider DLL not found at: $dllPath"
           }

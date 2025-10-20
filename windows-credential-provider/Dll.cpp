@@ -157,11 +157,11 @@ STDAPI DllRegisterServer()
         LONG result = RegCreateKeyEx(HKEY_CLASSES_ROOT, szSubkey, 0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL);
         if (result == ERROR_SUCCESS)
         {
-            const WCHAR* pszProviderName = L"SampleV2CredentialProvider";
+            const WCHAR* pszProviderName = L"CredentialProvider";
             RegSetValueEx(hKey, NULL, 0, REG_SZ, (const BYTE*)pszProviderName, (DWORD)((wcslen(pszProviderName) + 1) * sizeof(WCHAR)));
             RegCloseKey(hKey);
             hKey = NULL;
-            
+
             // Register InprocServer32
             swprintf_s(szSubkey, ARRAYSIZE(szSubkey), L"CLSID\\%s\\InprocServer32", szCLSID);
             result = RegCreateKeyEx(HKEY_CLASSES_ROOT, szSubkey, 0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL);
@@ -172,7 +172,7 @@ STDAPI DllRegisterServer()
                 RegSetValueEx(hKey, L"ThreadingModel", 0, REG_SZ, (const BYTE*)pszThreadingModel, (DWORD)((wcslen(pszThreadingModel) + 1) * sizeof(WCHAR)));
                 RegCloseKey(hKey);
                 hKey = NULL;
-                
+
                 // Register Credential Provider
                 swprintf_s(szSubkey, ARRAYSIZE(szSubkey), L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\%s", szCLSID);
                 result = RegCreateKeyEx(HKEY_LOCAL_MACHINE, szSubkey, 0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL);
