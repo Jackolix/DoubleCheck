@@ -167,23 +167,23 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 }
 
 // SetupTOTP initiates TOTP setup for a user
-func (as *AuthService) SetupTOTP(username, domain, deviceName string) (*TOTPSetupResponse, error) {
-	return as.setupTOTP(username, domain, deviceName, models.MethodTypeTOTP)
+func (as *AuthService) SetupTOTP(username, domain, deviceName string, touchPolicy *string) (*TOTPSetupResponse, error) {
+	return as.setupTOTP(username, domain, deviceName, models.MethodTypeTOTP, touchPolicy)
 }
 
 // SetupYubiKeyOATH initiates YubiKey OATH-TOTP setup for a user (legacy method)
-func (as *AuthService) SetupYubiKeyOATH(username, domain, deviceName string) (*TOTPSetupResponse, error) {
-	return as.setupTOTP(username, domain, deviceName, models.MethodTypeYubiKeyOATH)
+func (as *AuthService) SetupYubiKeyOATH(username, domain, deviceName string, touchPolicy *string) (*TOTPSetupResponse, error) {
+	return as.setupTOTP(username, domain, deviceName, models.MethodTypeYubiKeyOATH, touchPolicy)
 }
 
 // SetupYubiKeyTOTP initiates YubiKey TOTP (time-based) setup for a user
-func (as *AuthService) SetupYubiKeyTOTP(username, domain, deviceName string) (*TOTPSetupResponse, error) {
-	return as.setupTOTP(username, domain, deviceName, models.MethodTypeYubiKeyTOTP)
+func (as *AuthService) SetupYubiKeyTOTP(username, domain, deviceName string, touchPolicy *string) (*TOTPSetupResponse, error) {
+	return as.setupTOTP(username, domain, deviceName, models.MethodTypeYubiKeyTOTP, touchPolicy)
 }
 
 // SetupYubiKeyHOTP initiates YubiKey HOTP (counter-based) setup for a user
-func (as *AuthService) SetupYubiKeyHOTP(username, domain, deviceName string) (*TOTPSetupResponse, error) {
-	return as.setupTOTP(username, domain, deviceName, models.MethodTypeYubiKeyHOTP)
+func (as *AuthService) SetupYubiKeyHOTP(username, domain, deviceName string, touchPolicy *string) (*TOTPSetupResponse, error) {
+	return as.setupTOTP(username, domain, deviceName, models.MethodTypeYubiKeyHOTP, touchPolicy)
 }
 
 // SetupYubiKeyOTP initiates YubiKey OTP (button press) setup for a user
@@ -256,8 +256,8 @@ func (as *AuthService) SetupYubiKeyOTP(username, domain, deviceName string, slot
 }
 
 // setupTOTP is the shared implementation for TOTP and YubiKey OATH setup
-func (as *AuthService) setupTOTP(username, domain, deviceName, methodType string) (*TOTPSetupResponse, error) {
-	log.Printf("Setup%s called for username='%s', domain='%s', deviceName='%s'", methodType, username, domain, deviceName)
+func (as *AuthService) setupTOTP(username, domain, deviceName, methodType string, touchPolicy *string) (*TOTPSetupResponse, error) {
+	log.Printf("Setup%s called for username='%s', domain='%s', deviceName='%s', touchPolicy='%v'", methodType, username, domain, deviceName, touchPolicy)
 	
 	// Get or create user
 	user, err := as.getOrCreateUser(username, domain)
@@ -341,13 +341,29 @@ func (as *AuthService) setupTOTP(username, domain, deviceName, methodType string
 		hotpCounter = &initialCounter
 	}
 	
+	// Determine default touch policy if not provided
+	var finalTouchPolicy *string
+	if touchPolicy != nil && *touchPolicy != "" {
+		finalTouchPolicy = touchPolicy
+	} else {
+		// Default touch policies based on method type
+		if methodType == models.MethodTypeTOTP {
+			defaultPolicy := models.TouchPolicyNever // TOTP apps don't support touch
+			finalTouchPolicy = &defaultPolicy
+		} else {
+			// YubiKey methods default to CACHED
+			defaultPolicy := models.TouchPolicyCached
+			finalTouchPolicy = &defaultPolicy
+		}
+	}
+
 	_, err = database.DB.Exec(`
 		INSERT INTO user_2fa_methods (
-			id, user_id, method_type, name, secret_encrypted, 
-			is_primary, is_enabled, hotp_counter, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			id, user_id, method_type, name, secret_encrypted,
+			is_primary, is_enabled, hotp_counter, touch_policy, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 	`, methodID, user.ID, methodType, deviceName,
-		encryptedSecret, true, false, hotpCounter, time.Now(), time.Now())
+		encryptedSecret, true, false, hotpCounter, finalTouchPolicy, time.Now(), time.Now())
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to create TOTP method: %v", err)
@@ -386,6 +402,7 @@ func (as *AuthService) setupTOTP(username, domain, deviceName, methodType string
 		BackupCodes: backupCodes,
 		ExpiresAt:   time.Now().Add(5 * time.Minute),
 		MethodID:    methodID.String(),
+		TouchPolicy: finalTouchPolicy,
 	}, nil
 }
 
@@ -865,43 +882,182 @@ func (as *AuthService) generateBackupCodes() []string {
 }
 
 func (as *AuthService) generateOfflineCodes(userID, machineID uuid.UUID) ([]OfflineCode, error) {
+	log.Printf("Generating offline codes for user_id=%s, machine_id=%s", userID.String(), machineID.String())
+
+	// Get user's TOTP method
+	var method models.TwoFAMethod
+	err := database.DB.Get(&method, `
+		SELECT * FROM user_2fa_methods
+		WHERE user_id = $1 AND method_type IN ($2, $3, $4) AND is_enabled = true
+		ORDER BY is_primary DESC LIMIT 1
+	`, userID, models.MethodTypeTOTP, models.MethodTypeYubiKeyTOTP, models.MethodTypeYubiKeyOATH)
+
+	if err != nil {
+		log.Printf("No TOTP method found for offline code generation: %v", err)
+		// Return empty array if user doesn't have TOTP method (might use YubiKey OTP which doesn't support offline)
+		return []OfflineCode{}, nil
+	}
+
 	// Clear existing codes for this user/machine
-	_, err := database.DB.Exec(`
+	_, err = database.DB.Exec(`
 		DELETE FROM offline_otp_cache WHERE user_id = $1 AND machine_id = $2
 	`, userID, machineID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to clear existing offline codes: %v", err)
 	}
 
-	// Generate new codes (next 24 hours of valid TOTP codes)
-	codes := make([]OfflineCode, 0, 48) // 30-second intervals for 24 hours
+	// Pre-generate TOTP codes for next 72 hours
+	// Strategy: Generate codes at 30-second intervals (standard TOTP period)
+	// 72 hours = 8,640 codes (might be large, but ensures full coverage)
+	const cacheDurationHours = 72
+	const totpPeriod = 30 // seconds
+	const codeCount = (cacheDurationHours * 3600) / totpPeriod
 
-	for i := 0; i < 48; i++ {
-		// Generate hash for a future TOTP code
-		futureTime := time.Now().Add(time.Duration(i*30) * time.Second)
-		codeHash := fmt.Sprintf("offline_%d_%s_%s",
-			futureTime.Unix(), userID.String(), machineID.String())
+	log.Printf("Generating %d offline codes for 72 hours", codeCount)
 
-		finalHash := database.HashPassword(codeHash)
-		validUntil := futureTime.Add(72 * time.Hour) // Valid for 72 hours
+	codes := make([]OfflineCode, 0, codeCount)
+	currentTime := time.Now()
 
-		// Store in database
-		_, err := database.DB.Exec(`
-			INSERT INTO offline_otp_cache (id, user_id, machine_id, otp_hash, valid_until, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6)
-		`, uuid.New(), userID, machineID, finalHash, validUntil, time.Now())
+	for i := 0; i < codeCount; i++ {
+		// Calculate future time step
+		futureTime := currentTime.Add(time.Duration(i*totpPeriod) * time.Second)
+		timeStep := futureTime.Unix() / int64(totpPeriod)
+
+		// Generate TOTP code for this time step
+		otpCode, err := totp.GenerateCodeCustom(*method.SecretEncrypted, futureTime, totp.ValidateOpts{
+			Period: totpPeriod,
+			Digits: 6,
+		})
+		if err != nil {
+			log.Printf("Failed to generate TOTP code at index %d: %v", i, err)
+			continue
+		}
+
+		// Hash the OTP code for secure storage
+		// Use SHA256 hash of the code
+		codeHash := database.HashPassword(otpCode)
+
+		// Valid until the end of cache duration
+		validUntil := currentTime.Add(cacheDurationHours * time.Hour)
+
+		// Store in database with time_step and code_index
+		codeIndex := i
+		_, err = database.DB.Exec(`
+			INSERT INTO offline_otp_cache (
+				id, user_id, machine_id, otp_hash, valid_until, time_step, code_index, created_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		`, uuid.New(), userID, machineID, codeHash, validUntil, timeStep, codeIndex, currentTime)
 
 		if err != nil {
-			return nil, err
+			log.Printf("Failed to store offline code at index %d: %v", i, err)
+			return nil, fmt.Errorf("failed to store offline code: %v", err)
 		}
 
 		codes = append(codes, OfflineCode{
-			CodeHash:   finalHash,
+			CodeHash:   codeHash,
 			ValidUntil: validUntil,
 		})
 	}
 
+	log.Printf("Successfully generated and stored %d offline codes", len(codes))
 	return codes, nil
+}
+
+// ValidateOfflineOTP validates an OTP code against cached offline codes
+func (as *AuthService) ValidateOfflineOTP(req OTPValidationRequest) (*OTPValidationResponse, error) {
+	log.Printf("ValidateOfflineOTP called for username='%s', domain='%s', machine='%s'", req.Username, req.Domain, req.MachineGUID)
+
+	// Get user
+	var user models.User
+	var err error
+
+	if req.Domain == "" {
+		err = database.DB.Get(&user, `
+			SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND (domain IS NULL OR domain = '')
+		`, req.Username)
+	} else {
+		err = database.DB.Get(&user, `
+			SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND LOWER(domain) = LOWER($2)
+		`, req.Username, req.Domain)
+	}
+
+	if err != nil {
+		log.Printf("User not found for offline validation: %v", err)
+		return &OTPValidationResponse{
+			Success: false,
+			Error:   "USER_NOT_FOUND",
+			Message: "User not found.",
+		}, nil
+	}
+
+	// Check if user is locked
+	if user.IsLocked() {
+		return &OTPValidationResponse{
+			Success: false,
+			Error:   "ACCOUNT_LOCKED",
+			Message: "Account temporarily locked.",
+		}, nil
+	}
+
+	// Get machine
+	var machine models.Machine
+	err = database.DB.Get(&machine, `SELECT * FROM machines WHERE machine_guid = $1`, req.MachineGUID)
+	if err != nil {
+		return &OTPValidationResponse{
+			Success: false,
+			Error:   "MACHINE_NOT_FOUND",
+			Message: "Machine not registered.",
+		}, nil
+	}
+
+	// Hash the entered OTP code
+	enteredCodeHash := database.HashPassword(req.OTPCode)
+
+	// Find matching cached code
+	var cachedCode models.OfflineOTPCache
+	err = database.DB.Get(&cachedCode, `
+		SELECT * FROM offline_otp_cache
+		WHERE user_id = $1 AND machine_id = $2 AND otp_hash = $3
+		  AND valid_until > NOW() AND used_at IS NULL
+		LIMIT 1
+	`, user.ID, machine.ID, enteredCodeHash)
+
+	if err != nil {
+		log.Printf("No matching offline code found: %v", err)
+
+		// Log failed offline attempt
+		_ = as.logAuthAttempt(user.ID, machine.ID, "offline_otp",
+			models.MethodTypeTOTP, false, req.IPAddress, req.UserAgent, req.SessionID, "no_matching_code")
+
+		return &OTPValidationResponse{
+			Success: false,
+			Error:   "INVALID_OTP",
+			Message: "Invalid OTP code or code already used.",
+		}, nil
+	}
+
+	// Mark code as used
+	now := time.Now()
+	_, err = database.DB.Exec(`
+		UPDATE offline_otp_cache SET used_at = $1 WHERE id = $2
+	`, now, cachedCode.ID)
+
+	if err != nil {
+		log.Printf("Failed to mark offline code as used: %v", err)
+		return nil, fmt.Errorf("failed to mark code as used: %v", err)
+	}
+
+	// Log successful offline authentication
+	_ = as.logAuthAttempt(user.ID, machine.ID, "offline_otp",
+		models.MethodTypeTOTP, true, req.IPAddress, req.UserAgent, req.SessionID, "")
+
+	log.Printf("Offline OTP validation successful for user %s", user.Username)
+
+	return &OTPValidationResponse{
+		Success: true,
+		Message: "Offline authentication successful",
+		UserID:  user.ID.String(),
+	}, nil
 }
 
 // SeamlessYubiKeyAuth validates client-generated YubiKey OATH codes for seamless authentication
@@ -1104,6 +1260,7 @@ type TOTPSetupResponse struct {
 	BackupCodes []string  `json:"backup_codes,omitempty"`
 	ExpiresAt   time.Time `json:"expires_at,omitempty"`
 	MethodID    string    `json:"method_id,omitempty"`
+	TouchPolicy *string   `json:"touch_policy,omitempty"` // NEVER, CACHED, ALWAYS
 }
 
 type YubiKeyOTPSetupResponse struct {

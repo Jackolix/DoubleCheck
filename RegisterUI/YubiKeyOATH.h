@@ -45,12 +45,12 @@ namespace YubiKeyOATH {
     struct OATHCredential {
         std::string name;
         std::vector<BYTE> secret;
-        BYTE type;          // OATH_TYPE_HOTP or OATH_TYPE_TOTP  
+        BYTE type;          // OATH_TYPE_HOTP or OATH_TYPE_TOTP
         BYTE algorithm;     // OATH_ALG_SHA1 or OATH_ALG_SHA256
         BYTE digits;        // 6 or 8
         DWORD period;       // For TOTP (usually 30)
         DWORD counter;      // For HOTP
-        bool touch_required;
+        std::string touch_policy; // "NEVER", "CACHED", or "ALWAYS"
     };
 
     // YubiKey OTP Configuration (different from OATH)

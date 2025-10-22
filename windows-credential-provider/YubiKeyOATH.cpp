@@ -444,7 +444,7 @@ bool YubiKeyInterface::PutCredential(const OATHCredential& credential) {
     credDebug << "  Algorithm: 0x" << std::hex << std::uppercase << (int)credential.algorithm << "\n";
     credDebug << "  Digits: " << (int)credential.digits << "\n";
     credDebug << "  Counter: " << credential.counter << "\n";
-    credDebug << "  Touch required: " << (credential.touch_required ? "true" : "false") << "\n";
+    credDebug << "  Touch policy: " << credential.touch_policy << "\n";
     credDebug << "  Secret length: " << credential.secret.size() << " bytes\n";
     credDebug << "  Secret (hex): ";
     for (size_t i = 0; i < credential.secret.size(); i++) { // Show ALL bytes
@@ -551,12 +551,34 @@ std::vector<BYTE> YubiKeyInterface::BuildPutAPDU(const OATHCredential& cred) {
     
     // Key data
     data.insert(data.end(), cred.secret.begin(), cred.secret.end());
-    
-    // Properties TLV (0x78) - optional properties
-    if (cred.touch_required) {
-        data.push_back(0x78);
-        data.push_back(0x01); // Length is 1 byte 
-        data.push_back(0x02); // "Require touch" property
+
+    // Properties TLV (0x78) - touch policy configuration
+    // Touch policy byte values:
+    // 0x00 = NEVER (no touch required) - seamless authentication
+    // 0x02 = CACHED (touch cached for 15 seconds) - balanced security/UX
+    // 0x03 = ALWAYS (touch required every time) - maximum security
+    BYTE touchPolicyByte = 0x00; // Default: NEVER (no touch)
+
+    if (cred.touch_policy == "CACHED") {
+        touchPolicyByte = 0x02; // Touch cached for 15 seconds
+    } else if (cred.touch_policy == "ALWAYS") {
+        touchPolicyByte = 0x03; // Touch required every time
+    }
+    // else NEVER or empty = 0x00 (no touch required)
+
+    if (touchPolicyByte > 0x00) {
+        data.push_back(0x78); // Properties TLV tag
+        data.push_back(0x01); // Length is 1 byte
+        data.push_back(touchPolicyByte); // Touch policy value
+
+        // Log touch policy
+        std::ostringstream touchLog;
+        touchLog << "[YubiKey-OATH] Configuring touch policy: " << cred.touch_policy
+                 << " (byte value: 0x" << std::hex << std::uppercase << std::setfill('0')
+                 << std::setw(2) << (int)touchPolicyByte << ")";
+        OutputDebugStringA(touchLog.str().c_str());
+    } else {
+        OutputDebugStringA("[YubiKey-OATH] Touch policy: NEVER (seamless, no touch required)");
     }
     
     // For HOTP, add initial counter TLV (0x7A)

@@ -10,6 +10,7 @@
 #include <vector>
 #include "SecretStorage.h"
 #include "NetworkService.h"
+#include "OfflineCacheManager.h"
 
 enum class AuthenticationResult
 {
@@ -130,6 +131,7 @@ private:
     // Instance variables
     std::unique_ptr<SecretStorage> _secretStorage;
     std::unique_ptr<NetworkService> _networkService;
+    std::unique_ptr<OfflineCacheManager> _offlineCacheManager;
     std::string _lastError;
     std::string _lastAuthError;
     

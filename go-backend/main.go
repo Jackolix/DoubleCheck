@@ -98,6 +98,7 @@ func main() {
 	api.HandleFunc("/auth/user/setup-yubikey-otp", handleSetupYubiKeyOTP(authService)).Methods("POST")
 	api.HandleFunc("/auth/user/verify-totp-setup", handleVerifyTOTPSetup(authService)).Methods("POST")
 	api.HandleFunc("/auth/validate-otp", handleValidateOTP(authService)).Methods("POST")
+	api.HandleFunc("/auth/validate-offline", handleValidateOfflineOTP(authService)).Methods("POST")
 	api.HandleFunc("/auth/seamless-yubikey", handleSeamlessYubiKeyAuth(authService)).Methods("POST")
 
 	// 2FA Management endpoints (admin)
@@ -475,9 +476,10 @@ func handleSetupTOTP(authService *services.AuthService) http.HandlerFunc {
 		log.Printf("handleSetupTOTP: Machine context retrieved: %s", machine.MachineGUID)
 
 		var req struct {
-			Username   string `json:"username"`
-			Domain     string `json:"domain"`
-			DeviceName string `json:"device_name"`
+			Username    string  `json:"username"`
+			Domain      string  `json:"domain"`
+			DeviceName  string  `json:"device_name"`
+			TouchPolicy *string `json:"touch_policy"` // Optional: NEVER, CACHED, ALWAYS
 		}
 
 		log.Printf("handleSetupTOTP: About to decode JSON request body")
@@ -486,8 +488,9 @@ func handleSetupTOTP(authService *services.AuthService) http.HandlerFunc {
 			http.Error(w, "Invalid JSON", http.StatusBadRequest)
 			return
 		}
-		
-		log.Printf("handleSetupTOTP: JSON decoded successfully: username='%s', domain='%s', device_name='%s'", req.Username, req.Domain, req.DeviceName)
+
+		log.Printf("handleSetupTOTP: JSON decoded successfully: username='%s', domain='%s', device_name='%s', touch_policy='%v'",
+			req.Username, req.Domain, req.DeviceName, req.TouchPolicy)
 
 		if req.Domain != "" {
 			log.Printf("TOTP setup request for %s@%s with device %s from machine %s", req.Username, req.Domain, req.DeviceName, machine.MachineGUID)
@@ -495,7 +498,7 @@ func handleSetupTOTP(authService *services.AuthService) http.HandlerFunc {
 			log.Printf("TOTP setup request for %s with device %s from machine %s", req.Username, req.DeviceName, machine.MachineGUID)
 		}
 
-		response, err := authService.SetupTOTP(req.Username, req.Domain, req.DeviceName)
+		response, err := authService.SetupTOTP(req.Username, req.Domain, req.DeviceName, req.TouchPolicy)
 		if err != nil {
 			log.Printf("Error setting up TOTP: %v", err)
 			http.Error(w, "Internal server error", http.StatusInternalServerError)
@@ -519,11 +522,12 @@ func handleSetupYubiKeyOATH(authService *services.AuthService) http.HandlerFunc 
 		log.Printf("handleSetupYubiKeyOATH: Machine context retrieved: %s", machine.MachineGUID)
 
 		var req struct {
-			Username   string `json:"username"`
-			Domain     string `json:"domain"`
-			DeviceName string `json:"device_name"`
-			Slot       int    `json:"slot,omitempty"`      // YubiKey OATH slot (1 or 2)
-			OathType   string `json:"oath_type,omitempty"` // "hotp" or "totp"
+			Username    string  `json:"username"`
+			Domain      string  `json:"domain"`
+			DeviceName  string  `json:"device_name"`
+			Slot        int     `json:"slot,omitempty"`        // YubiKey OATH slot (1 or 2)
+			OathType    string  `json:"oath_type,omitempty"`   // "hotp" or "totp"
+			TouchPolicy *string `json:"touch_policy,omitempty"` // NEVER, CACHED, ALWAYS
 		}
 
 		log.Printf("handleSetupYubiKeyOATH: About to decode JSON request body")
@@ -532,33 +536,34 @@ func handleSetupYubiKeyOATH(authService *services.AuthService) http.HandlerFunc 
 			http.Error(w, "Invalid JSON", http.StatusBadRequest)
 			return
 		}
-		
+
 		// If no slot specified, default to slot 1
 		if req.Slot == 0 {
 			req.Slot = 1
 		}
-		
+
 		// If no oath type specified, default to HOTP for backward compatibility
 		if req.OathType == "" {
 			req.OathType = "hotp"
 		}
-		
+
 		// Validate slot number (YubiKey supports slots 1-64, but commonly 1-2)
 		if req.Slot < 1 || req.Slot > 64 {
 			http.Error(w, "Invalid slot number. Must be between 1 and 64", http.StatusBadRequest)
 			return
 		}
-		
+
 		// Validate oath type
 		if req.OathType != "hotp" && req.OathType != "totp" {
 			http.Error(w, "Invalid oath_type. Must be 'hotp' or 'totp'", http.StatusBadRequest)
 			return
 		}
-		
+
 		// Include slot in device name for identification
 		deviceName := fmt.Sprintf("%s (Slot %d)", req.DeviceName, req.Slot)
-		
-		log.Printf("handleSetupYubiKeyOATH: JSON decoded successfully: username='%s', domain='%s', device_name='%s', slot=%d, oath_type='%s'", req.Username, req.Domain, req.DeviceName, req.Slot, req.OathType)
+
+		log.Printf("handleSetupYubiKeyOATH: JSON decoded successfully: username='%s', domain='%s', device_name='%s', slot=%d, oath_type='%s', touch_policy='%v'",
+			req.Username, req.Domain, req.DeviceName, req.Slot, req.OathType, req.TouchPolicy)
 
 		if req.Domain != "" {
 			log.Printf("YubiKey OATH setup request for %s@%s with device %s slot %d (%s) from machine %s", req.Username, req.Domain, req.DeviceName, req.Slot, req.OathType, machine.MachineGUID)
@@ -569,11 +574,11 @@ func handleSetupYubiKeyOATH(authService *services.AuthService) http.HandlerFunc 
 		// Call appropriate setup method based on oath_type
 		var response *services.TOTPSetupResponse
 		var err error
-		
+
 		if req.OathType == "totp" {
-			response, err = authService.SetupYubiKeyTOTP(req.Username, req.Domain, deviceName)
+			response, err = authService.SetupYubiKeyTOTP(req.Username, req.Domain, deviceName, req.TouchPolicy)
 		} else {
-			response, err = authService.SetupYubiKeyHOTP(req.Username, req.Domain, deviceName)
+			response, err = authService.SetupYubiKeyHOTP(req.Username, req.Domain, deviceName, req.TouchPolicy)
 		}
 		if err != nil {
 			log.Printf("Error setting up YubiKey OATH: %v", err)
@@ -736,6 +741,46 @@ func handleValidateOTP(authService *services.AuthService) http.HandlerFunc {
 	}
 }
 
+func handleValidateOfflineOTP(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		machine := r.Context().Value("machine").(*models.Machine)
+
+		var req services.OTPValidationRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid JSON", http.StatusBadRequest)
+			return
+		}
+
+		// Set machine GUID and IP address
+		req.MachineGUID = machine.MachineGUID
+		ipAddress := getClientIP(r)
+		req.IPAddress = &ipAddress
+		userAgent := r.Header.Get("User-Agent")
+		req.UserAgent = &userAgent
+
+		log.Printf("Offline OTP validation for %s@%s from machine %s",
+			req.Username, req.Domain, req.MachineGUID)
+
+		response, err := authService.ValidateOfflineOTP(req)
+		if err != nil {
+			log.Printf("Error validating offline OTP: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		if !response.Success {
+			if response.Error == "ACCOUNT_LOCKED" {
+				w.WriteHeader(http.StatusTooManyRequests)
+			} else {
+				w.WriteHeader(http.StatusUnauthorized)
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
 func handleSeamlessYubiKeyAuth(authService *services.AuthService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		machine := r.Context().Value("machine").(*models.Machine)
@@ -840,7 +885,7 @@ func handleLegacyTOTPRegister(authService *services.AuthService) http.HandlerFun
 			return
 		}
 
-		response, err := authService.SetupTOTP(req.Username, req.Domain, "Legacy Device")
+		response, err := authService.SetupTOTP(req.Username, req.Domain, "Legacy Device", nil)
 		if err != nil {
 			http.Error(w, "Internal server error", http.StatusInternalServerError)
 			return

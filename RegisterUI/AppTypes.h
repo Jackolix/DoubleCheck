@@ -32,4 +32,5 @@ struct AppState {
     // YubiKey specific
     std::string deviceName = "YubiKey";
     bool yubiKeyConnected = false;
+    std::string touchPolicy = "CACHED"; // Default to CACHED (balanced security/usability)
 };

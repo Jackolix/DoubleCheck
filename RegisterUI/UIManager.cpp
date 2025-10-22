@@ -934,7 +934,7 @@ void UIManager::RenderYubiKeySetupScreen()
         // Step 2: Configuration Card
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.12f, 0.12f, 0.12f, 1.0f));
-        ImGui::BeginChild("ConfigCard", ImVec2(760, 170), true, ImGuiWindowFlags_NoScrollbar);
+        ImGui::BeginChild("ConfigCard", ImVec2(760, 230), true, ImGuiWindowFlags_NoScrollbar);
 
         // Step header
         const char* gearIcon = u8"\U00002699"; // ⚙
@@ -962,6 +962,44 @@ void UIManager::RenderYubiKeySetupScreen()
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 90);
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.6f, 0.6f, 1.0f));
         ImGui::Text("(Optional: helps you identify this YubiKey)");
+        ImGui::PopStyleColor();
+
+        ImGui::Spacing();
+
+        // Touch policy dropdown
+        ImGui::Text("  Touch Policy:");
+        ImGui::SameLine(ImGui::GetCursorPosX() + 80);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+        ImGui::SetNextItemWidth(400);
+
+        const char* touchPolicies[] = { "Seamless (No Touch)", "Balanced (15s Cache)", "Secure (Always Touch)" };
+        static int currentTouchPolicy = 1; // Default to CACHED (Balanced)
+
+        if (ImGui::Combo("##touchpolicy", &currentTouchPolicy, touchPolicies, IM_ARRAYSIZE(touchPolicies))) {
+            // Update m_appState based on selection
+            switch (currentTouchPolicy) {
+                case 0:
+                    m_appState.touchPolicy = "NEVER";
+                    break;
+                case 1:
+                    m_appState.touchPolicy = "CACHED";
+                    break;
+                case 2:
+                    m_appState.touchPolicy = "ALWAYS";
+                    break;
+            }
+        }
+
+        ImGui::PopStyleVar();
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 90);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.6f, 0.6f, 1.0f));
+        if (currentTouchPolicy == 0) {
+            ImGui::Text("No physical touch required (most convenient)");
+        } else if (currentTouchPolicy == 1) {
+            ImGui::Text("Touch once per 15 seconds (recommended)");
+        } else {
+            ImGui::Text("Touch required for every login (most secure)");
+        }
         ImGui::PopStyleColor();
 
         ImGui::EndChild();
@@ -1010,6 +1048,7 @@ void UIManager::RenderYubiKeySetupScreen()
                 request.device_name = m_appState.deviceName.empty() ? "YubiKey" : m_appState.deviceName;
                 request.slot = 1; // Always use slot 1
                 request.oath_type = "totp"; // Always use TOTP (time-based)
+                request.touch_policy = m_appState.touchPolicy; // Pass selected touch policy
 
                 TOTPRegistrationResponse response;
                 NetworkService& networkService = NetworkService::GetInstance();
@@ -1060,7 +1099,7 @@ void UIManager::RenderYubiKeySetupScreen()
                             credential.algorithm = YubiKeyOATH::OATH_ALG_SHA1;
                             credential.digits = 6;
                             credential.counter = 0;
-                            credential.touch_required = false;
+                            credential.touch_policy = m_appState.touchPolicy; // Use selected touch policy
 
                             FileLogger::GetInstance().LogInfo("Programming YubiKey with credential: " + credential.name, "UIManager");
 

@@ -26,8 +26,12 @@ AuthenticationService::AuthenticationService() : _serverReachable(false), _lastS
 {
     _secretStorage = std::make_unique<SecretStorage>();
     _networkService = std::make_unique<NetworkService>();
-    
-    ApplicationLogger::LogInfo(L"AuthenticationService initialized");
+    _offlineCacheManager = std::make_unique<OfflineCacheManager>();
+
+    ApplicationLogger::LogInfo(L"AuthenticationService initialized with offline cache support");
+
+    // Cleanup expired caches on startup
+    _offlineCacheManager->CleanupExpiredCaches();
 }
 
 AuthenticationService::~AuthenticationService()
@@ -202,27 +206,39 @@ bool AuthenticationService::VerifyTOTPSetup(const std::string& setupToken, const
 
 bool AuthenticationService::ValidateOfflineOTP(const std::string& username, const std::string& domain, const std::string& otpCode)
 {
-    std::vector<std::string> cachedCodes = GetOfflineCache(username, domain);
-    std::string hashedOTP = HashOTP(otpCode);
-    
-    // Check if the hashed OTP exists in our cache
-    auto it = std::find(cachedCodes.begin(), cachedCodes.end(), hashedOTP);
-    if (it != cachedCodes.end())
-    {
-        // Mark the code as used
-        MarkOfflineCodeUsed(username, domain, hashedOTP);
-        ApplicationLogger::LogInfo(L"Offline OTP validation successful");
-        return true;
+    ApplicationLogger::LogInfo(L"========== OFFLINE OTP VALIDATION START ==========");
+    ApplicationLogger::LogInfo(L"Validating offline OTP for user: " + std::wstring(username.begin(), username.end()));
+
+    // Use the OfflineCacheManager for validation
+    bool valid = _offlineCacheManager->ValidateOfflineOTP(username, otpCode);
+
+    if (valid) {
+        ApplicationLogger::LogInfo(L"========== OFFLINE OTP VALIDATION SUCCESS ==========");
+    } else {
+        ApplicationLogger::LogWarning(L"========== OFFLINE OTP VALIDATION FAILED ==========");
     }
-    
-    ApplicationLogger::LogWarning(L"Offline OTP validation failed");
-    return false;
+
+    return valid;
 }
 
 bool AuthenticationService::HasOfflineCache(const std::string& username, const std::string& domain)
 {
-    std::vector<std::string> cache = GetOfflineCache(username, domain);
-    return !cache.empty();
+    ApplicationLogger::LogInfo(L"Checking if offline cache exists for user: " + std::wstring(username.begin(), username.end()));
+
+    bool hasCache = _offlineCacheManager->HasValidCache(username);
+
+    if (hasCache) {
+        time_t expiresAt;
+        if (_offlineCacheManager->GetCacheExpiration(username, expiresAt)) {
+            time_t now = time(NULL);
+            time_t hoursRemaining = (expiresAt - now) / 3600;
+            ApplicationLogger::LogInfo(L"Offline cache found, valid for " + std::to_wstring(hoursRemaining) + L" more hours");
+        }
+    } else {
+        ApplicationLogger::LogDebug(L"No valid offline cache found for user");
+    }
+
+    return hasCache;
 }
 
 bool AuthenticationService::IsServerReachable()
@@ -486,10 +502,12 @@ bool AuthenticationService::ParseTOTPSetupResponse(const std::string& response, 
 
 bool AuthenticationService::ParseOTPValidationResponse(const std::string& response, AuthResponse& authResponse)
 {
+    ApplicationLogger::LogInfo(L"========== PARSING OTP VALIDATION RESPONSE ==========");
+
     try
     {
         json j = json::parse(response);
-        
+
         authResponse.success = j.value("success", false);
         authResponse.userId = j.value("user_id", "");
         authResponse.message = j.value("message", "");
@@ -497,43 +515,70 @@ bool AuthenticationService::ParseOTPValidationResponse(const std::string& respon
         authResponse.remainingAttempts = j.value("remaining_attempts", 0);
         authResponse.lockoutSeconds = j.value("lockout_in_seconds", 0);
         authResponse.cacheDurationHours = j.value("cache_duration_hours", 72);
-        
+
+        ApplicationLogger::LogInfo(L"Response success: " + std::wstring(authResponse.success ? L"TRUE" : L"FALSE"));
+        ApplicationLogger::LogInfo(L"Cache duration hours: " + std::to_wstring(authResponse.cacheDurationHours));
+
         if (j.contains("locked_until") && !j["locked_until"].is_null())
         {
             // Parse timestamp - simplified implementation
             authResponse.lockedUntil = time(nullptr) + authResponse.lockoutSeconds;
         }
-        
+
         if (j.contains("cache_offline_codes") && j["cache_offline_codes"].is_array())
         {
+            ApplicationLogger::LogInfo(L"Found cache_offline_codes array in response");
+
             for (const auto& codeObj : j["cache_offline_codes"])
             {
                 if (codeObj.contains("code_hash"))
                 {
-                    authResponse.offlineCodes.push_back(codeObj["code_hash"]);
+                    std::string codeHash = codeObj["code_hash"];
+                    authResponse.offlineCodes.push_back(codeHash);
                 }
             }
+
+            ApplicationLogger::LogInfo(L"Parsed " + std::to_wstring(authResponse.offlineCodes.size()) + L" offline code hashes from server");
         }
-        
+        else
+        {
+            ApplicationLogger::LogWarning(L"No cache_offline_codes in server response");
+        }
+
+        ApplicationLogger::LogInfo(L"========== RESPONSE PARSING COMPLETE ==========");
         return true;
     }
     catch (const json::exception& e)
     {
         _lastError = "JSON parse error: " + std::string(e.what());
+        ApplicationLogger::LogError(L"JSON parse error: " + std::wstring(e.what(), e.what() + strlen(e.what())));
         return false;
     }
 }
 
 void AuthenticationService::StoreOfflineCache(const std::vector<std::string>& codes, const std::string& username, const std::string& domain)
 {
-    json cacheData;
-    cacheData["username"] = username;
-    cacheData["domain"] = domain;
-    cacheData["codes"] = codes;
-    cacheData["timestamp"] = time(nullptr);
-    
-    _secretStorage->StoreOfflineCache(cacheData.dump());
-    ApplicationLogger::LogInfo(L"Offline cache stored successfully");
+    ApplicationLogger::LogInfo(L"========== STORING OFFLINE CACHE ==========");
+    ApplicationLogger::LogInfo(L"User: " + std::wstring(username.begin(), username.end()));
+    ApplicationLogger::LogInfo(L"Code count: " + std::to_wstring(codes.size()));
+
+    if (codes.empty()) {
+        ApplicationLogger::LogWarning(L"No codes to cache (server may not have sent offline codes)");
+        return;
+    }
+
+    // Calculate expiration time (72 hours from now)
+    time_t expiresAt = time(NULL) + (72 * 3600);
+
+    // Use OfflineCacheManager to store codes
+    bool success = _offlineCacheManager->CacheOfflineCodes(username, codes, expiresAt);
+
+    if (success) {
+        ApplicationLogger::LogInfo(L"========== OFFLINE CACHE STORED SUCCESSFULLY ==========");
+        ApplicationLogger::LogInfo(L"Cache expires in 72 hours");
+    } else {
+        ApplicationLogger::LogError(L"========== FAILED TO STORE OFFLINE CACHE ==========");
+    }
 }
 
 std::vector<std::string> AuthenticationService::GetOfflineCache(const std::string& username, const std::string& domain)

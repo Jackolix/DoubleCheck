@@ -327,7 +327,8 @@ std::string NetworkService::CreateJsonFromYubiKeyOATHRequest(const YubiKeyOATHRe
          << "\"domain\":\"" << EscapeJsonString(request.domain) << "\","
          << "\"device_name\":\"" << EscapeJsonString(request.device_name) << "\","
          << "\"slot\":" << request.slot << ","
-         << "\"oath_type\":\"" << EscapeJsonString(request.oath_type) << "\""
+         << "\"oath_type\":\"" << EscapeJsonString(request.oath_type) << "\","
+         << "\"touch_policy\":\"" << EscapeJsonString(request.touch_policy) << "\""
          << "}";
     return json.str();
 }

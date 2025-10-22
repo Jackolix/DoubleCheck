@@ -17,9 +17,19 @@
 #include "CredentialUIManager.h"
 #include "CredentialUtilityManager.h"
 #include "YubiKeyOATH.h"
+#include "OfflineCacheManager.h"
 #include "resource.h"
 #include <string>
 #include "dll.h"
+
+// Helper function to convert wstring to string
+static std::string WideStringToString(const std::wstring& wstr) {
+    if (wstr.empty()) return std::string();
+    int size = WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), (int)wstr.length(), nullptr, 0, nullptr, nullptr);
+    std::string result(size, 0);
+    WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), (int)wstr.length(), &result[0], size, nullptr, nullptr);
+    return result;
+}
 
 CustomCredential::CustomCredential() :
     _cRef(1),
@@ -767,7 +777,31 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
         authRequest.username = username;
         authRequest.domain = domain;
 
-        // Make network request
+        // OFFLINE-FIRST OPTIMIZATION: Check if offline cache exists before attempting network
+        // This prevents UI hangs when backend is down
+        OfflineCacheManager offlineCache;
+        std::string usernameStr = WideStringToString(username);
+        std::string domainStr = WideStringToString(domain);
+        std::string otpCodeStr = WideStringToString(pwzOtpCode);
+
+        bool hasOfflineCache = offlineCache.HasValidCache(usernameStr);
+
+        if (hasOfflineCache) {
+            OutputDebugStringW(L"[2FA-DEBUG] Offline cache detected - trying offline validation first\n");
+            ApplicationLogger::GetInstance().LogInfo(L"Offline cache available, attempting offline validation", L"CustomCredential");
+
+            if (offlineCache.ValidateOfflineOTP(usernameStr, otpCodeStr)) {
+                CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Offline OTP validation successful");
+                ApplicationLogger::GetInstance().LogInfo(L"Offline OTP validation successful", L"CustomCredential");
+                OutputDebugStringW(L"[2FA-DEBUG] Offline OTP validation successful\n");
+                return TRUE;
+            }
+
+            OutputDebugStringW(L"[2FA-DEBUG] Offline validation failed, attempting network validation\n");
+            ApplicationLogger::GetInstance().LogWarning(L"Offline validation failed, trying network", L"CustomCredential");
+        }
+
+        // Make network request (with reduced 3-second timeout)
         AuthResponse authResponse;
         if (NetworkService::GetInstance().ValidateOTP(authRequest, authResponse)) {
             if (authResponse.success) {

@@ -71,6 +71,7 @@ type TwoFAMethod struct {
 	YubikeySessionCounter *int64    `json:"-" db:"yubikey_session_counter"` // Session counter for YubiKey OTP
 	YubikeySlot          *int       `json:"yubikey_slot,omitempty" db:"yubikey_slot"` // YubiKey slot (1 or 2)
 	YubikeyMethodType    *string    `json:"yubikey_method_type,omitempty" db:"yubikey_method_type"` // "otp" or "oath"
+	TouchPolicy          *string    `json:"touch_policy,omitempty" db:"touch_policy"` // Touch policy: NEVER, CACHED, ALWAYS
 	CreatedAt            time.Time  `json:"created_at" db:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at" db:"updated_at"`
 }
@@ -124,6 +125,8 @@ type OfflineOTPCache struct {
 	MachineID  uuid.UUID  `json:"machine_id" db:"machine_id"`
 	OTPHash    string     `json:"otp_hash" db:"otp_hash"`
 	ValidUntil time.Time  `json:"valid_until" db:"valid_until"`
+	TimeStep   *int64     `json:"time_step,omitempty" db:"time_step"` // TOTP time step for this code
+	CodeIndex  *int       `json:"code_index,omitempty" db:"code_index"` // Sequential index in cache
 	UsedAt     *time.Time `json:"used_at" db:"used_at"`
 	CreatedAt  time.Time  `json:"created_at" db:"created_at"`
 }
@@ -209,6 +212,13 @@ const (
 	MethodTypeYubiKeyHOTP    = "yubikey_hotp"      // YubiKey counter-based OATH
 	MethodTypeYubiKeyOTP     = "yubikey_otp"       // YubiKey OTP (button press, AES validation)
 	MethodTypeBackupCode     = "backup_code"
+)
+
+// TouchPolicy constants
+const (
+	TouchPolicyNever  = "NEVER"   // No touch required (seamless)
+	TouchPolicyCached = "CACHED"  // Touch cached for 15 seconds
+	TouchPolicyAlways = "ALWAYS"  // Touch required every time
 )
 
 // AdminRole constants

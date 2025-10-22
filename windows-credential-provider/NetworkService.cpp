@@ -58,8 +58,18 @@ bool NetworkService::Initialize() {
         return false;
     }
 
-    // Set timeouts
-    WinHttpSetTimeouts(hSession_, 30000, 30000, timeoutMs_, timeoutMs_);
+    // Set aggressive timeouts for credential provider (avoid UI hangs)
+    // Format: WinHttpSetTimeouts(session, resolve, connect, send, receive)
+    // - DNS resolution: 2 seconds (fast DNS or fail fast)
+    // - Connection: 3 seconds (quick connection or give up)
+    // - Send/Receive: use configured timeout (default 5 seconds)
+    DWORD quickTimeout = 3000; // 3 seconds for connection attempts
+    WinHttpSetTimeouts(hSession_, 2000, quickTimeout, timeoutMs_, timeoutMs_);
+
+    ApplicationLogger::GetInstance().LogInfo(
+        L"Network timeouts set: DNS=2s, Connect=3s, Send/Receive=" + std::to_wstring(timeoutMs_) + L"ms",
+        L"NetworkService"
+    );
 
     // Read server configuration - ensure ConfigService is initialized first
     ConfigService& configService = ConfigService::GetInstance();
