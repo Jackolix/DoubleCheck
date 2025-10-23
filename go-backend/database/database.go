@@ -50,16 +50,16 @@ func InitDatabase() error {
 	}
 
 	log.Println("Database connection established successfully")
-	
-	// Run migrations if needed
-	log.Println("Starting database migrations...")
-	if err := runMigrations(); err != nil {
-		log.Printf("ERROR: Migration failed: %v", err)
-		// Don't fail startup for migration errors, just log them
+
+	// Ensure all tables exist
+	log.Println("Ensuring database schema exists...")
+	if err := ensureAllTablesExist(); err != nil {
+		log.Printf("ERROR: Failed to ensure database schema: %v", err)
+		// Don't fail startup for schema errors, just log them
 	} else {
-		log.Println("Database migrations completed successfully")
+		log.Println("Database schema verified successfully")
 	}
-	
+
 	return nil
 }
 
@@ -240,127 +240,6 @@ func CleanupExpiredData() error {
 	return nil
 }
 
-// runMigrations checks if migrations need to be run and executes them
-func runMigrations() error {
-	// Check and create all required tables
-	if err := ensureAllTablesExist(); err != nil {
-		return fmt.Errorf("failed to ensure all tables exist: %v", err)
-	}
-	
-	// Update existing tables with any missing columns
-	if err := updateExistingTables(); err != nil {
-		log.Printf("Warning: failed to update existing tables: %v", err)
-	}
-	
-	// Check if the old columns still exist (existing migration)
-	var columnExists bool
-	err := DB.Get(&columnExists, `
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns 
-			WHERE table_name = 'users' 
-			AND column_name = 'max_failed_attempts'
-			AND table_schema = 'public'
-		)
-	`)
-	
-	if err != nil {
-		return fmt.Errorf("failed to check for old columns: %v", err)
-	}
-	
-	if !columnExists {
-		// Check if AD sync tables exist
-		var adSyncConfigExists bool
-		err = DB.Get(&adSyncConfigExists, `
-			SELECT EXISTS (
-				SELECT 1 FROM information_schema.tables 
-				WHERE table_name = 'ad_sync_config'
-				AND table_schema = 'public'
-			)
-		`)
-		
-		if err != nil {
-			return fmt.Errorf("failed to check for ad_sync_config table: %v", err)
-		}
-		
-		if !adSyncConfigExists {
-			log.Println("Creating missing AD sync tables...")
-			if err := createADSyncTables(); err != nil {
-				return fmt.Errorf("failed to create AD sync tables: %v", err)
-			}
-			log.Println("AD sync tables created successfully")
-		}
-		
-		// Check if config templates table exists
-		var configTemplatesExists bool
-		err = DB.Get(&configTemplatesExists, `
-			SELECT EXISTS (
-				SELECT 1 FROM information_schema.tables 
-				WHERE table_name = 'config_templates'
-				AND table_schema = 'public'
-			)
-		`)
-		
-		if err != nil {
-			return fmt.Errorf("failed to check for config_templates table: %v", err)
-		}
-		
-		if !configTemplatesExists {
-			log.Println("Creating missing config and token tables...")
-			if err := createConfigTables(); err != nil {
-				return fmt.Errorf("failed to create config tables: %v", err)
-			}
-			log.Println("Config and token tables created successfully")
-		}
-		
-		log.Println("Database schema is already up to date")
-		return nil
-	}
-	
-	log.Println("Running database migration to remove user security fields...")
-	
-	// Run each migration step individually to handle errors better
-	
-	// Step 1: Make domain column nullable
-	_, err = DB.Exec("ALTER TABLE users ALTER COLUMN domain DROP NOT NULL")
-	if err != nil {
-		log.Printf("Note: domain column may already be nullable: %v", err)
-	}
-	
-	// Step 2: Remove old unique constraint
-	_, err = DB.Exec("ALTER TABLE users DROP CONSTRAINT IF EXISTS users_username_domain_key")
-	if err != nil {
-		log.Printf("Note: old constraint may not exist: %v", err)
-	}
-	
-	// Step 3: Remove security fields
-	_, err = DB.Exec("ALTER TABLE users DROP COLUMN IF EXISTS max_failed_attempts")
-	if err != nil {
-		log.Printf("Warning: failed to drop max_failed_attempts column: %v", err)
-	}
-	
-	_, err = DB.Exec("ALTER TABLE users DROP COLUMN IF EXISTS lockout_duration_minutes")
-	if err != nil {
-		log.Printf("Warning: failed to drop lockout_duration_minutes column: %v", err)
-	}
-	
-	// Step 4: Update empty domains to NULL
-	_, err = DB.Exec("UPDATE users SET domain = NULL WHERE domain = ''")
-	if err != nil {
-		log.Printf("Warning: failed to update empty domains: %v", err)
-	}
-	
-	// Step 5: Create partial unique index (handles null domains properly)
-	_, err = DB.Exec(`
-		CREATE UNIQUE INDEX IF NOT EXISTS users_username_domain_unique_idx 
-		ON users (username, domain)
-	`)
-	if err != nil {
-		log.Printf("Note: unique index creation failed (may already exist): %v", err)
-	}
-	
-	log.Println("Database migration completed successfully")
-	return nil
-}
 
 // createInitialSchema creates all the database tables and indexes
 func createInitialSchema() error {
@@ -372,11 +251,28 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 -- Organizations table
 CREATE TABLE IF NOT EXISTS organizations (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    name VARCHAR(255) UNIQUE NOT NULL,
-    domain VARCHAR(255),
+    name VARCHAR(255) NOT NULL,
+    domain VARCHAR(255) UNIQUE,
+    settings JSONB DEFAULT '{}',
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Machines table
+CREATE TABLE IF NOT EXISTS machines (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    organization_id UUID REFERENCES organizations(id),
+    machine_guid VARCHAR(255) UNIQUE NOT NULL,
+    hostname VARCHAR(255) NOT NULL,
+    ip_address INET,
+    os_version VARCHAR(100),
+    credential_provider_version VARCHAR(50),
+    client_secret_hash VARCHAR(255),
+    secret_expires_at TIMESTAMP,
+    last_seen TIMESTAMP,
     is_enabled BOOLEAN DEFAULT true,
-    max_users INTEGER,
-    max_machines INTEGER,
+    registration_method VARCHAR(50) DEFAULT 'automatic',
+    settings JSONB DEFAULT '{}',
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()
 );
@@ -384,7 +280,7 @@ CREATE TABLE IF NOT EXISTS organizations (
 -- Users table
 CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    organization_id UUID REFERENCES organizations(id) ON DELETE SET NULL,
+    organization_id UUID REFERENCES organizations(id),
     username VARCHAR(255) NOT NULL,
     domain VARCHAR(255),
     display_name VARCHAR(255),
@@ -397,7 +293,114 @@ CREATE TABLE IF NOT EXISTS users (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
--- Admin Users table
+-- 2FA Methods table
+CREATE TABLE IF NOT EXISTS user_2fa_methods (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    method_type VARCHAR(50) NOT NULL,
+    name VARCHAR(255),
+    secret_encrypted TEXT,
+    yubikey_public_id VARCHAR(255),
+    backup_codes_encrypted TEXT,
+    is_primary BOOLEAN DEFAULT false,
+    is_enabled BOOLEAN DEFAULT true,
+    last_used TIMESTAMP,
+    hotp_counter BIGINT DEFAULT NULL,
+    touch_policy VARCHAR(10) DEFAULT 'CACHED',
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Deploy tokens table
+CREATE TABLE IF NOT EXISTS deploy_tokens (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    token_hash VARCHAR(255) UNIQUE NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    max_uses INTEGER,
+    used_count INTEGER DEFAULT 0,
+    expires_at TIMESTAMP,
+    is_enabled BOOLEAN DEFAULT true,
+    created_by VARCHAR(255),
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Manual tokens table
+CREATE TABLE IF NOT EXISTS manual_tokens (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    token_hash VARCHAR(255) UNIQUE NOT NULL,
+    machine_guid VARCHAR(255) NOT NULL,
+    expires_at TIMESTAMP,
+    is_used BOOLEAN DEFAULT false,
+    used_at TIMESTAMP,
+    created_by VARCHAR(255),
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Authentication attempts table
+CREATE TABLE IF NOT EXISTS auth_attempts (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID REFERENCES users(id),
+    machine_id UUID REFERENCES machines(id),
+    username VARCHAR(255),
+    domain VARCHAR(255),
+    attempt_type VARCHAR(50) NOT NULL,
+    method_used VARCHAR(50),
+    success BOOLEAN NOT NULL,
+    failure_reason VARCHAR(255),
+    ip_address INET,
+    user_agent TEXT,
+    session_id VARCHAR(255),
+    timestamp TIMESTAMP DEFAULT NOW()
+);
+
+-- Offline OTP cache table
+CREATE TABLE IF NOT EXISTS offline_otp_cache (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    machine_id UUID REFERENCES machines(id) ON DELETE CASCADE,
+    otp_hash VARCHAR(255) NOT NULL,
+    valid_until TIMESTAMP NOT NULL,
+    used_at TIMESTAMP,
+    time_step BIGINT,
+    code_index INTEGER,
+    created_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE(user_id, machine_id, time_step)
+);
+
+-- Configuration templates table
+CREATE TABLE IF NOT EXISTS config_templates (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    organization_id UUID REFERENCES organizations(id),
+    name VARCHAR(255) NOT NULL,
+    description TEXT,
+    config_json JSONB NOT NULL,
+    is_default BOOLEAN DEFAULT false,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Machine configurations table
+CREATE TABLE IF NOT EXISTS machine_configs (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    machine_id UUID REFERENCES machines(id) ON DELETE CASCADE,
+    template_id UUID REFERENCES config_templates(id),
+    config_json JSONB NOT NULL,
+    version INTEGER DEFAULT 1,
+    deployed_at TIMESTAMP,
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- System settings table
+CREATE TABLE IF NOT EXISTS system_settings (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    key VARCHAR(255) UNIQUE NOT NULL,
+    value JSONB NOT NULL,
+    description TEXT,
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Admin users table
 CREATE TABLE IF NOT EXISTS admin_users (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     username VARCHAR(255) UNIQUE NOT NULL,
@@ -410,173 +413,22 @@ CREATE TABLE IF NOT EXISTS admin_users (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
--- Admin Sessions table
+-- Admin sessions table
 CREATE TABLE IF NOT EXISTS admin_sessions (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     admin_id UUID REFERENCES admin_users(id) ON DELETE CASCADE,
-    token_hash VARCHAR(255) NOT NULL,
+    token_hash VARCHAR(255) UNIQUE NOT NULL,
     expires_at TIMESTAMP NOT NULL,
     created_at TIMESTAMP DEFAULT NOW(),
-    ip_address VARCHAR(45),
+    ip_address INET,
     user_agent TEXT
 );
 
--- Machines table
-CREATE TABLE IF NOT EXISTS machines (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    organization_id UUID REFERENCES organizations(id) ON DELETE SET NULL,
-    machine_guid VARCHAR(255) UNIQUE NOT NULL,
-    hostname VARCHAR(255) NOT NULL,
-    ip_address VARCHAR(45),
-    os_version VARCHAR(255),
-    credential_provider_version VARCHAR(255),
-    client_secret VARCHAR(255),
-    secret_expires_at TIMESTAMP,
-    is_enabled BOOLEAN DEFAULT true,
-    registration_method VARCHAR(50) DEFAULT 'automatic',
-    created_at TIMESTAMP DEFAULT NOW(),
-    updated_at TIMESTAMP DEFAULT NOW(),
-    last_seen TIMESTAMP
-);
-
--- User 2FA Methods table
-CREATE TABLE IF NOT EXISTS user_2fa_methods (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-    method_type VARCHAR(50) NOT NULL,
-    secret VARCHAR(255),
-    backup_codes TEXT[],
-    is_enabled BOOLEAN DEFAULT true,
-    created_at TIMESTAMP DEFAULT NOW(),
-    updated_at TIMESTAMP DEFAULT NOW()
-);
-
--- Auth Attempts table
-CREATE TABLE IF NOT EXISTS auth_attempts (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID REFERENCES users(id) ON DELETE SET NULL,
-    machine_id UUID REFERENCES machines(id) ON DELETE SET NULL,
-    username VARCHAR(255) NOT NULL,
-    domain VARCHAR(255),
-    success BOOLEAN NOT NULL,
-    failure_reason VARCHAR(255),
-    otp_code VARCHAR(10),
-    ip_address VARCHAR(45),
-    user_agent TEXT,
-    timestamp TIMESTAMP DEFAULT NOW()
-);
-
--- Offline OTP Cache table
-CREATE TABLE IF NOT EXISTS offline_otp_cache (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-    otp_code VARCHAR(10) NOT NULL,
-    used_at TIMESTAMP,
-    expires_at TIMESTAMP NOT NULL,
-    created_at TIMESTAMP DEFAULT NOW()
-);
-
--- Deployment Tokens table
-CREATE TABLE IF NOT EXISTS deployment_tokens (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    name VARCHAR(255) NOT NULL,
-    token_hash VARCHAR(255) UNIQUE NOT NULL,
-    used_count INTEGER DEFAULT 0,
-    max_uses INTEGER,
-    expires_at TIMESTAMP,
-    is_enabled BOOLEAN DEFAULT true,
-    created_by_admin_id UUID REFERENCES admin_users(id),
-    created_at TIMESTAMP DEFAULT NOW(),
-    updated_at TIMESTAMP DEFAULT NOW()
-);
-
--- Manual Registration Tokens table
-CREATE TABLE IF NOT EXISTS manual_registration_tokens (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    machine_guid VARCHAR(255) UNIQUE NOT NULL,
-    token_hash VARCHAR(255) UNIQUE NOT NULL,
-    expires_at TIMESTAMP NOT NULL,
-    is_used BOOLEAN DEFAULT false,
-    used_at TIMESTAMP,
-    created_by_admin_id UUID REFERENCES admin_users(id),
-    created_at TIMESTAMP DEFAULT NOW()
-);
-
--- Configuration Templates table
-CREATE TABLE IF NOT EXISTS config_templates (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    name VARCHAR(255) UNIQUE NOT NULL,
-    config_json TEXT NOT NULL,
-    is_default BOOLEAN DEFAULT false,
-    created_at TIMESTAMP DEFAULT NOW(),
-    updated_at TIMESTAMP DEFAULT NOW()
-);
-
--- Machine Configurations table
-CREATE TABLE IF NOT EXISTS machine_configs (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    machine_id UUID REFERENCES machines(id) ON DELETE CASCADE,
-    config_json TEXT NOT NULL,
-    version INTEGER DEFAULT 1,
-    deployed_at TIMESTAMP DEFAULT NOW(),
-    is_active BOOLEAN DEFAULT false,
-    created_at TIMESTAMP DEFAULT NOW()
-);
-
--- Deploy Tokens table (updated name)
-CREATE TABLE IF NOT EXISTS deploy_tokens (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    name VARCHAR(255) NOT NULL,
-    token_hash VARCHAR(255) UNIQUE NOT NULL,
-    used_count INTEGER DEFAULT 0,
-    max_uses INTEGER,
-    expires_at TIMESTAMP,
-    is_enabled BOOLEAN DEFAULT true,
-    created_by VARCHAR(255),
-    created_at TIMESTAMP DEFAULT NOW(),
-    updated_at TIMESTAMP DEFAULT NOW()
-);
-
--- Manual Tokens table (updated name)
-CREATE TABLE IF NOT EXISTS manual_tokens (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    machine_guid VARCHAR(255) UNIQUE NOT NULL,
-    token_hash VARCHAR(255) UNIQUE NOT NULL,
-    expires_at TIMESTAMP NOT NULL,
-    is_used BOOLEAN DEFAULT false,
-    used_at TIMESTAMP,
-    created_by VARCHAR(255),
-    created_at TIMESTAMP DEFAULT NOW()
-);
-
--- Create indexes
-CREATE INDEX IF NOT EXISTS idx_users_organization_id ON users(organization_id);
-CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
-CREATE INDEX IF NOT EXISTS idx_users_domain ON users(domain);
-CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
-CREATE INDEX IF NOT EXISTS idx_admin_sessions_admin_id ON admin_sessions(admin_id);
-CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires_at ON admin_sessions(expires_at);
-CREATE INDEX IF NOT EXISTS idx_machines_organization_id ON machines(organization_id);
-CREATE INDEX IF NOT EXISTS idx_machines_machine_guid ON machines(machine_guid);
-CREATE INDEX IF NOT EXISTS idx_machines_hostname ON machines(hostname);
-CREATE INDEX IF NOT EXISTS idx_user_2fa_methods_user_id ON user_2fa_methods(user_id);
-CREATE INDEX IF NOT EXISTS idx_auth_attempts_user_id ON auth_attempts(user_id);
-CREATE INDEX IF NOT EXISTS idx_auth_attempts_machine_id ON auth_attempts(machine_id);
-CREATE INDEX IF NOT EXISTS idx_auth_attempts_timestamp ON auth_attempts(timestamp);
-CREATE INDEX IF NOT EXISTS idx_offline_otp_cache_user_id ON offline_otp_cache(user_id);
-CREATE INDEX IF NOT EXISTS idx_offline_otp_cache_expires_at ON offline_otp_cache(expires_at);
-CREATE INDEX IF NOT EXISTS idx_deployment_tokens_token_hash ON deployment_tokens(token_hash);
-CREATE INDEX IF NOT EXISTS idx_manual_registration_tokens_token_hash ON manual_registration_tokens(token_hash);
-
--- Create unique constraint for users (username + domain combination)
-CREATE UNIQUE INDEX IF NOT EXISTS users_username_domain_unique_idx ON users (username, domain);
-
 -- AD Sync tables
--- Sync jobs tracking
 CREATE TABLE IF NOT EXISTS ad_sync_jobs (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    sync_mode VARCHAR(50) NOT NULL, -- 'ldap' or 'entra'
-    status VARCHAR(50) NOT NULL DEFAULT 'running', -- 'running', 'completed', 'failed'
+    sync_mode VARCHAR(50) NOT NULL,
+    status VARCHAR(50) NOT NULL DEFAULT 'running',
     started_at TIMESTAMP DEFAULT NOW(),
     completed_at TIMESTAMP,
     duration_seconds INTEGER,
@@ -589,7 +441,6 @@ CREATE TABLE IF NOT EXISTS ad_sync_jobs (
     created_at TIMESTAMP DEFAULT NOW()
 );
 
--- Sync configuration storage
 CREATE TABLE IF NOT EXISTS ad_sync_config (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     config_name VARCHAR(100) UNIQUE NOT NULL DEFAULT 'default',
@@ -600,18 +451,28 @@ CREATE TABLE IF NOT EXISTS ad_sync_config (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
--- AD Sync indexes
+-- Indexes for performance
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_timestamp ON auth_attempts (timestamp);
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_user_machine ON auth_attempts (user_id, machine_id);
+CREATE INDEX IF NOT EXISTS idx_machines_organization ON machines (organization_id);
+CREATE INDEX IF NOT EXISTS idx_machines_guid ON machines (machine_guid);
+CREATE INDEX IF NOT EXISTS idx_users_organization ON users (organization_id);
+CREATE INDEX IF NOT EXISTS idx_users_username_domain ON users (username, domain);
+CREATE INDEX IF NOT EXISTS idx_offline_cache_user_machine ON offline_otp_cache (user_id, machine_id);
+CREATE INDEX IF NOT EXISTS idx_offline_cache_valid_until ON offline_otp_cache (valid_until);
+CREATE INDEX IF NOT EXISTS idx_2fa_methods_user ON user_2fa_methods (user_id);
+CREATE INDEX IF NOT EXISTS idx_deploy_tokens_hash ON deploy_tokens (token_hash);
+CREATE INDEX IF NOT EXISTS idx_manual_tokens_hash ON manual_tokens (token_hash);
+CREATE INDEX IF NOT EXISTS idx_manual_tokens_machine ON manual_tokens (machine_guid);
+CREATE INDEX IF NOT EXISTS idx_admin_users_username ON admin_users (username);
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_admin_id ON admin_sessions (admin_id);
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_token_hash ON admin_sessions (token_hash);
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires_at ON admin_sessions (expires_at);
 CREATE INDEX IF NOT EXISTS idx_ad_sync_jobs_started_at ON ad_sync_jobs(started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ad_sync_jobs_status ON ad_sync_jobs(status);
 
--- System settings table
-CREATE TABLE IF NOT EXISTS system_settings (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    key VARCHAR(255) UNIQUE NOT NULL,
-    value JSONB NOT NULL,
-    description TEXT,
-    updated_at TIMESTAMP DEFAULT NOW()
-);
+-- Create unique constraint for users
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_domain_unique_idx ON users (username, domain);
 `
 
 	// Execute the schema
@@ -708,168 +569,6 @@ CREATE TABLE IF NOT EXISTS system_settings (
 	return nil
 }
 
-// createADSyncTables creates the AD sync related tables
-func createADSyncTables() error {
-	adSyncSQL := `
-	-- AD Sync tables
-	-- Sync jobs tracking
-	CREATE TABLE IF NOT EXISTS ad_sync_jobs (
-		id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-		sync_mode VARCHAR(50) NOT NULL, -- 'ldap' or 'entra'
-		status VARCHAR(50) NOT NULL DEFAULT 'running', -- 'running', 'completed', 'failed'
-		started_at TIMESTAMP DEFAULT NOW(),
-		completed_at TIMESTAMP,
-		duration_seconds INTEGER,
-		users_found INTEGER DEFAULT 0,
-		users_created INTEGER DEFAULT 0,
-		users_updated INTEGER DEFAULT 0,
-		errors_count INTEGER DEFAULT 0,
-		error_details TEXT[],
-		config_snapshot JSONB,
-		created_at TIMESTAMP DEFAULT NOW()
-	);
-
-	-- Sync configuration storage
-	CREATE TABLE IF NOT EXISTS ad_sync_config (
-		id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-		config_name VARCHAR(100) UNIQUE NOT NULL DEFAULT 'default',
-		config_data JSONB NOT NULL,
-		is_active BOOLEAN DEFAULT true,
-		created_by VARCHAR(255),
-		created_at TIMESTAMP DEFAULT NOW(),
-		updated_at TIMESTAMP DEFAULT NOW()
-	);
-
-	-- AD Sync indexes
-	CREATE INDEX IF NOT EXISTS idx_ad_sync_jobs_started_at ON ad_sync_jobs(started_at DESC);
-	CREATE INDEX IF NOT EXISTS idx_ad_sync_jobs_status ON ad_sync_jobs(status);
-	`
-
-	_, err := DB.Exec(adSyncSQL)
-	if err != nil {
-		return fmt.Errorf("failed to execute AD sync schema: %v", err)
-	}
-
-	// Insert default AD sync config
-	_, err = DB.Exec(`
-		INSERT INTO ad_sync_config (config_name, config_data, is_active) VALUES (
-			'default',
-			$1,
-			true
-		) ON CONFLICT (config_name) DO NOTHING
-	`, `{
-		"enabled": false,
-		"sync_mode": "ldap",
-		"schedule": "0 */6 * * *",
-		"ldap_server": "",
-		"ldap_port": 389,
-		"ldap_base_dn": "",
-		"ldap_bind_user": "",
-		"ldap_bind_pass": "",
-		"ldap_filter": "(&(objectClass=user)(!(objectClass=computer))(!(userAccountControl:1.2.840.113556.1.4.803:=2)))",
-		"ldap_tls_skip_verify": false,
-		"entra_tenant_id": "",
-		"entra_client_id": "",
-		"entra_client_secret": "",
-		"entra_filter": "",
-		"entra_group_id": "",
-		"entra_group_name": "",
-		"attribute_map": {
-			"username": "sAMAccountName",
-			"domain": "",
-			"display_name": "displayName",
-			"email": "mail",
-			"user_sid": "objectSid",
-			"department": "department",
-			"title": "title"
-		}
-	}`)
-	if err != nil {
-		log.Printf("Warning: failed to insert default AD sync config: %v", err)
-	}
-
-	return nil
-}
-
-// createConfigTables creates the configuration and token related tables
-func createConfigTables() error {
-	configSQL := `
-	-- Configuration Templates table
-	CREATE TABLE IF NOT EXISTS config_templates (
-		id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-		name VARCHAR(255) UNIQUE NOT NULL,
-		config_json TEXT NOT NULL,
-		is_default BOOLEAN DEFAULT false,
-		created_at TIMESTAMP DEFAULT NOW(),
-		updated_at TIMESTAMP DEFAULT NOW()
-	);
-
-	-- Machine Configurations table
-	CREATE TABLE IF NOT EXISTS machine_configs (
-		id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-		machine_id UUID REFERENCES machines(id) ON DELETE CASCADE,
-		config_json TEXT NOT NULL,
-		version INTEGER DEFAULT 1,
-		deployed_at TIMESTAMP DEFAULT NOW(),
-		is_active BOOLEAN DEFAULT false,
-		created_at TIMESTAMP DEFAULT NOW()
-	);
-
-	-- Deploy Tokens table (updated name)
-	CREATE TABLE IF NOT EXISTS deploy_tokens (
-		id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-		name VARCHAR(255) NOT NULL,
-		token_hash VARCHAR(255) UNIQUE NOT NULL,
-		used_count INTEGER DEFAULT 0,
-		max_uses INTEGER,
-		expires_at TIMESTAMP,
-		is_enabled BOOLEAN DEFAULT true,
-		created_by VARCHAR(255),
-		created_at TIMESTAMP DEFAULT NOW(),
-		updated_at TIMESTAMP DEFAULT NOW()
-	);
-
-	-- Manual Tokens table (updated name)
-	CREATE TABLE IF NOT EXISTS manual_tokens (
-		id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-		machine_guid VARCHAR(255) UNIQUE NOT NULL,
-		token_hash VARCHAR(255) UNIQUE NOT NULL,
-		expires_at TIMESTAMP NOT NULL,
-		is_used BOOLEAN DEFAULT false,
-		used_at TIMESTAMP,
-		created_by VARCHAR(255),
-		created_at TIMESTAMP DEFAULT NOW()
-	);
-	`
-
-	_, err := DB.Exec(configSQL)
-	if err != nil {
-		return fmt.Errorf("failed to execute config schema: %v", err)
-	}
-
-	// Insert default config template
-	_, err = DB.Exec(`
-		INSERT INTO config_templates (name, config_json, is_default) VALUES (
-			'default',
-			$1,
-			true
-		) ON CONFLICT (name) DO NOTHING
-	`, `{
-		"server_name": "Enterprise 2FA Server",
-		"cache_duration_hours": 24,
-		"offline_codes_count": 10,
-		"lockout_threshold": 5,
-		"lockout_duration_minutes": 30,
-		"require_2fa": true,
-		"allow_backup_codes": true,
-		"session_timeout_minutes": 60
-	}`)
-	if err != nil {
-		log.Printf("Warning: failed to insert default config template: %v", err)
-	}
-
-	return nil
-}
 
 // ForceRebuildDatabase completely rebuilds the database schema (use with caution!)
 func ForceRebuildDatabase() error {
@@ -940,8 +639,12 @@ func updateExistingTables() error {
 		{"user_2fa_methods", "yubikey_session_counter", "BIGINT DEFAULT 0"},
 		{"user_2fa_methods", "yubikey_slot", "INTEGER"},
 		{"user_2fa_methods", "yubikey_method_type", "VARCHAR(20)"},
+		// Touch policy column (for YubiKey touch requirements)
+		{"user_2fa_methods", "touch_policy", "VARCHAR(10) DEFAULT 'CACHED'"},
 		
 		// Auth attempts table updates
+		{"auth_attempts", "username", "VARCHAR(255)"},
+		{"auth_attempts", "domain", "VARCHAR(255)"},
 		{"auth_attempts", "attempt_type", "VARCHAR(50) DEFAULT 'password'"},
 		{"auth_attempts", "method_used", "VARCHAR(50)"},
 		{"auth_attempts", "session_id", "VARCHAR(255)"},
@@ -951,6 +654,8 @@ func updateExistingTables() error {
 		{"offline_otp_cache", "otp_hash", "VARCHAR(255) DEFAULT ''"},
 		{"offline_otp_cache", "valid_until", "TIMESTAMP DEFAULT NOW()"},
 		{"offline_otp_cache", "used_at", "TIMESTAMP"},
+		{"offline_otp_cache", "time_step", "BIGINT"},
+		{"offline_otp_cache", "code_index", "INTEGER"},
 		
 		// Config templates table updates
 		{"config_templates", "organization_id", "UUID REFERENCES organizations(id)"},
@@ -1275,6 +980,7 @@ func createUser2FAMethodsTable() error {
 			is_enabled BOOLEAN DEFAULT true,
 			last_used TIMESTAMP,
 			hotp_counter BIGINT DEFAULT NULL,
+			touch_policy VARCHAR(10) DEFAULT 'CACHED',
 			created_at TIMESTAMP DEFAULT NOW(),
 			updated_at TIMESTAMP DEFAULT NOW()
 		);
@@ -1288,6 +994,8 @@ func createAuthAttemptsTable() error {
 			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
 			user_id UUID REFERENCES users(id),
 			machine_id UUID REFERENCES machines(id),
+			username VARCHAR(255),
+			domain VARCHAR(255),
 			attempt_type VARCHAR(50) NOT NULL,
 			method_used VARCHAR(50),
 			success BOOLEAN NOT NULL,
@@ -1310,8 +1018,10 @@ func createOfflineOTPCacheTable() error {
 			otp_hash VARCHAR(255) NOT NULL,
 			valid_until TIMESTAMP NOT NULL,
 			used_at TIMESTAMP,
+			time_step BIGINT,
+			code_index INTEGER,
 			created_at TIMESTAMP DEFAULT NOW(),
-			UNIQUE(user_id, machine_id, otp_hash)
+			UNIQUE(user_id, machine_id, time_step)
 		);
 	`)
 	return err
