@@ -117,6 +117,12 @@ bool Application::Initialize(HINSTANCE hInstance) {
                 launchexplorer();
                 logger.Flush();
                 return false;
+            } else if (statusResponse.success && !statusResponse.user_exists) { //TODO in the future allow for self enrollment if user does not exist - managed by admin
+                logger.LogInfo("User does not exist. Exiting without UI.", "Application");
+                NotifyShellReady();
+                launchexplorer();
+                logger.Flush();
+                return false;
             } else if (statusResponse.success && !statusResponse.has_registered_method) {
                 logger.LogInfo("User has no 2FA methods - showing RegisterUI for setup", "Application");
             } else {

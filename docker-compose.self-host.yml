@@ -31,10 +31,6 @@ services:
       - VITE_DEPLOYMENT_MODE=self-hosted
       - VITE_SHOW_LANDING_PAGE=false
       - VITE_MULTI_TENANT=false
-      # License configuration (optional for self-hosted)
-      - LICENSE_KEY=${LICENSE_KEY:-}
-      - LICENSE_PUBLIC_KEY=${LICENSE_PUBLIC_KEY:-}
-      - LICENSE_VALIDATION_URL=${LICENSE_VALIDATION_URL:-}
     depends_on:
       postgres:
         condition: service_healthy

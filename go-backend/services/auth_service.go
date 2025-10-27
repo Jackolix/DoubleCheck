@@ -507,18 +507,18 @@ func (as *AuthService) VerifyTOTPSetup(setupToken, verificationCode, methodID st
 
 // ValidateOTP validates an OTP code for authentication
 func (as *AuthService) ValidateOTP(req OTPValidationRequest) (*OTPValidationResponse, error) {
-	// Get user using consistent domain matching logic
+	// Get user using case-insensitive matching (Windows usernames are case-insensitive)
 	var user models.User
 	var err error
-	
+
 	if req.Domain == "" {
 		err = database.DB.Get(&user, `
-			SELECT * FROM users WHERE username = $1 AND (domain IS NULL OR domain = '')
-		`, strings.ToLower(req.Username))
+			SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND (domain IS NULL OR domain = '')
+		`, req.Username)
 	} else {
 		err = database.DB.Get(&user, `
-			SELECT * FROM users WHERE username = $1 AND domain = $2
-		`, strings.ToLower(req.Username), strings.ToLower(req.Domain))
+			SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND LOWER(domain) = LOWER($2)
+		`, req.Username, req.Domain)
 	}
 
 	if err != nil {
@@ -718,16 +718,16 @@ func (as *AuthService) ValidateOTP(req OTPValidationRequest) (*OTPValidationResp
 func (as *AuthService) getOrCreateUser(username, domain string) (*models.User, error) {
 	var user models.User
 	var err error
-	
-	// Use the same domain matching logic as UserService
+
+	// Use case-insensitive matching for usernames (Windows usernames are case-insensitive)
 	if domain == "" {
 		err = database.DB.Get(&user, `
-			SELECT * FROM users WHERE username = $1 AND (domain IS NULL OR domain = '')
-		`, strings.ToLower(username))
+			SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND (domain IS NULL OR domain = '')
+		`, username)
 	} else {
 		err = database.DB.Get(&user, `
-			SELECT * FROM users WHERE username = $1 AND domain = $2
-		`, strings.ToLower(username), strings.ToLower(domain))
+			SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND LOWER(domain) = LOWER($2)
+		`, username, domain)
 	}
 
 	if err == nil {
@@ -1061,19 +1061,19 @@ func (as *AuthService) ValidateOfflineOTP(req OTPValidationRequest) (*OTPValidat
 // SeamlessYubiKeyAuth validates client-generated YubiKey OATH codes for seamless authentication
 func (as *AuthService) SeamlessYubiKeyAuth(username, domain, otpCode, machineGUID string) (*OTPValidationResponse, error) {
 	log.Printf("SeamlessYubiKeyAuth called for username='%s', domain='%s', otpCode='%s', machineGUID='%s'", username, domain, otpCode, machineGUID)
-	
-	// Get user
+
+	// Get user using case-insensitive matching (Windows usernames are case-insensitive)
 	var user models.User
 	var err error
-	
+
 	if domain == "" {
 		err = database.DB.Get(&user, `
-			SELECT * FROM users WHERE username = $1 AND (domain IS NULL OR domain = '')
-		`, strings.ToLower(username))
+			SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND (domain IS NULL OR domain = '')
+		`, username)
 	} else {
 		err = database.DB.Get(&user, `
-			SELECT * FROM users WHERE username = $1 AND domain = $2
-		`, strings.ToLower(username), strings.ToLower(domain))
+			SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND LOWER(domain) = LOWER($2)
+		`, username, domain)
 	}
 
 	if err != nil {

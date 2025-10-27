@@ -1,4 +1,4 @@
--- Enterprise 2FA Database Schema
+-- 2FA Database Schema
 -- PostgreSQL implementation
 
 -- Enable UUID extension
@@ -61,7 +61,8 @@ CREATE TABLE user_2fa_methods (
     is_primary BOOLEAN DEFAULT false,
     is_enabled BOOLEAN DEFAULT true,
     last_used TIMESTAMP,
-    touch_policy VARCHAR(10) DEFAULT 'NEVER', -- 'NEVER', 'ALWAYS' - YubiKey touch requirement (per YKOATH spec)
+    hotp_counter BIGINT DEFAULT NULL, -- HOTP counter for YubiKey HOTP
+    touch_policy VARCHAR(10) DEFAULT 'NEVER', -- 'NEVER', 'CACHED', 'ALWAYS' for YubiKey touch requirement
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()
 );
@@ -96,6 +97,8 @@ CREATE TABLE auth_attempts (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id UUID REFERENCES users(id),
     machine_id UUID REFERENCES machines(id),
+    username VARCHAR(255),
+    domain VARCHAR(255),
     attempt_type VARCHAR(50) NOT NULL, -- 'password', 'otp', 'registration', 'setup'
     method_used VARCHAR(50), -- 'totp', 'yubikey', 'backup_code'
     success BOOLEAN NOT NULL,
@@ -114,8 +117,10 @@ CREATE TABLE offline_otp_cache (
     otp_hash VARCHAR(255) NOT NULL,
     valid_until TIMESTAMP NOT NULL,
     used_at TIMESTAMP,
+    time_step BIGINT, -- TOTP time step (timestamp / 30) for this cached code
+    code_index INTEGER, -- Sequential index of this code in the cache (0-8639 for 72 hours)
     created_at TIMESTAMP DEFAULT NOW(),
-    UNIQUE(user_id, machine_id, otp_hash)
+    UNIQUE(user_id, machine_id, time_step) -- Unique constraint on time_step instead of otp_hash to allow repeating codes
 );
 
 -- Configuration templates table (for pushing configs to machines)
