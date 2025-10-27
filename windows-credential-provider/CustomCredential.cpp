@@ -1096,6 +1096,15 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
             // No seamless auth - proceed with manual OTP validation
             OutputDebugStringW(L"[2FA-DEBUG] Step 3: Validating OTP\n");
 
+            // Check if OTP field is empty - if so, wait for user input
+            // This handles the case where GetSerialization is called multiple times by Windows
+            if (!_rgFieldStrings[SFI_OTP_CODE] || wcslen(_rgFieldStrings[SFI_OTP_CODE]) == 0)
+            {
+                OutputDebugStringW(L"[2FA-DEBUG] OTP field is empty, waiting for user input\n");
+                *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+                return S_OK;
+            }
+
             if (!ValidateOtpCode(_rgFieldStrings[SFI_OTP_CODE]))
             {
                 // Invalid OTP

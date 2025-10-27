@@ -852,7 +852,7 @@ BOOL CredentialUIManager::ProgramAndTestYubiKeyTOTP(HWND hDlg, const std::wstrin
         credential.algorithm = YubiKeyOATH::OATH_ALG_SHA1;
         credential.digits = 6;
         credential.counter = 0;
-        credential.touch_policy = "CACHED"; // Default to balanced security
+        credential.touch_policy = "NEVER"; // Default to seamless (no touch)
         
         // Convert secret from server response
         std::string secretStr;
@@ -1273,7 +1273,7 @@ INT_PTR CALLBACK CredentialUIManager::YubiKeySetupDialogProc(HWND hDlg, UINT mes
                 credential.algorithm = YubiKeyOATH::OATH_ALG_SHA1;
                 credential.digits = 6;
                 credential.counter = 0;  // Used for HOTP, ignored for TOTP
-                credential.touch_policy = "CACHED"; // Default to balanced security
+                credential.touch_policy = "NEVER"; // Default to seamless (no touch)
                 
                 // Convert secret from server response to binary
                 std::string secretStr;

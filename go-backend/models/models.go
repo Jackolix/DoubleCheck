@@ -71,7 +71,7 @@ type TwoFAMethod struct {
 	YubikeySessionCounter *int64    `json:"-" db:"yubikey_session_counter"` // Session counter for YubiKey OTP
 	YubikeySlot          *int       `json:"yubikey_slot,omitempty" db:"yubikey_slot"` // YubiKey slot (1 or 2)
 	YubikeyMethodType    *string    `json:"yubikey_method_type,omitempty" db:"yubikey_method_type"` // "otp" or "oath"
-	TouchPolicy          *string    `json:"touch_policy,omitempty" db:"touch_policy"` // Touch policy: NEVER, CACHED, ALWAYS
+	TouchPolicy          *string    `json:"touch_policy,omitempty" db:"touch_policy"` // Touch policy: NEVER (seamless), ALWAYS (require touch)
 	CreatedAt            time.Time  `json:"created_at" db:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at" db:"updated_at"`
 }
@@ -214,11 +214,10 @@ const (
 	MethodTypeBackupCode     = "backup_code"
 )
 
-// TouchPolicy constants
+// TouchPolicy constants (per YKOATH protocol specification)
 const (
-	TouchPolicyNever  = "NEVER"   // No touch required (seamless)
-	TouchPolicyCached = "CACHED"  // Touch cached for 15 seconds
-	TouchPolicyAlways = "ALWAYS"  // Touch required every time
+	TouchPolicyNever  = "NEVER"   // No touch required (seamless, omit 0x78 tag)
+	TouchPolicyAlways = "ALWAYS"  // Touch required (send 0x78 tag with value 0x02)
 )
 
 // AdminRole constants

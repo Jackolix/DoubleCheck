@@ -344,17 +344,15 @@ func (as *AuthService) setupTOTP(username, domain, deviceName, methodType string
 	// Determine default touch policy if not provided
 	var finalTouchPolicy *string
 	if touchPolicy != nil && *touchPolicy != "" {
+		// Validate touch policy value
+		if *touchPolicy != models.TouchPolicyNever && *touchPolicy != models.TouchPolicyAlways {
+			return nil, fmt.Errorf("invalid touch policy: must be NEVER or ALWAYS")
+		}
 		finalTouchPolicy = touchPolicy
 	} else {
-		// Default touch policies based on method type
-		if methodType == models.MethodTypeTOTP {
-			defaultPolicy := models.TouchPolicyNever // TOTP apps don't support touch
-			finalTouchPolicy = &defaultPolicy
-		} else {
-			// YubiKey methods default to CACHED
-			defaultPolicy := models.TouchPolicyCached
-			finalTouchPolicy = &defaultPolicy
-		}
+		// Default touch policies: NEVER (seamless) for best UX
+		defaultPolicy := models.TouchPolicyNever
+		finalTouchPolicy = &defaultPolicy
 	}
 
 	_, err = database.DB.Exec(`
@@ -1260,7 +1258,7 @@ type TOTPSetupResponse struct {
 	BackupCodes []string  `json:"backup_codes,omitempty"`
 	ExpiresAt   time.Time `json:"expires_at,omitempty"`
 	MethodID    string    `json:"method_id,omitempty"`
-	TouchPolicy *string   `json:"touch_policy,omitempty"` // NEVER, CACHED, ALWAYS
+	TouchPolicy *string   `json:"touch_policy,omitempty"` // NEVER (seamless), ALWAYS (require touch)
 }
 
 type YubiKeyOTPSetupResponse struct {

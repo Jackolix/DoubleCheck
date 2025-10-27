@@ -61,6 +61,7 @@ CREATE TABLE user_2fa_methods (
     is_primary BOOLEAN DEFAULT false,
     is_enabled BOOLEAN DEFAULT true,
     last_used TIMESTAMP,
+    touch_policy VARCHAR(10) DEFAULT 'NEVER', -- 'NEVER', 'ALWAYS' - YubiKey touch requirement (per YKOATH spec)
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()
 );

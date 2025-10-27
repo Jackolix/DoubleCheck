@@ -50,7 +50,7 @@ namespace YubiKeyOATH {
         BYTE digits;        // 6 or 8
         DWORD period;       // For TOTP (usually 30)
         DWORD counter;      // For HOTP
-        std::string touch_policy; // "NEVER", "CACHED", or "ALWAYS"
+        std::string touch_policy; // "NEVER" or "ALWAYS"
     };
 
     // YubiKey OTP Configuration (different from OATH)

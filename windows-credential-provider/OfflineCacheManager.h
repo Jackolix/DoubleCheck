@@ -44,8 +44,6 @@ public:
     void CleanupExpiredCaches();
 
 private:
-    ApplicationLogger logger;
-
     // Cache file structure
     struct CacheHeader {
         DWORD version;           // Cache format version (1)

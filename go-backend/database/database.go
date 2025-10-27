@@ -932,6 +932,7 @@ func updateExistingTables() error {
 		{"user_2fa_methods", "is_primary", "BOOLEAN DEFAULT false"},
 		{"user_2fa_methods", "last_used", "TIMESTAMP"},
 		{"user_2fa_methods", "hotp_counter", "BIGINT DEFAULT NULL"},
+		{"user_2fa_methods", "touch_policy", "VARCHAR(10) DEFAULT 'NEVER'"},
 		{"user_2fa_methods", "updated_at", "TIMESTAMP DEFAULT NOW()"},
 		// YubiKey OTP specific columns
 		{"user_2fa_methods", "yubikey_aes_key", "TEXT"},
@@ -1275,6 +1276,7 @@ func createUser2FAMethodsTable() error {
 			is_enabled BOOLEAN DEFAULT true,
 			last_used TIMESTAMP,
 			hotp_counter BIGINT DEFAULT NULL,
+			touch_policy VARCHAR(10) DEFAULT 'NEVER',
 			created_at TIMESTAMP DEFAULT NOW(),
 			updated_at TIMESTAMP DEFAULT NOW()
 		);

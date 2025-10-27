@@ -62,7 +62,7 @@ struct YubiKeyOATHRegistrationRequest {
     std::string device_name;
     int slot = 1;
     std::string oath_type = "hotp";
-    std::string touch_policy = "CACHED"; // "NEVER", "CACHED", or "ALWAYS"
+    std::string touch_policy = "NEVER"; // "NEVER" or "ALWAYS"
 };
 
 // YubiKey OTP registration request (different from OATH)

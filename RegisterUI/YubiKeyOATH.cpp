@@ -552,23 +552,22 @@ std::vector<BYTE> YubiKeyInterface::BuildPutAPDU(const OATHCredential& cred) {
     // Key data
     data.insert(data.end(), cred.secret.begin(), cred.secret.end());
 
-    // Properties TLV (0x78) - touch policy configuration
-    BYTE touchPolicyByte = 0x00;  // Default: NEVER (seamless)
-
-    if (cred.touch_policy == "CACHED") {
-        touchPolicyByte = 0x02;  // Touch cached for 15 seconds
-    } else if (cred.touch_policy == "ALWAYS") {
-        touchPolicyByte = 0x03;  // Touch required every time
-    }
-
-    if (touchPolicyByte > 0x00) {
-        data.push_back(0x78);  // Properties TLV tag
-        data.push_back(0x01);  // Length
-        data.push_back(touchPolicyByte);  // Touch policy value
+    // Properties tag (0x78) - touch policy configuration
+    // Per YKOATH Protocol: Property tag has IMPLICIT length (no length byte)
+    // Format: Tag(0x78) Property-Value(0x02)
+    // NEVER/Seamless = omit tag, ALWAYS = use 0x02
+    if (cred.touch_policy == "ALWAYS") {
+        data.push_back(0x78);  // Property tag
+        data.push_back(0x02);  // PROPERTY_REQUIRE_TOUCH (length is implicit!)
 
         std::ostringstream touchLog;
         touchLog << "[YubiKey-OATH] Configuring touch policy: " << cred.touch_policy
-                 << " (byte value: 0x" << std::hex << std::uppercase << (int)touchPolicyByte << ")";
+                 << " (using property 0x78 0x02 - touch required)";
+        OutputDebugStringA(touchLog.str().c_str());
+    } else {
+        std::ostringstream touchLog;
+        touchLog << "[YubiKey-OATH] Touch policy: " << cred.touch_policy
+                 << " (seamless - no touch required)";
         OutputDebugStringA(touchLog.str().c_str());
     }
     
@@ -584,12 +583,11 @@ std::vector<BYTE> YubiKeyInterface::BuildPutAPDU(const OATHCredential& cred) {
     
     // Add data length
     apdu.push_back((BYTE)data.size());
-    
+
     // Add data
     apdu.insert(apdu.end(), data.begin(), data.end());
-    
-    // Add Le (expected response length) - 0x00 means any length
-    apdu.push_back(0x00);
+
+    // NOTE: PUT command does NOT include Le byte (no response data expected)
     
     // Debug output - log the APDU being sent
     std::ostringstream debugMsg;

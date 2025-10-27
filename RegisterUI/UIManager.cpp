@@ -972,8 +972,8 @@ void UIManager::RenderYubiKeySetupScreen()
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
         ImGui::SetNextItemWidth(400);
 
-        const char* touchPolicies[] = { "Seamless (No Touch)", "Balanced (15s Cache)", "Secure (Always Touch)" };
-        static int currentTouchPolicy = 1; // Default to CACHED (Balanced)
+        const char* touchPolicies[] = { "Seamless (No Touch)", "Secure (Require Touch)" };
+        static int currentTouchPolicy = 0; // Default to NEVER (Seamless)
 
         if (ImGui::Combo("##touchpolicy", &currentTouchPolicy, touchPolicies, IM_ARRAYSIZE(touchPolicies))) {
             // Update m_appState based on selection
@@ -982,9 +982,6 @@ void UIManager::RenderYubiKeySetupScreen()
                     m_appState.touchPolicy = "NEVER";
                     break;
                 case 1:
-                    m_appState.touchPolicy = "CACHED";
-                    break;
-                case 2:
                     m_appState.touchPolicy = "ALWAYS";
                     break;
             }
@@ -995,10 +992,8 @@ void UIManager::RenderYubiKeySetupScreen()
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.6f, 0.6f, 1.0f));
         if (currentTouchPolicy == 0) {
             ImGui::Text("No physical touch required (most convenient)");
-        } else if (currentTouchPolicy == 1) {
-            ImGui::Text("Touch once per 15 seconds (recommended)");
         } else {
-            ImGui::Text("Touch required for every login (most secure)");
+            ImGui::Text("Touch required for every authentication (most secure)");
         }
         ImGui::PopStyleColor();
 
@@ -1026,6 +1021,19 @@ void UIManager::RenderYubiKeySetupScreen()
             ImGui::Text("  Ready to program your YubiKey with secure credentials");
             ImGui::PopStyleColor();
             ImGui::Spacing();
+
+            // Show touch instruction if touch policy is ALWAYS
+            if (m_appState.touchPolicy == "ALWAYS") {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.2f, 1.0f));
+                const char* touchIcon = u8"\U0001F446"; // 👆
+                ImGui::Text("  %s You will need to TOUCH your YubiKey during verification", touchIcon);
+                ImGui::PopStyleColor();
+                ImGui::SetCursorPosX(30);
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.9f, 0.9f, 1.0f));
+                ImGui::Text("Watch for the blinking prompt when your touch is needed");
+                ImGui::PopStyleColor();
+                ImGui::Spacing();
+            }
             ImGui::Spacing();
 
             // Center the button
@@ -1103,6 +1111,9 @@ void UIManager::RenderYubiKeySetupScreen()
 
                             FileLogger::GetInstance().LogInfo("Programming YubiKey with credential: " + credential.name, "UIManager");
 
+                            // Note: PUT command does NOT require touch, only CALCULATE does
+                            // So we don't show a touch prompt here
+
                             // Program the YubiKey
                             if (!yubikey.PutCredential(credential)) {
                                 std::string errorMsg = "Failed to program YubiKey: " + yubikey.GetLastError();
@@ -1143,44 +1154,178 @@ void UIManager::RenderYubiKeySetupScreen()
                 ImGui::PopStyleColor();
             } else if (progress < 1.0f) {
                 // Auto-generate code in the background
+                static YubiKeyOATH::YubiKeyInterface* yubikey = nullptr;
+                static bool yubikeyInitialized = false;
+                static bool touchPromptShown = false;
+                static bool codeGenerated = false;
+                static bool touchModalOpen = false;
+
                 if (!verificationStarted) {
                     verificationStarted = true;
+                    codeGenerated = false;
                     ShowStatusMessage("Generating verification code...", ImVec4(1.0f, 1.0f, 0.0f, 1.0f));
 
-                    // Generate real code from YubiKey
-                    YubiKeyOATH::YubiKeyInterface yubikey;
-                    if (!yubikey.Initialize()) {
-                        ShowStatusMessage("Failed to initialize YubiKey: " + yubikey.GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
-                        FileLogger::GetInstance().LogError("YubiKey init failed: " + yubikey.GetLastError(), "UIManager");
-                        setupInProgress = false;
-                        progress = 0.0f;
-                        verificationStarted = false;
-                    } else if (!yubikey.Connect()) {
-                        ShowStatusMessage("Failed to connect to YubiKey: " + yubikey.GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
-                        FileLogger::GetInstance().LogError("YubiKey connect failed: " + yubikey.GetLastError(), "UIManager");
-                        setupInProgress = false;
-                        progress = 0.0f;
-                        verificationStarted = false;
-                    } else {
-                        // Generate code from the credential we just programmed (TOTP)
-                        std::string credentialName = m_appState.username + (m_appState.domain.empty() ? "" : "@" + m_appState.domain);
-                        std::string generatedCode = yubikey.CalculateTOTP(credentialName);
-
-                        if (generatedCode.empty()) {
-                            ShowStatusMessage("Failed to generate code: " + yubikey.GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
-                            FileLogger::GetInstance().LogError("YubiKey code generation failed: " + yubikey.GetLastError(), "UIManager");
+                    // Initialize YubiKey connection
+                    if (!yubikeyInitialized) {
+                        yubikey = new YubiKeyOATH::YubiKeyInterface();
+                        if (!yubikey->Initialize()) {
+                            ShowStatusMessage("Failed to initialize YubiKey: " + yubikey->GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                            FileLogger::GetInstance().LogError("YubiKey init failed: " + yubikey->GetLastError(), "UIManager");
                             setupInProgress = false;
                             progress = 0.0f;
                             verificationStarted = false;
+                            delete yubikey;
+                            yubikey = nullptr;
+                        } else if (!yubikey->Connect()) {
+                            ShowStatusMessage("Failed to connect to YubiKey: " + yubikey->GetLastError(), ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                            FileLogger::GetInstance().LogError("YubiKey connect failed: " + yubikey->GetLastError(), "UIManager");
+                            setupInProgress = false;
+                            progress = 0.0f;
+                            verificationStarted = false;
+                            delete yubikey;
+                            yubikey = nullptr;
                         } else {
-                            strcpy_s(testCode, generatedCode.c_str());
-                            FileLogger::GetInstance().LogInfo("YubiKey generated code: " + generatedCode, "UIManager");
+                            yubikeyInitialized = true;
                         }
                     }
                 }
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
-                ImGui::Text("  Verifying credentials...");
-                ImGui::PopStyleColor();
+
+                // Keep trying to generate code until successful (handles touch requirement)
+                if (verificationStarted && yubikeyInitialized && !codeGenerated) {
+                    std::string credentialName = m_appState.username + (m_appState.domain.empty() ? "" : "@" + m_appState.domain);
+
+                    // For touch-required credentials, wait a moment before first attempt
+                    // This allows UI to render the touch prompt BEFORE YubiKey starts blinking
+                    static int frameDelay = 0;
+                    if (m_appState.touchPolicy == "ALWAYS" && !touchPromptShown) {
+                        FileLogger::GetInstance().LogInfo("Waiting for YubiKey touch to generate code", "UIManager");
+                        touchPromptShown = true;
+                        frameDelay = 0; // Reset frame counter
+                    }
+
+                    // Wait 10 frames (~150ms) so user sees the prompt before YubiKey blinks
+                    bool readyToGenerateCode = true;
+                    if (m_appState.touchPolicy == "ALWAYS" && frameDelay < 10) {
+                        frameDelay++;
+                        readyToGenerateCode = false; // Don't call CalculateTOTP yet
+
+                        // Open modal popup after a few frames
+                        if (frameDelay == 3 && !touchModalOpen) {
+                            ImGui::OpenPopup("Touch YubiKey");
+                            touchModalOpen = true;
+                        }
+                    }
+
+                    if (readyToGenerateCode) {
+                        std::string generatedCode = yubikey->CalculateTOTP(credentialName);
+
+                        if (generatedCode.empty()) {
+                            std::string error = yubikey->GetLastError();
+
+                            // Check if error is 0x6982 (27010) - Security status not satisfied (need touch)
+                            if (error.find("27010") != std::string::npos || error.find("6982") != std::string::npos) {
+                                // Keep retrying - modal is showing to prompt for touch
+                            } else {
+                                // Close modal on error
+                                if (touchModalOpen) {
+                                    ImGui::CloseCurrentPopup();
+                                    touchModalOpen = false;
+                                }
+
+                                ShowStatusMessage("Failed to generate code: " + error, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+                                FileLogger::GetInstance().LogError("YubiKey code generation failed: " + error, "UIManager");
+                                setupInProgress = false;
+                                progress = 0.0f;
+                                verificationStarted = false;
+                                yubikeyInitialized = false;
+                                touchPromptShown = false;
+                                if (yubikey) {
+                                    delete yubikey;
+                                    yubikey = nullptr;
+                                }
+                            }
+                        } else {
+                            strcpy_s(testCode, generatedCode.c_str());
+                            FileLogger::GetInstance().LogInfo("YubiKey generated code: " + generatedCode, "UIManager");
+                            codeGenerated = true;
+                            touchPromptShown = false;
+                            yubikeyInitialized = false;
+
+                            // Close the touch modal if it was open
+                            if (touchModalOpen) {
+                                ImGui::CloseCurrentPopup();
+                                touchModalOpen = false;
+                            }
+                            if (yubikey) {
+                                delete yubikey;
+                                yubikey = nullptr;
+                            }
+                        }
+                    }
+                }
+
+                // Show normal status when not waiting for touch
+                if (codeGenerated || m_appState.touchPolicy != "ALWAYS") {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
+                    ImGui::Text("  Verifying credentials...");
+                    ImGui::PopStyleColor();
+                } else {
+                    // Touch is required, status shown in modal instead
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
+                    ImGui::Text("  Waiting for YubiKey touch...");
+                    ImGui::PopStyleColor();
+                }
+
+                // Render touch modal popup if open
+                if (touchModalOpen) {
+                    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+                    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+                    ImGui::SetNextWindowSize(ImVec2(500, 0), ImGuiCond_Appearing);
+
+                    if (ImGui::BeginPopupModal("Touch YubiKey", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+                        ImGui::Spacing();
+
+                        // Large warning icon with blinking effect
+                        static float blinkTimer = 0.0f;
+                        blinkTimer += 0.05f;
+                        bool showIcon = (int)(blinkTimer * 2) % 2 == 0;
+
+                        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::CalcTextSize("👆").x) * 0.5f);
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.0f, 1.0f));
+                        if (showIcon) {
+                            const char* touchIcon = u8"\U0001F446"; // 👆
+                            ImGui::Text("%s", touchIcon);
+                        } else {
+                            ImGui::Text(" ");
+                        }
+                        ImGui::PopStyleColor();
+
+                        ImGui::Spacing();
+
+                        // Main message
+                        ImGui::PushFont(ImGui::GetIO().Fonts->Fonts[0]);
+                        const char* message = "Touch your YubiKey now";
+                        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::CalcTextSize(message).x) * 0.5f);
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                        ImGui::Text("%s", message);
+                        ImGui::PopStyleColor();
+                        ImGui::PopFont();
+
+                        ImGui::Spacing();
+
+                        // Subtitle
+                        const char* subtitle = "Your YubiKey should be blinking";
+                        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::CalcTextSize(subtitle).x) * 0.5f);
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.7f, 0.7f, 1.0f));
+                        ImGui::Text("%s", subtitle);
+                        ImGui::PopStyleColor();
+
+                        ImGui::Spacing();
+                        ImGui::Spacing();
+
+                        ImGui::EndPopup();
+                    }
+                }
                 ImGui::Spacing();
                 ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.6f, 0.8f, 0.4f, 1.0f));
                 ImGui::ProgressBar((progress - 0.5f) * 2.0f, ImVec2(-1, 12), "");

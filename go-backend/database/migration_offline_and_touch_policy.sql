@@ -4,9 +4,9 @@
 
 -- Add touch_policy to user_2fa_methods table
 ALTER TABLE user_2fa_methods
-ADD COLUMN IF NOT EXISTS touch_policy VARCHAR(10) DEFAULT 'CACHED';  -- 'NEVER', 'CACHED', 'ALWAYS'
+ADD COLUMN IF NOT EXISTS touch_policy VARCHAR(10) DEFAULT 'NEVER';  -- 'NEVER', 'ALWAYS'
 
-COMMENT ON COLUMN user_2fa_methods.touch_policy IS 'YubiKey touch requirement: NEVER (seamless), CACHED (15s cache), ALWAYS (every time)';
+COMMENT ON COLUMN user_2fa_methods.touch_policy IS 'YubiKey touch requirement: NEVER (seamless, omit 0x78 tag), ALWAYS (require touch, send 0x78 with 0x02)';
 
 -- Update offline_otp_cache table to support pre-generated TOTP codes
 -- Add columns for better tracking
@@ -41,13 +41,10 @@ $$ LANGUAGE plpgsql;
 COMMENT ON FUNCTION cleanup_expired_offline_codes() IS 'Removes expired and used offline OTP codes from cache';
 
 -- Update existing touch_policy to default value for existing methods
-UPDATE user_2fa_methods
-SET touch_policy = 'CACHED'
-WHERE touch_policy IS NULL AND method_type IN ('yubikey_totp', 'yubikey_hotp', 'yubikey_oath', 'yubikey');
-
+-- All methods default to NEVER (seamless) for best UX
 UPDATE user_2fa_methods
 SET touch_policy = 'NEVER'
-WHERE touch_policy IS NULL AND method_type IN ('totp', 'backup_code');
+WHERE touch_policy IS NULL OR touch_policy = 'CACHED';
 
 -- Migration complete
 SELECT 'Migration completed successfully: Touch policy and enhanced offline support added' AS status;
