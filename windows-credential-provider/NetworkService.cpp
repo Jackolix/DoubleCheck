@@ -909,7 +909,17 @@ bool NetworkService::ParseUserStatusResponse(const std::wstring& jsonResponse, U
                 response.primary_method_type = jsonResponse.substr(methodStart, methodEnd - methodStart);
             }
         }
-        
+
+        // Extract touch_policy
+        size_t touchStart = jsonResponse.find(L"\"touch_policy\":\"");
+        if (touchStart != std::wstring::npos) {
+            touchStart += 16; // Length of "\"touch_policy\":\""
+            size_t touchEnd = jsonResponse.find(L"\"", touchStart);
+            if (touchEnd != std::wstring::npos) {
+                response.touch_policy = jsonResponse.substr(touchStart, touchEnd - touchStart);
+            }
+        }
+
         return true;
     } else {
         response.success = false;

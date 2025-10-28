@@ -18,7 +18,9 @@
 #include "dll.h"
 #include "resource.h"
 
-class CustomCredential : public ICredentialProviderCredential2, ICredentialProviderCredentialWithFieldOptions
+class CustomCredential : public ICredentialProviderCredential2,
+                         public ICredentialProviderCredentialWithFieldOptions,
+                         public IConnectableCredentialProviderCredential
 {
 public:
     // IUnknown
@@ -39,11 +41,25 @@ public:
 
     IFACEMETHODIMP QueryInterface(_In_ REFIID riid, _COM_Outptr_ void** ppv)
     {
+        // Handle diamond inheritance explicitly for IUnknown and ICredentialProviderCredential
+        // Both ICredentialProviderCredential2 and IConnectableCredentialProviderCredential
+        // inherit from ICredentialProviderCredential, so we must explicitly cast to avoid ambiguity
+        *ppv = nullptr;
+
+        if (riid == IID_IUnknown || riid == IID_ICredentialProviderCredential)
+        {
+            // Always use ICredentialProviderCredential2 path for base interface
+            *ppv = static_cast<ICredentialProviderCredential*>(
+                static_cast<ICredentialProviderCredential2*>(this));
+            AddRef();
+            return S_OK;
+        }
+
         static const QITAB qit[] =
         {
-            QITABENT(CustomCredential, ICredentialProviderCredential), // IID_ICredentialProviderCredential
-            QITABENT(CustomCredential, ICredentialProviderCredential2), // IID_ICredentialProviderCredential2
-            QITABENT(CustomCredential, ICredentialProviderCredentialWithFieldOptions), //IID_ICredentialProviderCredentialWithFieldOptions
+            QITABENT(CustomCredential, ICredentialProviderCredential2),
+            QITABENT(CustomCredential, ICredentialProviderCredentialWithFieldOptions),
+            QITABENT(CustomCredential, IConnectableCredentialProviderCredential),
             {0},
         };
         return QISearch(this, qit, riid, ppv);
@@ -89,12 +105,19 @@ public:
     IFACEMETHODIMP GetFieldOptions(DWORD dwFieldID,
         _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_FIELD_OPTIONS* pcpcfo);
 
+    // IConnectableCredentialProviderCredential
+    IFACEMETHODIMP Connect(_In_ IQueryContinueWithStatus* pqcws);
+    IFACEMETHODIMP Disconnect();
+
 public:
     HRESULT Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
         _In_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR const* rgcpfd,
         _In_ FIELD_STATE_PAIR const* rgfsp,
         _In_ ICredentialProviderUser* pcpUser);
     CustomCredential();
+
+    // Friend functions
+    friend DWORD WINAPI YubiKeyOATHThread(LPVOID lpParam);
 
 private:
     virtual ~CustomCredential();
@@ -149,7 +172,14 @@ private:
     
     // Smart login flow state
     UserStatusResponse                      _smartLoginFlow;
-    
+
+    // Background thread state for YubiKey touch
+    HANDLE                                  _hYubiKeyThread;
+    CRITICAL_SECTION                        _csThreadData;
+    std::wstring                            _threadOtpCode;
+    bool                                    _threadComplete;
+    bool                                    _threadSuccess;
+
     // Parent window handle for dialogs
     HWND                                    _hwndParent;
 };

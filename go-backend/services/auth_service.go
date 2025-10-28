@@ -111,38 +111,44 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 	showOTPField := true
 	seamlessAuth := false
 	primaryMethodType := ""
-	
+	touchPolicy := "NEVER" // Default touch policy
+
 	if hasRegisteredMethod {
 		// Get primary method (first in the sorted list)
 		primaryMethod := methods[0]
 		primaryMethodType = primaryMethod.MethodType
-		
+
+		// Get touch policy from primary method if it's a YubiKey OATH method
+		if primaryMethod.TouchPolicy != nil && *primaryMethod.TouchPolicy != "" {
+			touchPolicy = *primaryMethod.TouchPolicy
+		}
+
 		// Apply smart login flow logic based on primary method type
 		switch primaryMethodType {
 		case models.MethodTypeYubiKeyOTP:
 			// YubiKey OTP: Show OTP field, user presses button to auto-type
 			showOTPField = true
 			seamlessAuth = false
-			
+
 		case models.MethodTypeYubiKeyTOTP, models.MethodTypeYubiKeyHOTP, models.MethodTypeYubikey:
 			// YubiKey OATH methods: Always use seamless authentication (auto-validate in background)
 			showOTPField = false
 			seamlessAuth = true
-			
+
 		case models.MethodTypeTOTP:
 			// Smartphone TOTP: Show OTP field only
 			showOTPField = true
 			seamlessAuth = false
-			
+
 		default:
 			// Default behavior
 			showOTPField = true
 			seamlessAuth = false
 		}
 	}
-	
-	log.Printf("CheckUserStatus: user=%s@%s, methods_count=%d, primaryMethod=%s, showOTP=%t, seamless=%t",
-		user.Username, user.Domain, len(methods), primaryMethodType, showOTPField, seamlessAuth)
+
+	log.Printf("CheckUserStatus: user=%s@%s, methods_count=%d, primaryMethod=%s, showOTP=%t, seamless=%t, touchPolicy=%s",
+		user.Username, user.Domain, len(methods), primaryMethodType, showOTPField, seamlessAuth, touchPolicy)
 
 	response := &UserStatusResponse{
 		Success:             true,
@@ -158,6 +164,7 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 		ShowOTPField:        showOTPField,
 		SeamlessAuth:        seamlessAuth,
 		PrimaryMethodType:   primaryMethodType,
+		TouchPolicy:         touchPolicy,
 	}
 
 	log.Printf("CheckUserStatus: FINAL RESPONSE - user_exists=%t, twofa_enabled=%t, has_methods=%t, require_setup=%t, show_otp=%t, enforcement=%s",
@@ -1238,6 +1245,7 @@ type UserStatusResponse struct {
 	ShowOTPField        bool         `json:"show_otp_field"`           // Whether to show OTP input field
 	SeamlessAuth        bool         `json:"seamless_auth"`            // Skip OTP field entirely
 	PrimaryMethodType   string       `json:"primary_method_type"`      // Type of user's primary method
+	TouchPolicy         string       `json:"touch_policy,omitempty"`   // Touch policy for YubiKey OATH: "NEVER" or "ALWAYS"
 }
 
 type MethodInfo struct {

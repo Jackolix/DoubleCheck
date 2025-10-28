@@ -110,23 +110,24 @@ struct UserStatusResponse {
     bool success = false;
     std::wstring message;
     std::wstring error;
-    
+
     // User existence and 2FA status
     bool user_exists = false;
     bool requires_2fa = false;
     bool has_2fa_methods = false;
-    
+
     // Available 2FA methods
     std::vector<std::wstring> available_methods; // "totp", "yubikey", etc.
-    
+
     // Enforcement configuration
     std::wstring enforcement_mode = L"all_users"; // "all_users", "registered_only", "disabled"
     bool allow_fallback = true;
-    
+
     // Smart login flow controls
     bool show_otp_field = true;         // Whether to show OTP input field
     bool seamless_auth = false;         // Skip OTP field entirely
     std::wstring primary_method_type;   // Type of user's primary method
+    std::wstring touch_policy = L"NEVER";  // YubiKey touch policy: "NEVER" or "ALWAYS"
 };
 
 // Seamless YubiKey authentication request

@@ -22,6 +22,11 @@
 #include <string>
 #include "dll.h"
 
+// Helper macro to cast this pointer to ICredentialProviderCredential* for methods that require it
+// This is needed because of diamond inheritance (both ICredentialProviderCredential2 and
+// IConnectableCredentialProviderCredential inherit from ICredentialProviderCredential)
+#define CREDENTIAL_INTERFACE_CAST static_cast<ICredentialProviderCredential*>(static_cast<ICredentialProviderCredential2*>(this))
+
 // Helper function to convert wstring to string
 static std::string WideStringToString(const std::wstring& wstr) {
     if (wstr.empty()) return std::string();
@@ -42,6 +47,9 @@ CustomCredential::CustomCredential() :
     _fRegistrationShown(false),
     _fTotpSetupMode(false),
     _hQRCodeBitmap(nullptr),
+    _hYubiKeyThread(nullptr),
+    _threadComplete(false),
+    _threadSuccess(false),
     _hwndParent(nullptr)
 {
     DllAddRef();
@@ -49,6 +57,9 @@ CustomCredential::CustomCredential() :
     ZeroMemory(_rgCredProvFieldDescriptors, sizeof(_rgCredProvFieldDescriptors));
     ZeroMemory(_rgFieldStatePairs, sizeof(_rgFieldStatePairs));
     ZeroMemory(_rgFieldStrings, sizeof(_rgFieldStrings));
+
+    // Initialize critical section for thread synchronization
+    InitializeCriticalSection(&_csThreadData);
 
     // Initialize configuration service
     CredentialUtilityManager::GetInstance().Initialize2FAConfig();
@@ -60,12 +71,23 @@ CustomCredential::CustomCredential() :
 
 CustomCredential::~CustomCredential()
 {
+    // Wait for YubiKey thread to complete if running
+    if (_hYubiKeyThread)
+    {
+        WaitForSingleObject(_hYubiKeyThread, 10000); // Wait up to 10 seconds
+        CloseHandle(_hYubiKeyThread);
+        _hYubiKeyThread = nullptr;
+    }
+
+    // Delete critical section
+    DeleteCriticalSection(&_csThreadData);
+
     if (_rgFieldStrings[SFI_PASSWORD])
     {
         size_t lenPassword = wcslen(_rgFieldStrings[SFI_PASSWORD]);
         SecureZeroMemory(_rgFieldStrings[SFI_PASSWORD], lenPassword * sizeof(*_rgFieldStrings[SFI_PASSWORD]));
     }
-    
+
     // Clean up QR code bitmap if it exists
     if (_hQRCodeBitmap)
     {
@@ -137,7 +159,36 @@ HRESULT CustomCredential::UnAdvise()
 
 HRESULT CustomCredential::SetSelected(_Out_ BOOL* pbAutoLogon)
 {
+    OutputDebugStringW(L"[2FA-DEBUG] SetSelected called\n");
+
     *pbAutoLogon = FALSE;
+
+    // Pre-fetch user status to populate _smartLoginFlow before Connect() is called
+    // This is necessary because Connect() needs to know the touch_policy
+    std::wstring username, domain;
+    ExtractUsernameAndDomain(username, domain);
+
+    if (!username.empty())
+    {
+        OutputDebugStringW((L"[2FA-DEBUG] Pre-fetching user status for: " + username + L"\n").c_str());
+
+        NetworkService& networkService = NetworkService::GetInstance();
+        UserStatusRequest request;
+        request.username = username;
+        request.domain = domain;
+
+        UserStatusResponse response;
+        if (networkService.CheckUserStatus(request, response))
+        {
+            _smartLoginFlow = response;
+            OutputDebugStringW((L"[2FA-DEBUG] User status pre-fetched - touch_policy: " + _smartLoginFlow.touch_policy + L"\n").c_str());
+        }
+        else
+        {
+            OutputDebugStringW(L"[2FA-DEBUG] Failed to pre-fetch user status\n");
+        }
+    }
+
     return S_OK;
 }
 
@@ -335,7 +386,7 @@ HRESULT CustomCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSele
 HRESULT CustomCredential::CommandLinkClicked(DWORD dwFieldID)
 {
     HRESULT hr = E_INVALIDARG;
-    
+
     if (dwFieldID == SFI_SETUP_BUTTON && _fTotpSetupMode)
     {
         // Get the TOTP code from the input field
@@ -344,10 +395,10 @@ HRESULT CustomCredential::CommandLinkClicked(DWORD dwFieldID)
         {
             pwzTotpCode = _rgFieldStrings[SFI_TOTP_INPUT];
         }
-        
+
         // Complete TOTP setup
         hr = CompleteTOTPSetup(pwzTotpCode);
-        
+
         OutputDebugStringW(L"[2FA-DEBUG] TOTP setup completion attempted\n");
     }
 
@@ -379,6 +430,53 @@ HRESULT CustomCredential::GetUserSid(_Outptr_result_nullonfailure_ PWSTR* ppszSi
     }
 
     return hr;
+}
+
+// Thread data structure for background YubiKey operation
+struct YubiKeyThreadData {
+    CustomCredential* pThis;
+    std::string credentialName;
+};
+
+// Background thread function to generate YubiKey OATH code
+DWORD WINAPI YubiKeyOATHThread(LPVOID lpParam)
+{
+    YubiKeyThreadData* pData = (YubiKeyThreadData*)lpParam;
+    CustomCredential* pThis = pData->pThis;
+
+    OutputDebugStringW(L"[2FA-DEBUG] YubiKey thread started\n");
+
+    // Initialize YubiKey
+    YubiKeyOATH::YubiKeyInterface yubikey;
+    bool success = false;
+    std::string otpCode;
+
+    if (yubikey.Initialize() && yubikey.IsYubiKeyPresent() && yubikey.Connect()) {
+        // This may block waiting for touch
+        otpCode = yubikey.CalculateTOTP(pData->credentialName);
+        if (otpCode.empty()) {
+            otpCode = yubikey.CalculateHOTP(pData->credentialName);
+        }
+        success = !otpCode.empty();
+    }
+
+    // Store result in credential object (thread-safe)
+    EnterCriticalSection(&pThis->_csThreadData);
+    if (success) {
+        // Convert to wstring
+        int len = MultiByteToWideChar(CP_UTF8, 0, otpCode.c_str(), -1, NULL, 0);
+        pThis->_threadOtpCode.resize(len);
+        MultiByteToWideChar(CP_UTF8, 0, otpCode.c_str(), -1, &pThis->_threadOtpCode[0], len);
+        if (pThis->_threadOtpCode.back() == L'\0') pThis->_threadOtpCode.pop_back();
+    }
+    pThis->_threadSuccess = success;
+    pThis->_threadComplete = true;
+    LeaveCriticalSection(&pThis->_csThreadData);
+
+    OutputDebugStringW(success ? L"[2FA-DEBUG] YubiKey thread completed successfully\n" : L"[2FA-DEBUG] YubiKey thread failed\n");
+
+    delete pData;
+    return 0;
 }
 
 // ICredentialProviderCredentialWithFieldOptions
@@ -498,12 +596,12 @@ HRESULT CustomCredential::SwitchToOtpStep()
         _pCredProvCredentialEvents->BeginFieldUpdates();
 
         // Hide password field and show OTP field
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_PASSWORD, CPFS_HIDDEN);
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_OTP_CODE, CPFS_DISPLAY_IN_SELECTED_TILE);
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_PASSWORD, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_OTP_CODE, CPFS_DISPLAY_IN_SELECTED_TILE);
 
         // Clear the OTP field and set focus
-        _pCredProvCredentialEvents->SetFieldString(this, SFI_OTP_CODE, L"");
-        _pCredProvCredentialEvents->SetFieldInteractiveState(this, SFI_OTP_CODE, CPFIS_FOCUSED);
+        _pCredProvCredentialEvents->SetFieldString(CREDENTIAL_INTERFACE_CAST, SFI_OTP_CODE, L"");
+        _pCredProvCredentialEvents->SetFieldInteractiveState(CREDENTIAL_INTERFACE_CAST, SFI_OTP_CODE, CPFIS_FOCUSED);
 
         _pCredProvCredentialEvents->EndFieldUpdates();
 
@@ -529,26 +627,26 @@ HRESULT CustomCredential::SwitchToSmartOtpStep()
         _pCredProvCredentialEvents->BeginFieldUpdates();
 
         // Hide password field and show OTP field
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_PASSWORD, CPFS_HIDDEN);
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_OTP_CODE, CPFS_DISPLAY_IN_SELECTED_TILE);
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_PASSWORD, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_OTP_CODE, CPFS_DISPLAY_IN_SELECTED_TILE);
 
         // Always hide the Generate Code button (YubiKey OATH methods now auto-validate)
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_GENERATE_CODE_BUTTON, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_GENERATE_CODE_BUTTON, CPFS_HIDDEN);
 
         // Clear the OTP field and set focus
-        _pCredProvCredentialEvents->SetFieldString(this, SFI_OTP_CODE, L"");
-        _pCredProvCredentialEvents->SetFieldInteractiveState(this, SFI_OTP_CODE, CPFIS_FOCUSED);
+        _pCredProvCredentialEvents->SetFieldString(CREDENTIAL_INTERFACE_CAST, SFI_OTP_CODE, L"");
+        _pCredProvCredentialEvents->SetFieldInteractiveState(CREDENTIAL_INTERFACE_CAST, SFI_OTP_CODE, CPFIS_FOCUSED);
 
         // Set appropriate instruction text based on method type
         std::wstring instructionText = L"Enter your authentication code";
         if (_smartLoginFlow.primary_method_type == L"yubikey_otp") {
             instructionText = L"Press your YubiKey button to auto-type the code";
         }
-        
+
         // Update instruction field if it exists
         if (SFI_SETUP_INSTRUCTION < SFI_NUM_FIELDS) {
-            _pCredProvCredentialEvents->SetFieldString(this, SFI_SETUP_INSTRUCTION, instructionText.c_str());
-            _pCredProvCredentialEvents->SetFieldState(this, SFI_SETUP_INSTRUCTION, CPFS_DISPLAY_IN_SELECTED_TILE);
+            _pCredProvCredentialEvents->SetFieldString(CREDENTIAL_INTERFACE_CAST, SFI_SETUP_INSTRUCTION, instructionText.c_str());
+            _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_SETUP_INSTRUCTION, CPFS_DISPLAY_IN_SELECTED_TILE);
         }
 
         _pCredProvCredentialEvents->EndFieldUpdates();
@@ -564,8 +662,8 @@ HRESULT CustomCredential::SwitchToSmartOtpStep()
     return hr;
 }
 
-HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr, 
-                                                     PWSTR* ppwszOptionalStatusText, 
+HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+                                                     PWSTR* ppwszOptionalStatusText,
                                                      CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
 {
     OutputDebugStringW(L"[2FA-DEBUG] PerformSeamlessYubiKeyAuth called\n");
@@ -574,70 +672,79 @@ HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SER
     std::wstring username, domain;
     ExtractUsernameAndDomain(username, domain);
 
-    // Generate OATH code using client-side YubiKey
-    OutputDebugStringW(L"[2FA-DEBUG] Initializing YubiKey for seamless OATH code generation\n");
-    YubiKeyOATH::YubiKeyInterface yubikey;
-    
-    if (!yubikey.Initialize()) {
-        OutputDebugStringW(L"[2FA-DEBUG] Failed to initialize YubiKey interface for seamless auth\n");
-        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        SHStrDupW(L"YubiKey service unavailable. Please ensure YubiKey drivers are installed.", ppwszOptionalStatusText);
-        *pcpsiOptionalStatusIcon = CPSI_ERROR;
-        return S_FALSE;  // Block seamless auth, allow retry
-    }
-    
-    if (!yubikey.IsYubiKeyPresent()) {
-        OutputDebugStringW(L"[2FA-DEBUG] YubiKey not detected for seamless auth\n");
-        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        SHStrDupW(L"YubiKey not detected. Please insert your YubiKey and try again.", ppwszOptionalStatusText);
-        *pcpsiOptionalStatusIcon = CPSI_WARNING;
-        return S_FALSE;  // Block seamless auth, allow retry
-    }
-    
-    if (!yubikey.Connect()) {
-        OutputDebugStringW(L"[2FA-DEBUG] Failed to connect to YubiKey for seamless auth\n");
-        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        SHStrDupW(L"Failed to connect to YubiKey. Please ensure it's properly inserted and try again.", ppwszOptionalStatusText);
-        *pcpsiOptionalStatusIcon = CPSI_ERROR;
-        return S_FALSE;  // Block seamless auth, allow retry
-    }
+    std::wstring otpCode;
 
-    // Convert username to string for credential lookup
-    int len = WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, NULL, 0, NULL, NULL);
-    std::string credentialName(len, 0);
-    WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, &credentialName[0], len, NULL, NULL);
-    if (credentialName.back() == '\0') credentialName.pop_back(); // Remove null terminator
+    // If touch_policy is ALWAYS, the Connect() method already generated the code
+    // Otherwise, generate it directly here
+    if (_smartLoginFlow.touch_policy == L"ALWAYS")
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] Touch policy is ALWAYS, using code from Connect() method\n");
 
-    OutputDebugStringW((L"[2FA-DEBUG] Generating OATH code for credential: " + username + L"\n").c_str());
-    
-    // Generate OATH code (try TOTP first, fallback to HOTP)
-    std::string otpCode = yubikey.CalculateTOTP(credentialName);
-    if (otpCode.empty()) {
-        OutputDebugStringW(L"[2FA-DEBUG] TOTP generation failed, trying HOTP\n");
-        otpCode = yubikey.CalculateHOTP(credentialName);
+        // Get the OTP code that was generated in Connect()
+        EnterCriticalSection(&_csThreadData);
+        otpCode = _threadOtpCode;
+        bool success = _threadSuccess;
+        LeaveCriticalSection(&_csThreadData);
+
+        if (!success || otpCode.empty())
+        {
+            OutputDebugStringW(L"[2FA-DEBUG] No OTP code available from Connect() - this shouldn't happen\n");
+            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+            SHStrDupW(L"YubiKey authentication failed.", ppwszOptionalStatusText);
+            *pcpsiOptionalStatusIcon = CPSI_ERROR;
+            return S_FALSE;
+        }
+
+        OutputDebugStringW((L"[2FA-DEBUG] Using OTP code from Connect(): " + otpCode + L"\n").c_str());
     }
-    
-    if (otpCode.empty()) {
-        OutputDebugStringW(L"[2FA-DEBUG] Failed to generate OATH code for seamless auth\n");
-        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        SHStrDupW(L"YubiKey authentication failed. No OATH credentials found on YubiKey.", ppwszOptionalStatusText);
-        *pcpsiOptionalStatusIcon = CPSI_ERROR;
-        return S_FALSE;  // Block seamless auth, allow retry
+    else
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] Touch policy is NEVER, generating code directly\n");
+
+        // Convert username to credential name for YubiKey
+        int len = WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, NULL, 0, NULL, NULL);
+        std::string credentialName(len, 0);
+        WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, &credentialName[0], len, NULL, NULL);
+        if (!credentialName.empty() && credentialName.back() == '\0') {
+            credentialName.pop_back();
+        }
+
+        // Initialize YubiKey and generate code directly (no touch required)
+        YubiKeyOATH::YubiKeyInterface yubikey;
+        std::string otpCodeNarrow;
+
+        if (yubikey.Initialize() && yubikey.IsYubiKeyPresent() && yubikey.Connect())
+        {
+            otpCodeNarrow = yubikey.CalculateTOTP(credentialName);
+            if (otpCodeNarrow.empty())
+            {
+                otpCodeNarrow = yubikey.CalculateHOTP(credentialName);
+            }
+        }
+
+        if (otpCodeNarrow.empty())
+        {
+            OutputDebugStringW(L"[2FA-DEBUG] Failed to generate YubiKey code\n");
+            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+            SHStrDupW(L"Failed to read YubiKey.", ppwszOptionalStatusText);
+            *pcpsiOptionalStatusIcon = CPSI_ERROR;
+            return S_FALSE;
+        }
+
+        // Convert to wide string
+        len = MultiByteToWideChar(CP_UTF8, 0, otpCodeNarrow.c_str(), -1, NULL, 0);
+        otpCode.resize(len);
+        MultiByteToWideChar(CP_UTF8, 0, otpCodeNarrow.c_str(), -1, &otpCode[0], len);
+        if (otpCode.back() == L'\0') otpCode.pop_back();
+
+        OutputDebugStringW((L"[2FA-DEBUG] Generated OTP code directly: " + otpCode + L"\n").c_str());
     }
-
-    // Convert OTP code to wstring
-    len = MultiByteToWideChar(CP_UTF8, 0, otpCode.c_str(), -1, NULL, 0);
-    std::wstring wOtpCode(len, 0);
-    MultiByteToWideChar(CP_UTF8, 0, otpCode.c_str(), -1, &wOtpCode[0], len);
-    if (wOtpCode.back() == L'\0') wOtpCode.pop_back(); // Remove null terminator
-
-    OutputDebugStringW((L"[2FA-DEBUG] Generated OATH code: " + wOtpCode + L"\n").c_str());
 
     // Create seamless auth request with generated code
     SeamlessAuthRequest request;
     request.username = username;
     request.domain = domain;
-    request.otp_code = wOtpCode;
+    request.otp_code = otpCode;
 
     // Call the seamless authentication API
     NetworkService& networkService = NetworkService::GetInstance();
@@ -645,19 +752,36 @@ HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SER
 
     bool success = networkService.SeamlessYubiKeyAuth(request, response);
 
-    if (success && response.success) {
+    if (success && response.success)
+    {
         OutputDebugStringW(L"[2FA-DEBUG] Seamless YubiKey authentication successful - proceeding with login\n");
         CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Seamless YubiKey authentication successful");
-        
+
+        // Clear the stored OTP code after successful use
+        EnterCriticalSection(&_csThreadData);
+        _threadComplete = false;
+        _threadSuccess = false;
+        _threadOtpCode.clear();
+        LeaveCriticalSection(&_csThreadData);
+
         // Authentication successful - allow flow to continue to credential serialization
         OutputDebugStringW(L"[2FA-DEBUG] Seamless authentication complete - returning to main flow for credential serialization\n");
         return S_OK;
-    } else {
+    }
+    else
+    {
         OutputDebugStringW(L"[2FA-DEBUG] Seamless YubiKey authentication failed - falling back to manual OTP\n");
         std::wstring errorMsg = L"YubiKey authentication failed. Please enter your verification code manually.";
-        
+
         CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"Seamless YubiKey authentication failed");
-        
+
+        // Clear the stored OTP code after failed use
+        EnterCriticalSection(&_csThreadData);
+        _threadComplete = false;
+        _threadSuccess = false;
+        _threadOtpCode.clear();
+        LeaveCriticalSection(&_csThreadData);
+
         // Fall back to showing OTP field
         HRESULT hr = SwitchToSmartOtpStep();
         if (SUCCEEDED(hr))
@@ -1581,19 +1705,19 @@ HRESULT CustomCredential::SwitchToTOTPSetup()
     if (_pCredProvCredentialEvents)
     {
         // Hide password field
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_PASSWORD, CPFS_HIDDEN);
-        
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_PASSWORD, CPFS_HIDDEN);
+
         // Show QR code image
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_QR_CODE_IMAGE, CPFS_DISPLAY_IN_SELECTED_TILE);
-        
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_QR_CODE_IMAGE, CPFS_DISPLAY_IN_SELECTED_TILE);
+
         // Show instruction text
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_SETUP_INSTRUCTION, CPFS_DISPLAY_IN_SELECTED_TILE);
-        
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_SETUP_INSTRUCTION, CPFS_DISPLAY_IN_SELECTED_TILE);
+
         // Show TOTP input field
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_TOTP_INPUT, CPFS_DISPLAY_IN_SELECTED_TILE);
-        
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_TOTP_INPUT, CPFS_DISPLAY_IN_SELECTED_TILE);
+
         // Show setup button
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_SETUP_BUTTON, CPFS_DISPLAY_IN_SELECTED_TILE);
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_SETUP_BUTTON, CPFS_DISPLAY_IN_SELECTED_TILE);
     }
     
     return S_OK;
@@ -1653,17 +1777,17 @@ HRESULT CustomCredential::CompleteTOTPSetup(PCWSTR pwzTotpCode)
     if (_pCredProvCredentialEvents)
     {
         // Show success message
-        _pCredProvCredentialEvents->SetFieldString(this, SFI_FAILURE_TEXT, L"TOTP setup completed successfully!");
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_FAILURE_TEXT, CPFS_DISPLAY_IN_SELECTED_TILE);
-        
+        _pCredProvCredentialEvents->SetFieldString(CREDENTIAL_INTERFACE_CAST, SFI_FAILURE_TEXT, L"TOTP setup completed successfully!");
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_FAILURE_TEXT, CPFS_DISPLAY_IN_SELECTED_TILE);
+
         // Hide setup fields
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_QR_CODE_IMAGE, CPFS_HIDDEN);
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_SETUP_INSTRUCTION, CPFS_HIDDEN);
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_TOTP_INPUT, CPFS_HIDDEN);
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_SETUP_BUTTON, CPFS_HIDDEN);
-        
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_QR_CODE_IMAGE, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_SETUP_INSTRUCTION, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_TOTP_INPUT, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_SETUP_BUTTON, CPFS_HIDDEN);
+
         // Show password field again
-        _pCredProvCredentialEvents->SetFieldState(this, SFI_PASSWORD, CPFS_DISPLAY_IN_SELECTED_TILE);
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_PASSWORD, CPFS_DISPLAY_IN_SELECTED_TILE);
     }
     
     return S_OK;
@@ -1672,21 +1796,21 @@ HRESULT CustomCredential::CompleteTOTPSetup(PCWSTR pwzTotpCode)
 HRESULT CustomCredential::ConvertBase64ToBitmap(const std::string& base64Data, HBITMAP* phBitmap)
 {
     if (!phBitmap) return E_POINTER;
-    
+
     *phBitmap = nullptr;
-    
+
     // Convert to wide string for NetworkService
     int len = MultiByteToWideChar(CP_UTF8, 0, base64Data.c_str(), -1, nullptr, 0);
     if (len == 0) return E_FAIL;
-    
+
     std::wstring wideBase64(len, L'\0');
     MultiByteToWideChar(CP_UTF8, 0, base64Data.c_str(), -1, &wideBase64[0], len);
     wideBase64.resize(len - 1); // Remove null terminator
-    
+
     // Use NetworkService to create QR code bitmap
     NetworkService& networkService = NetworkService::GetInstance();
     *phBitmap = networkService.CreateQRCodeBitmap(wideBase64);
-    
+
     if (*phBitmap)
     {
         OutputDebugStringW(L"[2FA-DEBUG] Successfully created QR code bitmap\n");
@@ -1695,16 +1819,169 @@ HRESULT CustomCredential::ConvertBase64ToBitmap(const std::string& base64Data, H
     else
     {
         OutputDebugStringW(L"[2FA-DEBUG] Failed to create QR code bitmap, creating placeholder\n");
-        
+
         // Create a placeholder bitmap if QR code creation fails
         HDC hdc = GetDC(nullptr);
         if (!hdc) return E_FAIL;
-        
+
         // Create a 192x192 placeholder bitmap (standard credential provider image size)
         *phBitmap = CreateCompatibleBitmap(hdc, 192, 192);
         ReleaseDC(nullptr, hdc);
-        
+
         return *phBitmap ? S_OK : E_FAIL;
     }
+}
+
+//
+// IConnectableCredentialProviderCredential::Connect
+//
+// Called before GetSerialization to perform long-running authentication operations.
+// This is the proper place to handle YubiKey touch-required operations with user feedback.
+//
+HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
+{
+    OutputDebugStringW(L"[2FA-DEBUG] Connect called\n");
+
+    // Only handle YubiKey authentication if touch is required
+    if (_smartLoginFlow.touch_policy != L"ALWAYS")
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] Touch policy not ALWAYS, skipping Connect handling\n");
+        return S_OK;
+    }
+
+    // Extract username and domain
+    std::wstring username, domain;
+    ExtractUsernameAndDomain(username, domain);
+
+    // Show status message to user
+    pqcws->SetStatusMessage(L"Please touch your YubiKey when it blinks...");
+    OutputDebugStringW(L"[2FA-DEBUG] Showing touch prompt via Connect\n");
+
+    // Convert username to credential name for YubiKey
+    int len = WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, NULL, 0, NULL, NULL);
+    std::string credentialName(len, 0);
+    WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, &credentialName[0], len, NULL, NULL);
+    if (!credentialName.empty() && credentialName.back() == '\0') {
+        credentialName.pop_back();
+    }
+
+    // Create thread data
+    YubiKeyThreadData* pThreadData = new YubiKeyThreadData;
+    pThreadData->pThis = this;
+    pThreadData->credentialName = credentialName;
+
+    // Reset thread state
+    EnterCriticalSection(&_csThreadData);
+    _threadComplete = false;
+    _threadSuccess = false;
+    _threadOtpCode.clear();
+    LeaveCriticalSection(&_csThreadData);
+
+    // Start the YubiKey thread
+    _hYubiKeyThread = CreateThread(NULL, 0, YubiKeyOATHThread, pThreadData, 0, NULL);
+    if (!_hYubiKeyThread)
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to create YubiKey thread\n");
+        delete pThreadData;
+        pqcws->SetStatusMessage(L"Failed to start YubiKey authentication.");
+        return E_FAIL;
+    }
+
+    // Poll for completion while checking if user wants to cancel
+    OutputDebugStringW(L"[2FA-DEBUG] Polling for YubiKey thread completion\n");
+    HRESULT hrContinue = S_OK;
+    bool threadFinished = false;
+
+    while (!threadFinished && hrContinue == S_OK)
+    {
+        // Check if thread completed
+        EnterCriticalSection(&_csThreadData);
+        threadFinished = _threadComplete;
+        LeaveCriticalSection(&_csThreadData);
+
+        if (!threadFinished)
+        {
+            // Check if user wants to cancel
+            hrContinue = pqcws->QueryContinue();
+
+            if (hrContinue != S_OK)
+            {
+                OutputDebugStringW(L"[2FA-DEBUG] User cancelled or system requested stop\n");
+                // User clicked Cancel or system wants us to stop
+                break;
+            }
+
+            // Sleep briefly to avoid busy-waiting
+            Sleep(100);
+        }
+    }
+
+    // Wait for thread to finish (with timeout)
+    DWORD waitResult = WaitForSingleObject(_hYubiKeyThread, 5000);
+
+    if (waitResult == WAIT_TIMEOUT)
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] YubiKey thread timed out in Connect\n");
+        CloseHandle(_hYubiKeyThread);
+        _hYubiKeyThread = nullptr;
+
+        pqcws->SetStatusMessage(L"YubiKey authentication timed out.");
+        return E_FAIL;
+    }
+
+    CloseHandle(_hYubiKeyThread);
+    _hYubiKeyThread = nullptr;
+
+    // Check if user cancelled
+    if (hrContinue != S_OK)
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] Operation was cancelled by user\n");
+        return E_ABORT;
+    }
+
+    // Check thread result
+    EnterCriticalSection(&_csThreadData);
+    bool success = _threadSuccess;
+    std::wstring otpCode = _threadOtpCode;
+    LeaveCriticalSection(&_csThreadData);
+
+    if (!success || otpCode.empty())
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] YubiKey thread failed to generate code\n");
+        pqcws->SetStatusMessage(L"Failed to read YubiKey.");
+        return E_FAIL;
+    }
+
+    OutputDebugStringW((L"[2FA-DEBUG] YubiKey code generated successfully: " + otpCode + L"\n").c_str());
+    pqcws->SetStatusMessage(L"YubiKey authenticated successfully!");
+
+    return S_OK;
+}
+
+//
+// IConnectableCredentialProviderCredential::Disconnect
+//
+// Called to clean up connection resources
+//
+HRESULT CustomCredential::Disconnect()
+{
+    OutputDebugStringW(L"[2FA-DEBUG] Disconnect called\n");
+
+    // Clean up any YubiKey thread resources
+    if (_hYubiKeyThread)
+    {
+        WaitForSingleObject(_hYubiKeyThread, 5000);
+        CloseHandle(_hYubiKeyThread);
+        _hYubiKeyThread = nullptr;
+    }
+
+    // Reset thread state
+    EnterCriticalSection(&_csThreadData);
+    _threadComplete = false;
+    _threadSuccess = false;
+    _threadOtpCode.clear();
+    LeaveCriticalSection(&_csThreadData);
+
+    return S_OK;
 }
 
