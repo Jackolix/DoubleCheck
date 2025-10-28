@@ -157,6 +157,18 @@ HRESULT CustomCredential::UnAdvise()
     return S_OK;
 }
 
+//
+// ICredentialProviderCredential::SetSelected
+//
+// Called when the user selects this credential tile in the LogonUI.
+// We use this opportunity to pre-fetch the user's 2FA status from the backend server.
+//
+// This is CRITICAL because:
+// - Connect() is called immediately after SetSelected() (before GetSerialization())
+// - Connect() needs to know the touch_policy to decide whether to show the YubiKey touch prompt
+// - If we don't fetch it here, Connect() would have to make a synchronous network call
+//   or skip the prompt entirely
+//
 HRESULT CustomCredential::SetSelected(_Out_ BOOL* pbAutoLogon)
 {
     OutputDebugStringW(L"[2FA-DEBUG] SetSelected called\n");
@@ -194,12 +206,38 @@ HRESULT CustomCredential::SetSelected(_Out_ BOOL* pbAutoLogon)
 
 HRESULT CustomCredential::SetDeselected()
 {
+    OutputDebugStringW(L"[2FA-DEBUG] SetDeselected called - cleaning up state\n");
+
     HRESULT hr = S_OK;
+
+    // Clear password field securely
     if (_rgFieldStrings[SFI_PASSWORD])
     {
         size_t lenPassword = wcslen(_rgFieldStrings[SFI_PASSWORD]);
         SecureZeroMemory(_rgFieldStrings[SFI_PASSWORD], lenPassword * sizeof(*_rgFieldStrings[SFI_PASSWORD]));
     }
+
+    // Reset smart login flow state
+    _smartLoginFlow = UserStatusResponse();
+
+    // Reset thread state if any operation was in progress
+    EnterCriticalSection(&_csThreadData);
+    _threadComplete = false;
+    _threadSuccess = false;
+    _threadOtpCode.clear();
+    LeaveCriticalSection(&_csThreadData);
+
+    // Clean up thread handle if it exists
+    if (_hYubiKeyThread)
+    {
+        // Don't wait long - if thread is still running, it will be cleaned up in destructor
+        WaitForSingleObject(_hYubiKeyThread, 1000);
+        CloseHandle(_hYubiKeyThread);
+        _hYubiKeyThread = nullptr;
+    }
+
+    OutputDebugStringW(L"[2FA-DEBUG] SetDeselected cleanup complete\n");
+
     return hr;
 }
 
@@ -1835,8 +1873,21 @@ HRESULT CustomCredential::ConvertBase64ToBitmap(const std::string& base64Data, H
 //
 // IConnectableCredentialProviderCredential::Connect
 //
-// Called before GetSerialization to perform long-running authentication operations.
-// This is the proper place to handle YubiKey touch-required operations with user feedback.
+// Called by Windows LogonUI AFTER SetSelected() and BEFORE GetSerialization().
+// This is the officially supported location for long-running authentication operations.
+//
+// Flow for YubiKey with touch_policy="ALWAYS":
+//   1. SetSelected() pre-fetches user status (including touch_policy) into _smartLoginFlow
+//   2. Connect() is called and checks _smartLoginFlow.touch_policy
+//   3. If touch_policy is "ALWAYS":
+//      - Shows status message "Please touch your YubiKey when it blinks..."
+//      - Starts background thread to perform YubiKey OATH operation (which blocks waiting for touch)
+//      - Polls IQueryContinueWithStatus::QueryContinue() to allow user to cancel
+//      - Stores generated OTP code in _threadOtpCode for later use
+//   4. GetSerialization() retrieves the stored OTP code and performs authentication
+//
+// For YubiKey with touch_policy="NEVER", Connect() does nothing and GetSerialization()
+// generates the code directly (no user interaction needed).
 //
 HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
 {
@@ -1846,6 +1897,18 @@ HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
     if (_smartLoginFlow.touch_policy != L"ALWAYS")
     {
         OutputDebugStringW(L"[2FA-DEBUG] Touch policy not ALWAYS, skipping Connect handling\n");
+        return S_OK;
+    }
+
+    // Check if we already have a valid OTP code from a previous Connect() call
+    EnterCriticalSection(&_csThreadData);
+    bool alreadyHaveCode = _threadSuccess && !_threadOtpCode.empty();
+    LeaveCriticalSection(&_csThreadData);
+
+    if (alreadyHaveCode)
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] Already have YubiKey code from previous Connect() call\n");
+        pqcws->SetStatusMessage(L"YubiKey authenticated successfully!");
         return S_OK;
     }
 
