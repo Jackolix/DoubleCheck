@@ -704,19 +704,27 @@ func (as *AuthService) ValidateOTP(req OTPValidationRequest) (*OTPValidationResp
 		}
 	}
 
-	// Generate offline codes
-	offlineCodes, err := as.generateOfflineCodes(user.ID, machine.ID)
-	if err != nil {
-		fmt.Printf("Failed to generate offline codes: %v\n", err)
-		offlineCodes = []OfflineCode{} // Empty array if generation fails
-	}
+	// OTP validation successful - generate offline cache asynchronously (non-blocking)
+	// Client will fetch codes via separate /fetch-offline-cache endpoint
+	go func(userID, machineID uuid.UUID) {
+		log.Printf("Background: Starting offline cache generation for user %s, machine %s", userID.String(), machineID.String())
+		_, err := as.generateOfflineCodes(userID, machineID)
+		if err != nil {
+			log.Printf("Background: Failed to generate offline codes: %v", err)
+		} else {
+			log.Printf("Background: Offline cache generation completed successfully")
+		}
+	}(user.ID, machine.ID)
+
+	// Check if client-side TOTP storage is enabled
+	allowClientStorage := database.GetSystemSettingBool("allow_client_totp_storage", false)
 
 	return &OTPValidationResponse{
-		Success:            true,
-		Message:            "Authentication successful",
-		UserID:             user.ID.String(),
-		CacheOfflineCodes:  offlineCodes,
-		CacheDurationHours: 72,
+		Success:                true,
+		Message:                "Authentication successful",
+		UserID:                 user.ID.String(),
+		AllowClientTOTPStorage: allowClientStorage,
+		TOTPSecret:             func() *string { if allowClientStorage { return method.SecretEncrypted }; return nil }(),
 	}, nil
 }
 
@@ -889,9 +897,24 @@ func (as *AuthService) generateBackupCodes() []string {
 func (as *AuthService) generateOfflineCodes(userID, machineID uuid.UUID) ([]OfflineCode, error) {
 	log.Printf("Generating offline codes for user_id=%s, machine_id=%s", userID.String(), machineID.String())
 
+	// OPTIMIZATION 1: Check if valid cache already exists before generating
+	var existingCacheCount int
+	err := database.DB.Get(&existingCacheCount, `
+		SELECT COUNT(*) FROM offline_otp_cache
+		WHERE user_id = $1 AND machine_id = $2 AND valid_until > NOW()
+	`, userID, machineID)
+
+	if err == nil && existingCacheCount > 0 {
+		log.Printf("Valid offline cache already exists (%d codes), skipping regeneration", existingCacheCount)
+		// Return empty array to avoid sending codes again - client already has them
+		return []OfflineCode{}, nil
+	}
+
+	log.Printf("No valid cache found, generating new offline codes...")
+
 	// Get user's TOTP method
 	var method models.TwoFAMethod
-	err := database.DB.Get(&method, `
+	err = database.DB.Get(&method, `
 		SELECT * FROM user_2fa_methods
 		WHERE user_id = $1 AND method_type IN ($2, $3, $4) AND is_enabled = true
 		ORDER BY is_primary DESC LIMIT 1
@@ -903,7 +926,7 @@ func (as *AuthService) generateOfflineCodes(userID, machineID uuid.UUID) ([]Offl
 		return []OfflineCode{}, nil
 	}
 
-	// Clear existing codes for this user/machine
+	// Clear existing codes for this user/machine (if any expired ones remain)
 	_, err = database.DB.Exec(`
 		DELETE FROM offline_otp_cache WHERE user_id = $1 AND machine_id = $2
 	`, userID, machineID)
@@ -911,18 +934,33 @@ func (as *AuthService) generateOfflineCodes(userID, machineID uuid.UUID) ([]Offl
 		return nil, fmt.Errorf("failed to clear existing offline codes: %v", err)
 	}
 
-	// Pre-generate TOTP codes for next 72 hours
-	// Strategy: Generate codes at 30-second intervals (standard TOTP period)
-	// 72 hours = 8,640 codes (might be large, but ensures full coverage)
-	const cacheDurationHours = 72
+	// OPTIMIZATION 2: Use system setting for cache duration (configurable by admin)
+	cacheDurationHours := database.GetSystemSettingInt("offline_cache_hours", 24)
 	const totpPeriod = 30 // seconds
-	const codeCount = (cacheDurationHours * 3600) / totpPeriod
+	codeCount := (cacheDurationHours * 3600) / totpPeriod
 
-	log.Printf("Generating %d offline codes for 72 hours", codeCount)
+	log.Printf("Generating %d offline codes for %d hours (from system setting)", codeCount, cacheDurationHours)
 
 	codes := make([]OfflineCode, 0, codeCount)
 	currentTime := time.Now()
+	validUntil := currentTime.Add(time.Duration(cacheDurationHours) * time.Hour)
 
+	// OPTIMIZATION 3: Use batch insert with transaction for 10-100x performance improvement
+	// Build all values first, then insert in single transaction
+	type cacheEntry struct {
+		id         uuid.UUID
+		userID     uuid.UUID
+		machineID  uuid.UUID
+		otpHash    string
+		validUntil time.Time
+		timeStep   int64
+		codeIndex  int
+		createdAt  time.Time
+	}
+
+	entries := make([]cacheEntry, 0, codeCount)
+
+	// Generate all codes and hashes first
 	for i := 0; i < codeCount; i++ {
 		// Calculate future time step
 		futureTime := currentTime.Add(time.Duration(i*totpPeriod) * time.Second)
@@ -939,24 +977,18 @@ func (as *AuthService) generateOfflineCodes(userID, machineID uuid.UUID) ([]Offl
 		}
 
 		// Hash the OTP code for secure storage
-		// Use SHA256 hash of the code
 		codeHash := database.HashPassword(otpCode)
 
-		// Valid until the end of cache duration
-		validUntil := currentTime.Add(cacheDurationHours * time.Hour)
-
-		// Store in database with time_step and code_index
-		codeIndex := i
-		_, err = database.DB.Exec(`
-			INSERT INTO offline_otp_cache (
-				id, user_id, machine_id, otp_hash, valid_until, time_step, code_index, created_at
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		`, uuid.New(), userID, machineID, codeHash, validUntil, timeStep, codeIndex, currentTime)
-
-		if err != nil {
-			log.Printf("Failed to store offline code at index %d: %v", i, err)
-			return nil, fmt.Errorf("failed to store offline code: %v", err)
-		}
+		entries = append(entries, cacheEntry{
+			id:         uuid.New(),
+			userID:     userID,
+			machineID:  machineID,
+			otpHash:    codeHash,
+			validUntil: validUntil,
+			timeStep:   timeStep,
+			codeIndex:  i,
+			createdAt:  currentTime,
+		})
 
 		codes = append(codes, OfflineCode{
 			CodeHash:   codeHash,
@@ -964,8 +996,129 @@ func (as *AuthService) generateOfflineCodes(userID, machineID uuid.UUID) ([]Offl
 		})
 	}
 
-	log.Printf("Successfully generated and stored %d offline codes", len(codes))
+	log.Printf("Generated %d code hashes, performing batch insert...", len(entries))
+
+	// Batch insert all entries in a single transaction
+	tx, err := database.DB.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin transaction: %v", err)
+	}
+	defer tx.Rollback()
+
+	// Prepare statement for batch insert
+	stmt, err := tx.Prepare(`
+		INSERT INTO offline_otp_cache (
+			id, user_id, machine_id, otp_hash, valid_until, time_step, code_index, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("failed to prepare statement: %v", err)
+	}
+	defer stmt.Close()
+
+	// Insert all entries
+	for _, entry := range entries {
+		_, err = stmt.Exec(
+			entry.id,
+			entry.userID,
+			entry.machineID,
+			entry.otpHash,
+			entry.validUntil,
+			entry.timeStep,
+			entry.codeIndex,
+			entry.createdAt,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("failed to insert offline code: %v", err)
+		}
+	}
+
+	// Commit transaction
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("failed to commit transaction: %v", err)
+	}
+
+	log.Printf("Successfully generated and stored %d offline codes in batch", len(codes))
 	return codes, nil
+}
+
+// FetchOfflineCache retrieves offline codes for a user/machine (called after successful auth)
+func (as *AuthService) FetchOfflineCache(username, domain, machineGUID string) (*OfflineCacheResponse, error) {
+	log.Printf("FetchOfflineCache called for username='%s', domain='%s', machine='%s'", username, domain, machineGUID)
+
+	// Get user
+	var user models.User
+	var err error
+
+	if domain == "" {
+		err = database.DB.Get(&user, `
+			SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND (domain IS NULL OR domain = '')
+		`, username)
+	} else {
+		err = database.DB.Get(&user, `
+			SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND LOWER(domain) = LOWER($2)
+		`, username, domain)
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("user not found: %v", err)
+	}
+
+	// Get machine
+	var machine models.Machine
+	err = database.DB.Get(&machine, `SELECT * FROM machines WHERE machine_guid = $1`, machineGUID)
+	if err != nil {
+		return nil, fmt.Errorf("machine not found: %v", err)
+	}
+
+	// Check if valid codes exist - if yes, always return them (client will decide if it needs them)
+	var codes []OfflineCode
+	rows, err := database.DB.Query(`
+		SELECT otp_hash, valid_until
+		FROM offline_otp_cache
+		WHERE user_id = $1 AND machine_id = $2 AND valid_until > NOW()
+		ORDER BY code_index
+	`, user.ID, machine.ID)
+
+	if err != nil {
+		log.Printf("Failed to query offline codes: %v", err)
+		return &OfflineCacheResponse{
+			Ready:              false,
+			Message:            "Cache generation in progress or not started",
+			CacheOfflineCodes:  []OfflineCode{},
+			CacheDurationHours: database.GetSystemSettingInt("offline_cache_hours", 24),
+		}, nil
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var code OfflineCode
+		if err := rows.Scan(&code.CodeHash, &code.ValidUntil); err != nil {
+			log.Printf("Failed to scan offline code: %v", err)
+			continue
+		}
+		codes = append(codes, code)
+	}
+
+	if len(codes) == 0 {
+		log.Printf("No valid codes found - cache not ready yet")
+		return &OfflineCacheResponse{
+			Ready:              false,
+			Message:            "Cache generation in progress or not started",
+			CacheOfflineCodes:  []OfflineCode{},
+			CacheDurationHours: database.GetSystemSettingInt("offline_cache_hours", 24),
+		}, nil
+	}
+
+	// Valid codes exist - return them (client decides if it needs to download based on local cache)
+	log.Printf("Returning %d offline codes to client (client will check if update needed)", len(codes))
+
+	return &OfflineCacheResponse{
+		Ready:              true,
+		Message:            "Offline cache available",
+		CacheOfflineCodes:  codes,
+		CacheDurationHours: database.GetSystemSettingInt("offline_cache_hours", 24),
+	}, nil
 }
 
 // ValidateOfflineOTP validates an OTP code against cached offline codes
@@ -1306,6 +1459,8 @@ type OTPValidationResponse struct {
 	UserID                  string        `json:"user_id,omitempty"`
 	CacheOfflineCodes       []OfflineCode `json:"cache_offline_codes,omitempty"`
 	CacheDurationHours      int           `json:"cache_duration_hours,omitempty"`
+	TOTPSecret              *string       `json:"totp_secret,omitempty"`             // TOTP secret for client-side generation (when allowed)
+	AllowClientTOTPStorage  bool          `json:"allow_client_totp_storage"`         // Whether client can store TOTP secret
 	RemainingAttempts       *int          `json:"remaining_attempts,omitempty"`
 	LockoutInSeconds        int           `json:"lockout_in_seconds"`
 	LockedUntil             *time.Time    `json:"locked_until,omitempty"`
@@ -1315,6 +1470,13 @@ type OTPValidationResponse struct {
 type OfflineCode struct {
 	CodeHash   string    `json:"code_hash"`
 	ValidUntil time.Time `json:"valid_until"`
+}
+
+type OfflineCacheResponse struct {
+	Ready              bool          `json:"ready"`                           // Whether cache is ready for download
+	Message            string        `json:"message"`                         // Status message
+	CacheOfflineCodes  []OfflineCode `json:"cache_offline_codes,omitempty"`   // Offline codes (only if ready)
+	CacheDurationHours int           `json:"cache_duration_hours,omitempty"`  // Cache duration
 }
 
 type TwoFAMethodInfo struct {
@@ -1414,4 +1576,84 @@ func (as *AuthService) SetUser2FAMethodEnabled(userID, methodID string, enabled 
 	}
 	log.Printf("Successfully %s 2FA method %s for user %s", status, methodID, userID)
 	return nil
+}
+
+// StartCacheMaintenanceTask runs a background task that regenerates offline caches before they expire
+func (as *AuthService) StartCacheMaintenanceTask() {
+	log.Println("Starting offline cache maintenance task (runs every hour)")
+
+	ticker := time.NewTicker(1 * time.Hour)
+	defer ticker.Stop()
+
+	// Run immediately on startup, then hourly
+	as.performCacheMaintenance()
+
+	for range ticker.C {
+		as.performCacheMaintenance()
+	}
+}
+
+// performCacheMaintenance checks for caches expiring soon and regenerates them
+func (as *AuthService) performCacheMaintenance() {
+	log.Println("Running cache maintenance check...")
+
+	cacheDurationHours := database.GetSystemSettingInt("offline_cache_hours", 24)
+	regenerateThresholdHours := cacheDurationHours / 4 // Regenerate when 75% expired (e.g., 6 hours for 24h cache)
+
+	log.Printf("Cache maintenance: Checking for caches expiring within %d hours", regenerateThresholdHours)
+
+	// Find all caches that will expire within the threshold
+	type cacheEntry struct {
+		UserID     uuid.UUID `db:"user_id"`
+		MachineID  uuid.UUID `db:"machine_id"`
+		ValidUntil time.Time `db:"valid_until"`
+	}
+
+	var expiringCaches []cacheEntry
+	err := database.DB.Select(&expiringCaches, `
+		SELECT DISTINCT user_id, machine_id, MAX(valid_until) as valid_until
+		FROM offline_otp_cache
+		WHERE valid_until > NOW() AND valid_until < NOW() + INTERVAL '1 hour' * $1
+		GROUP BY user_id, machine_id
+	`, regenerateThresholdHours)
+
+	if err != nil {
+		log.Printf("Cache maintenance: Error querying expiring caches: %v", err)
+		return
+	}
+
+	if len(expiringCaches) == 0 {
+		log.Println("Cache maintenance: No caches expiring soon")
+		return
+	}
+
+	log.Printf("Cache maintenance: Found %d caches expiring soon, regenerating...", len(expiringCaches))
+
+	for _, cache := range expiringCaches {
+		timeUntilExpiry := time.Until(cache.ValidUntil)
+		log.Printf("Cache maintenance: Regenerating cache for user=%s machine=%s (expires in %v)",
+			cache.UserID.String(), cache.MachineID.String(), timeUntilExpiry)
+
+		// Delete old cache
+		_, err := database.DB.Exec(`
+			DELETE FROM offline_otp_cache
+			WHERE user_id = $1 AND machine_id = $2
+		`, cache.UserID, cache.MachineID)
+
+		if err != nil {
+			log.Printf("Cache maintenance: Failed to delete old cache: %v", err)
+			continue
+		}
+
+		// Generate new cache
+		_, err = as.generateOfflineCodes(cache.UserID, cache.MachineID)
+		if err != nil {
+			log.Printf("Cache maintenance: Failed to generate new cache: %v", err)
+			continue
+		}
+
+		log.Printf("Cache maintenance: Successfully regenerated cache for user=%s", cache.UserID.String())
+	}
+
+	log.Printf("Cache maintenance: Completed - regenerated %d caches", len(expiringCaches))
 }

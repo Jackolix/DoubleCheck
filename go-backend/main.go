@@ -98,6 +98,7 @@ func main() {
 	api.HandleFunc("/auth/user/setup-yubikey-otp", handleSetupYubiKeyOTP(authService)).Methods("POST")
 	api.HandleFunc("/auth/user/verify-totp-setup", handleVerifyTOTPSetup(authService)).Methods("POST")
 	api.HandleFunc("/auth/validate-otp", handleValidateOTP(authService)).Methods("POST")
+	api.HandleFunc("/auth/fetch-offline-cache", handleFetchOfflineCache(authService)).Methods("POST")
 	api.HandleFunc("/auth/validate-offline", handleValidateOfflineOTP(authService)).Methods("POST")
 	api.HandleFunc("/auth/seamless-yubikey", handleSeamlessYubiKeyAuth(authService)).Methods("POST")
 
@@ -303,6 +304,9 @@ func main() {
 	fmt.Println("    GET  /api/v1/health")
 	fmt.Println("  Debug:")
 	fmt.Println("    GET  /api/v1/debug/machines")
+
+	// Start background task for cache maintenance (regenerate before expiry)
+	go authService.StartCacheMaintenanceTask()
 
 	log.Fatal(http.ListenAndServe(":"+port, r))
 }
@@ -734,6 +738,35 @@ func handleValidateOTP(authService *services.AuthService) http.HandlerFunc {
 			} else {
 				w.WriteHeader(http.StatusUnauthorized)
 			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
+func handleFetchOfflineCache(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		machine := r.Context().Value("machine").(*models.Machine)
+
+		var req struct {
+			Username string `json:"username"`
+			Domain   string `json:"domain"`
+		}
+
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid JSON", http.StatusBadRequest)
+			return
+		}
+
+		log.Printf("Fetch offline cache for %s@%s from machine %s",
+			req.Username, req.Domain, machine.MachineGUID)
+
+		response, err := authService.FetchOfflineCache(req.Username, req.Domain, machine.MachineGUID)
+		if err != nil {
+			log.Printf("Error fetching offline cache: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
 		}
 
 		w.Header().Set("Content-Type", "application/json")

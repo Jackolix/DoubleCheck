@@ -175,6 +175,7 @@ public:
 
     // Authentication methods
     bool ValidateOTP(const AuthRequest& request, AuthResponse& response);
+    bool FetchOfflineCache(const AuthRequest& request, AuthResponse& response);
     bool RegisterMachine(const MachineRegistrationRequest& request, MachineRegistrationResponse& response);
     bool SendHeartbeat(const std::wstring& machineGuid, const std::wstring& status);
     

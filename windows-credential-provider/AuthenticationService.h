@@ -83,7 +83,10 @@ public:
     // Offline validation
     bool ValidateOfflineOTP(const std::string& username, const std::string& domain, const std::string& otpCode);
     bool HasOfflineCache(const std::string& username, const std::string& domain);
-    
+
+    // Offline cache fetching (synchronous, fast timeout)
+    bool TryFetchOfflineCodesWithTimeout(const std::string& username, const std::string& domain, int timeoutSeconds);
+
     // Configuration and status
     bool IsServerReachable();
     bool Is2FAEnabled();
@@ -144,6 +147,7 @@ private:
     static const std::string ENDPOINT_SETUP_TOTP;
     static const std::string ENDPOINT_VERIFY_TOTP;
     static const std::string ENDPOINT_VALIDATE_OTP;
+    static const std::string ENDPOINT_FETCH_OFFLINE_CACHE;
     static const int SERVER_CHECK_INTERVAL;
     static const int MAX_OTP_LENGTH;
     static const int MIN_OTP_LENGTH;

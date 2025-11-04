@@ -550,19 +550,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_username_domain_unique_idx ON users (use
 		{"deploy_token_enabled", "true", "Allow deploy token registration"},
 		{"manual_token_enabled", "true", "Allow manual token registration"},
 		{"2fa_enforcement", `"all_users"`, "2FA enforcement mode: all_users, registered_only, disabled"},
-		{"offline_cache_hours", "72", "Default offline cache duration in hours"},
+		{"offline_cache_hours", "24", "Default offline cache duration in hours (reduced from 72 for performance)"},
 		{"max_failed_attempts", "3", "Maximum failed authentication attempts before lockout"},
 		{"lockout_duration_minutes", "30", "Account lockout duration in minutes"},
 		{"secret_expiry_days", "90", "Client secret expiry duration in days"},
+		{"allow_client_totp_storage", "false", "Allow clients to store TOTP secrets locally (less secure but no server-side cache needed)"},
 	}
 
 	for _, setting := range systemSettings {
 		_, err = DB.Exec(`
 			INSERT INTO system_settings (key, value, description) VALUES ($1, $2, $3)
-			ON CONFLICT (key) DO NOTHING
+			ON CONFLICT (key) DO UPDATE SET
+				value = EXCLUDED.value,
+				description = EXCLUDED.description,
+				updated_at = NOW()
 		`, setting.key, setting.value, setting.desc)
 		if err != nil {
-			log.Printf("Warning: failed to insert system setting %s: %v", setting.key, err)
+			log.Printf("Warning: failed to upsert system setting %s: %v", setting.key, err)
 		}
 	}
 
@@ -761,25 +765,129 @@ func addColumnIfNotExists(tableName, columnName, columnDefinition string) error 
 	var exists bool
 	err := DB.Get(&exists, `
 		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns 
-			WHERE table_name = $1 
+			SELECT 1 FROM information_schema.columns
+			WHERE table_name = $1
 			AND column_name = $2
 			AND table_schema = 'public'
 		)
 	`, tableName, columnName)
-	
+
 	if err != nil {
 		return fmt.Errorf("failed to check column existence: %v", err)
 	}
-	
+
 	if !exists {
 		log.Printf("Adding missing column: %s.%s", tableName, columnName)
 		_, err = DB.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", tableName, columnName, columnDefinition))
 		if err != nil {
 			return fmt.Errorf("failed to add column: %v", err)
 		}
+		log.Printf("Successfully added column: %s.%s", tableName, columnName)
 	}
-	
+
+	return nil
+}
+
+// runSchemaMigrations adds missing columns to existing tables
+func runSchemaMigrations() error {
+	log.Println("Running schema migrations...")
+
+	// Migration: Add username and domain columns to auth_attempts table
+	if err := addColumnIfNotExists("auth_attempts", "username", "VARCHAR(255)"); err != nil {
+		return fmt.Errorf("failed to add username column to auth_attempts: %v", err)
+	}
+	if err := addColumnIfNotExists("auth_attempts", "domain", "VARCHAR(255)"); err != nil {
+		return fmt.Errorf("failed to add domain column to auth_attempts: %v", err)
+	}
+
+	// Migration: Add time_step and code_index columns to offline_otp_cache table
+	if err := addColumnIfNotExists("offline_otp_cache", "time_step", "BIGINT"); err != nil {
+		return fmt.Errorf("failed to add time_step column to offline_otp_cache: %v", err)
+	}
+	if err := addColumnIfNotExists("offline_otp_cache", "code_index", "INTEGER"); err != nil {
+		return fmt.Errorf("failed to add code_index column to offline_otp_cache: %v", err)
+	}
+
+	// Migration: Drop old incorrect unique constraint on otp_hash and add correct one on time_step
+	var oldConstraintExists bool
+	err := DB.Get(&oldConstraintExists, `
+		SELECT EXISTS (
+			SELECT 1 FROM pg_constraint
+			WHERE conname = 'offline_otp_cache_user_id_machine_id_otp_hash_key'
+		)
+	`)
+	if err != nil {
+		log.Printf("WARNING: Failed to check for old unique constraint: %v", err)
+	} else if oldConstraintExists {
+		log.Println("Dropping old incorrect unique constraint on offline_otp_cache (otp_hash)...")
+		_, err = DB.Exec(`
+			ALTER TABLE offline_otp_cache
+			DROP CONSTRAINT IF EXISTS offline_otp_cache_user_id_machine_id_otp_hash_key
+		`)
+		if err != nil {
+			log.Printf("WARNING: Failed to drop old constraint: %v", err)
+		} else {
+			log.Println("Successfully dropped old constraint on offline_otp_cache")
+		}
+	}
+
+	// Migration: Add new correct unique constraint on time_step
+	var newConstraintExists bool
+	err = DB.Get(&newConstraintExists, `
+		SELECT EXISTS (
+			SELECT 1 FROM pg_constraint
+			WHERE conname = 'offline_otp_cache_user_id_machine_id_time_step_key'
+		)
+	`)
+	if err != nil {
+		log.Printf("WARNING: Failed to check for new unique constraint: %v", err)
+	} else if !newConstraintExists {
+		log.Println("Adding new unique constraint to offline_otp_cache (time_step)...")
+		_, err = DB.Exec(`
+			ALTER TABLE offline_otp_cache
+			ADD CONSTRAINT offline_otp_cache_user_id_machine_id_time_step_key
+			UNIQUE(user_id, machine_id, time_step)
+		`)
+		if err != nil {
+			log.Printf("WARNING: Failed to add new unique constraint: %v", err)
+		} else {
+			log.Println("Successfully added new unique constraint to offline_otp_cache")
+		}
+	}
+
+	// Migration: Ensure all system settings exist with current values
+	log.Println("Ensuring system settings are up to date...")
+	systemSettings := []struct {
+		key   string
+		value string
+		desc  string
+	}{
+		{"auto_registration_enabled", "true", "Allow automatic machine registration"},
+		{"deploy_token_enabled", "true", "Allow deploy token registration"},
+		{"manual_token_enabled", "true", "Allow manual token registration"},
+		{"2fa_enforcement", `"all_users"`, "2FA enforcement mode: all_users, registered_only, disabled"},
+		{"offline_cache_hours", "24", "Default offline cache duration in hours (reduced from 72 for performance)"},
+		{"max_failed_attempts", "3", "Maximum failed authentication attempts before lockout"},
+		{"lockout_duration_minutes", "30", "Account lockout duration in minutes"},
+		{"secret_expiry_days", "90", "Client secret expiry duration in days"},
+		{"allow_client_totp_storage", "false", "Allow clients to store TOTP secrets locally (less secure but no server-side cache needed)"},
+	}
+
+	for _, setting := range systemSettings {
+		_, err := DB.Exec(`
+			INSERT INTO system_settings (key, value, description) VALUES ($1, $2, $3)
+			ON CONFLICT (key) DO UPDATE SET
+				value = EXCLUDED.value,
+				description = EXCLUDED.description,
+				updated_at = NOW()
+		`, setting.key, setting.value, setting.desc)
+		if err != nil {
+			log.Printf("WARNING: Failed to upsert system setting %s: %v", setting.key, err)
+		}
+	}
+	log.Println("System settings updated successfully")
+
+	log.Println("Schema migrations completed successfully")
 	return nil
 }
 
@@ -832,6 +940,12 @@ func ensureAllTablesExist() error {
 	// Create indexes
 	if err := createIndexes(); err != nil {
 		return fmt.Errorf("failed to create indexes: %v", err)
+	}
+
+	// Run schema migrations to add missing columns to existing tables
+	if err := runSchemaMigrations(); err != nil {
+		log.Printf("WARNING: Failed to run schema migrations: %v", err)
+		// Don't fail startup, just log the warning
 	}
 
 	// Insert default data
@@ -1340,19 +1454,23 @@ func createSystemSettingsTable() error {
 		{"deploy_token_enabled", "true", "Allow deploy token registration"},
 		{"manual_token_enabled", "true", "Allow manual token registration"},
 		{"2fa_enforcement", `"all_users"`, "2FA enforcement mode: all_users, registered_only, disabled"},
-		{"offline_cache_hours", "72", "Default offline cache duration in hours"},
+		{"offline_cache_hours", "24", "Default offline cache duration in hours (reduced from 72 for performance)"},
 		{"max_failed_attempts", "3", "Maximum failed authentication attempts before lockout"},
 		{"lockout_duration_minutes", "30", "Account lockout duration in minutes"},
 		{"secret_expiry_days", "90", "Client secret expiry duration in days"},
+		{"allow_client_totp_storage", "false", "Allow clients to store TOTP secrets locally (less secure but no server-side cache needed)"},
 	}
 
 	for _, setting := range systemSettings {
 		_, err = DB.Exec(`
 			INSERT INTO system_settings (key, value, description) VALUES ($1, $2, $3)
-			ON CONFLICT (key) DO NOTHING
+			ON CONFLICT (key) DO UPDATE SET
+				value = EXCLUDED.value,
+				description = EXCLUDED.description,
+				updated_at = NOW()
 		`, setting.key, setting.value, setting.desc)
 		if err != nil {
-			log.Printf("Warning: failed to insert system setting %s: %v", setting.key, err)
+			log.Printf("Warning: failed to upsert system setting %s: %v", setting.key, err)
 		}
 	}
 

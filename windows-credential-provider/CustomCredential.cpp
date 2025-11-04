@@ -970,6 +970,50 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
                 CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Network OTP validation successful");
                 ApplicationLogger::GetInstance().LogInfo(L"Network OTP validation successful", L"CustomCredential");
                 OutputDebugStringW(L"[2FA-DEBUG] Network OTP validation successful\n");
+
+                // Check if we already have valid offline cache before fetching
+                bool hasValidCache = offlineCache.HasValidCache(usernameStr);
+
+                if (hasValidCache) {
+                    ApplicationLogger::GetInstance().LogInfo(L"Valid offline cache already exists - skipping fetch", L"CustomCredential");
+                    OutputDebugStringW(L"[2FA-DEBUG] Valid offline cache exists, no fetch needed\n");
+                } else {
+                    // Try to fetch offline codes for future use (non-blocking, fast request)
+                    ApplicationLogger::GetInstance().LogInfo(L"No local cache - fetching offline codes from server...", L"CustomCredential");
+                    OutputDebugStringW(L"[2FA-DEBUG] Attempting to fetch offline codes...\n");
+
+                    try {
+                        AuthRequest fetchRequest;
+                        fetchRequest.machine_guid = ConfigService::GetInstance().GetMachineGUID();
+                        fetchRequest.username = username;
+                        fetchRequest.domain = domain;
+
+                        if (NetworkService::GetInstance().FetchOfflineCache(fetchRequest, authResponse)) {
+                            if (authResponse.success && !authResponse.offline_codes.empty()) {
+                                // Store codes using OfflineCacheManager
+                                std::vector<std::string> codeHashes;
+                                for (const auto& code : authResponse.offline_codes) {
+                                    codeHashes.push_back(WideStringToString(code));
+                                }
+
+                                int cacheDurationHours = authResponse.cache_duration_hours > 0 ? authResponse.cache_duration_hours : 24;
+                                time_t expiresAt = time(NULL) + (cacheDurationHours * 3600);
+
+                                if (offlineCache.CacheOfflineCodes(usernameStr, codeHashes, expiresAt)) {
+                                    ApplicationLogger::GetInstance().LogInfo(L"Offline codes fetched and stored successfully!", L"CustomCredential");
+                                    OutputDebugStringW(L"[2FA-DEBUG] Offline codes stored successfully\n");
+                                }
+                            } else {
+                                ApplicationLogger::GetInstance().LogInfo(L"Offline codes not ready yet - server still generating", L"CustomCredential");
+                                OutputDebugStringW(L"[2FA-DEBUG] Offline codes not ready on server\n");
+                            }
+                        }
+                    } catch (...) {
+                        // Don't fail login if offline fetch fails
+                        ApplicationLogger::GetInstance().LogWarning(L"Failed to fetch offline codes - continuing with login", L"CustomCredential");
+                    }
+                }
+
                 return TRUE;
             } else if (authResponse.requires_registration) {
                 OutputDebugStringW(L"[2FA-DEBUG] User requires TOTP registration\n");

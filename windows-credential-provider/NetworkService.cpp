@@ -171,6 +171,36 @@ bool NetworkService::ValidateOTP(const AuthRequest& request, AuthResponse& respo
     }
 }
 
+bool NetworkService::FetchOfflineCache(const AuthRequest& request, AuthResponse& response) {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::FetchOfflineCache\n");
+
+    if (!initialized_ && !Initialize()) {
+        response.success = false;
+        response.message = L"Network service not initialized";
+        return false;
+    }
+
+    // Build request JSON with username and domain only
+    std::wstring escapedUsername = EscapeJsonString(request.username);
+    std::wstring escapedDomain = EscapeJsonString(request.domain);
+
+    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername +
+                              L"\",\"domain\":\"" + escapedDomain + L"\"}";
+    std::wstring jsonResponse;
+
+    std::wstring path = serverPath_ + L"/auth/fetch-offline-cache";
+
+    OutputDebugStringW(L"[2FA-DEBUG] Fetching offline cache from server\n");
+
+    if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
+        return ParseAuthResponse(jsonResponse, response);
+    } else {
+        response.success = false;
+        response.message = L"Network request failed";
+        return false;
+    }
+}
+
 bool NetworkService::RegisterMachine(const MachineRegistrationRequest& request, MachineRegistrationResponse& response) {
     OutputDebugStringW(L"[2FA-DEBUG] NetworkService::RegisterMachine\n");
     
@@ -650,23 +680,83 @@ std::wstring NetworkService::CreateJsonFromUserStatusRequest(const UserStatusReq
 }
 
 bool NetworkService::ParseAuthResponse(const std::wstring& jsonResponse, AuthResponse& response) {
-    OutputDebugStringW((L"[2FA-DEBUG] Parsing auth response: " + jsonResponse + L"\n").c_str());
-    
+    // Don't log entire response - could be 1MB+
+    OutputDebugStringW((L"[2FA-DEBUG] Parsing auth response (length: " + std::to_wstring(jsonResponse.length()) + L" chars)\n").c_str());
+
     // Check for requires_registration field
     if (jsonResponse.find(L"\"requires_registration\":true") != std::wstring::npos) {
         response.requires_registration = true;
         response.success = false;
     }
-    
+
+    // Check for ready field
+    bool isReady = jsonResponse.find(L"\"ready\":true") != std::wstring::npos;
+    OutputDebugStringW(isReady ? L"[2FA-DEBUG] Response has ready:true\n" : L"[2FA-DEBUG] Response has ready:false or missing\n");
+
     // Simple JSON parsing - look for success field
-    if (jsonResponse.find(L"\"success\":true") != std::wstring::npos) {
+    if (jsonResponse.find(L"\"success\":true") != std::wstring::npos || isReady) {
         response.success = true;
         response.message = L"Authentication successful";
         response.cache_duration_hours = 24; // Default value
+
+        // Try to parse cache_duration_hours
+        size_t durationPos = jsonResponse.find(L"\"cache_duration_hours\":");
+        if (durationPos != std::wstring::npos) {
+            durationPos += 23; // Length of "cache_duration_hours":
+            size_t endPos = jsonResponse.find_first_of(L",}", durationPos);
+            if (endPos != std::wstring::npos) {
+                std::wstring durationStr = jsonResponse.substr(durationPos, endPos - durationPos);
+                response.cache_duration_hours = _wtoi(durationStr.c_str());
+                OutputDebugStringW((L"[2FA-DEBUG] Cache duration: " + std::to_wstring(response.cache_duration_hours) + L" hours\n").c_str());
+            }
+        }
+
+        // Parse cache_offline_codes array if present
+        size_t codesArrayPos = jsonResponse.find(L"\"cache_offline_codes\":[");
+        if (codesArrayPos != std::wstring::npos) {
+            OutputDebugStringW(L"[2FA-DEBUG] Found cache_offline_codes array\n");
+            codesArrayPos += 24; // Length of "cache_offline_codes":[
+            size_t arrayEnd = jsonResponse.find(L"]", codesArrayPos);
+            if (arrayEnd != std::wstring::npos) {
+                OutputDebugStringW((L"[2FA-DEBUG] Array content length: " + std::to_wstring(arrayEnd - codesArrayPos) + L" chars\n").c_str());
+                std::wstring arrayContent = jsonResponse.substr(codesArrayPos, arrayEnd - codesArrayPos);
+
+                // Parse each code_hash from the array
+                size_t pos = 0;
+                int parseCount = 0;
+                while (pos < arrayContent.length()) {
+                    size_t hashStart = arrayContent.find(L"\"code_hash\":\"", pos);
+                    if (hashStart == std::wstring::npos) break;
+
+                    hashStart += 13; // Length of "code_hash":"
+                    size_t hashEnd = arrayContent.find(L"\"", hashStart);
+                    if (hashEnd != std::wstring::npos) {
+                        std::wstring codeHash = arrayContent.substr(hashStart, hashEnd - hashStart);
+                        response.offline_codes.push_back(codeHash);
+                        pos = hashEnd + 1;
+                        parseCount++;
+
+                        // Log progress every 1000 codes
+                        if (parseCount % 1000 == 0) {
+                            OutputDebugStringW((L"[2FA-DEBUG] Parsed " + std::to_wstring(parseCount) + L" codes so far...\n").c_str());
+                        }
+                    } else {
+                        break;
+                    }
+                }
+
+                OutputDebugStringW((L"[2FA-DEBUG] Parsed " + std::to_wstring(response.offline_codes.size()) + L" offline codes\n").c_str());
+            } else {
+                OutputDebugStringW(L"[2FA-DEBUG] ERROR: Could not find closing bracket ] for array\n");
+            }
+        } else {
+            OutputDebugStringW(L"[2FA-DEBUG] No cache_offline_codes array found in response\n");
+        }
+
         return true;
     } else {
         response.success = false;
-        
+
         // Try to extract error message
         size_t messageStart = jsonResponse.find(L"\"message\":\"");
         if (messageStart != std::wstring::npos) {

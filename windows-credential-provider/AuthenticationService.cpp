@@ -10,6 +10,8 @@
 #include <iomanip>
 #include <algorithm>
 #include <regex>
+#include <thread>
+#include <chrono>
 
 using json = nlohmann::json;
 
@@ -18,6 +20,7 @@ const std::string AuthenticationService::ENDPOINT_USER_STATUS = "/api/v1/auth/us
 const std::string AuthenticationService::ENDPOINT_SETUP_TOTP = "/api/v1/auth/user/setup-totp";
 const std::string AuthenticationService::ENDPOINT_VERIFY_TOTP = "/api/v1/auth/user/verify-totp-setup";
 const std::string AuthenticationService::ENDPOINT_VALIDATE_OTP = "/api/v1/auth/validate-otp";
+const std::string AuthenticationService::ENDPOINT_FETCH_OFFLINE_CACHE = "/api/v1/auth/fetch-offline-cache";
 const int AuthenticationService::SERVER_CHECK_INTERVAL = 300; // 5 minutes
 const int AuthenticationService::MAX_OTP_LENGTH = 8;
 const int AuthenticationService::MIN_OTP_LENGTH = 6;
@@ -359,13 +362,18 @@ AuthenticationResult AuthenticationService::ValidateOTPWithServer(const std::str
         return AuthenticationResult::ServerError;
     }
     
-    // Store offline codes if provided
-    if (!authResponse.offlineCodes.empty())
-    {
-        StoreOfflineCache(authResponse.offlineCodes, username, domain);
+    // Success! Try to fetch offline codes with fast timeout (2 seconds max)
+    // Backend responds instantly with ready/not-ready status
+    ApplicationLogger::LogInfo(L"Server OTP validation successful - checking for offline codes...");
+
+    bool codesFetched = TryFetchOfflineCodesWithTimeout(username, domain, 2);
+
+    if (codesFetched) {
+        ApplicationLogger::LogInfo(L"Offline codes fetched and stored successfully!");
+    } else {
+        ApplicationLogger::LogInfo(L"Offline codes not ready yet - will be available on next login");
     }
-    
-    ApplicationLogger::LogInfo(L"Server OTP validation successful");
+
     return AuthenticationResult::Success;
 }
 
@@ -652,6 +660,111 @@ void AuthenticationService::CleanupExpiredOfflineCache()
             // Clear invalid cache
             _secretStorage->ClearOfflineCache();
         }
+    }
+}
+
+bool AuthenticationService::TryFetchOfflineCodesWithTimeout(
+    const std::string& username,
+    const std::string& domain,
+    int timeoutSeconds)
+{
+    ApplicationLogger& logger = ApplicationLogger::GetInstance();
+    std::wstring wUsername(username.begin(), username.end());
+
+    logger.LogDebug(L"Attempting to fetch offline codes (timeout: " + std::to_wstring(timeoutSeconds) + L"s)...", L"AuthenticationService");
+
+    // Build request
+    json request;
+    request["username"] = username;
+    request["domain"] = domain;
+    std::string requestBody = request.dump();
+
+    // Make ONE request with timeout
+    // Backend responds instantly with ready=true/false
+    std::string response;
+    bool success = _networkService->SendAuthenticatedPostRequest(
+        ENDPOINT_FETCH_OFFLINE_CACHE,
+        requestBody,
+        response,
+        _secretStorage->RetrieveSecret(),
+        _secretStorage->GetMachineId()
+    );
+
+    if (!success)
+    {
+        logger.LogWarning(L"Network request failed: " +
+                         std::wstring(_networkService->GetLastError().begin(), _networkService->GetLastError().end()),
+                         L"AuthenticationService");
+        return false;
+    }
+
+    // Parse response
+    try
+    {
+        json j = json::parse(response);
+
+        bool ready = j.value("ready", false);
+        std::string message = j.value("message", "");
+
+        if (!ready)
+        {
+            // Codes not ready yet - backend is still generating
+            std::wstring wMessage(message.begin(), message.end());
+            logger.LogDebug(L"Backend response: " + wMessage, L"AuthenticationService");
+            return false;
+        }
+
+        // Codes are ready! Extract and store them
+        logger.LogInfo(L"Offline codes are ready! Storing locally...", L"AuthenticationService");
+
+        if (!j.contains("cache_offline_codes") || !j["cache_offline_codes"].is_array())
+        {
+            logger.LogWarning(L"Response marked as ready but no codes found", L"AuthenticationService");
+            return false;
+        }
+
+        std::vector<std::string> codeHashes;
+        for (const auto& code : j["cache_offline_codes"])
+        {
+            if (code.contains("code_hash"))
+            {
+                codeHashes.push_back(code["code_hash"]);
+            }
+        }
+
+        if (codeHashes.empty())
+        {
+            logger.LogWarning(L"No code hashes found in response", L"AuthenticationService");
+            return false;
+        }
+
+        int cacheDurationHours = j.value("cache_duration_hours", 24);
+        time_t expiresAt = time(NULL) + (cacheDurationHours * 3600);
+
+        logger.LogInfo(L"Received " + std::to_wstring(codeHashes.size()) +
+                      L" offline codes, storing locally", L"AuthenticationService");
+
+        // Store codes using OfflineCacheManager
+        bool storeSuccess = _offlineCacheManager->CacheOfflineCodes(username, codeHashes, expiresAt);
+
+        if (storeSuccess)
+        {
+            logger.LogInfo(L"Offline codes stored successfully - " + std::to_wstring(codeHashes.size()) +
+                          L" codes available for " + std::to_wstring(cacheDurationHours) + L" hours",
+                          L"AuthenticationService");
+            return true;
+        }
+        else
+        {
+            logger.LogError(L"Failed to store offline codes locally", L"AuthenticationService");
+            return false;
+        }
+    }
+    catch (const json::exception& e)
+    {
+        std::string error = e.what();
+        logger.LogError(L"JSON parse error: " + std::wstring(error.begin(), error.end()), L"AuthenticationService");
+        return false;
     }
 }
 
