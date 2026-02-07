@@ -245,7 +245,7 @@ void OfflineCacheManager::CleanupExpiredCaches() {
         return;
     }
 
-    std::wstring cacheDir = std::wstring(programData) + L"\\Enterprise2FA\\offline_cache\\";
+    std::wstring cacheDir = std::wstring(programData) + L"\\DoubleCheck\\offline_cache\\";
     std::wstring searchPath = cacheDir + L"*.dat";
 
     logger.LogDebug(L"Searching for cache files in: " + cacheDir, L"OfflineCacheManager");
@@ -304,7 +304,7 @@ std::wstring OfflineCacheManager::GetCachePath(const std::string& username) {
     wchar_t programData[MAX_PATH];
     SHGetFolderPathW(NULL, CSIDL_COMMON_APPDATA, NULL, 0, programData);
 
-    std::wstring cacheDir = std::wstring(programData) + L"\\Enterprise2FA\\offline_cache\\";
+    std::wstring cacheDir = std::wstring(programData) + L"\\DoubleCheck\\offline_cache\\";
 
     // Sanitize username for filename
     std::wstring safeUsername;
@@ -328,7 +328,7 @@ bool OfflineCacheManager::EnsureCacheDirectory() {
         return false;
     }
 
-    std::wstring baseDir = std::wstring(programData) + L"\\Enterprise2FA";
+    std::wstring baseDir = std::wstring(programData) + L"\\DoubleCheck";
     std::wstring cacheDir = baseDir + L"\\offline_cache";
 
     logger.LogDebug(L"Ensuring cache directory exists: " + cacheDir, L"OfflineCacheManager");
@@ -376,7 +376,7 @@ bool OfflineCacheManager::EncryptData(const std::vector<BYTE>& plaintext, std::v
     // Use DPAPI to encrypt (machine-specific)
     if (!CryptProtectData(
         &dataIn,
-        L"Enterprise2FA Offline Cache",
+        L"2FA Offline Cache",
         NULL,
         NULL,
         NULL,

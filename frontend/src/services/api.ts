@@ -329,6 +329,37 @@ export const apiService = {
     return response.data;
   },
 
+  // Local secret storage management
+  async enableOfflineCache(userId: string, methodId: string): Promise<any> {
+    const response = await api.post(`/users/${userId}/2fa-methods/${methodId}/enable-offline-cache`);
+    return response.data;
+  },
+
+  async disableOfflineCache(userId: string, methodId: string): Promise<any> {
+    const response = await api.post(`/users/${userId}/2fa-methods/${methodId}/disable-offline-cache`);
+    return response.data;
+  },
+
+  async enableLocalSecretStorage(userId: string, methodId: string): Promise<any> {
+    const response = await api.post(`/users/${userId}/2fa-methods/${methodId}/enable-local-secret`);
+    return response.data;
+  },
+
+  async disableLocalSecretStorage(userId: string, methodId: string): Promise<any> {
+    const response = await api.post(`/users/${userId}/2fa-methods/${methodId}/disable-local-secret`);
+    return response.data;
+  },
+
+  async enableUserLocalSecretStorage(userId: string): Promise<any> {
+    const response = await api.post(`/users/${userId}/enable-local-secret`);
+    return response.data;
+  },
+
+  async disableUserLocalSecretStorage(userId: string): Promise<any> {
+    const response = await api.post(`/users/${userId}/disable-local-secret`);
+    return response.data;
+  },
+
   // Machine registration
   async registerMachineAutomatic(request: MachineRegistrationRequest): Promise<MachineRegistrationResponse> {
     const response = await api.post('/machines/register/auto', request);

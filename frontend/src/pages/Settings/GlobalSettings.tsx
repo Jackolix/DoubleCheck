@@ -19,7 +19,6 @@ import {
   SaveOutlined,
   ReloadOutlined,
   SettingOutlined,
-  GlobalOutlined,
   SecurityScanOutlined,
   FileTextOutlined
 } from '@ant-design/icons';
@@ -165,93 +164,6 @@ export const GlobalSettings: React.FC = () => {
       >
         <Row gutter={24}>
           <Col xs={24} lg={12}>
-            {/* Server Configuration */}
-            <Card 
-              title={
-                <Space>
-                  <GlobalOutlined style={{ color: '#1890ff' }} />
-                  Server Configuration
-                </Space>
-              }
-              style={{ marginBottom: '24px' }}
-            >
-              <Form.Item
-                label="Server Endpoint"
-                name={['server', 'endpoint']}
-                rules={[
-                  { required: true, message: 'Server endpoint is required' },
-                  { type: 'url', message: 'Please enter a valid URL' }
-                ]}
-              >
-                <Input placeholder="https://localhost:8443/api/v1" />
-              </Form.Item>
-
-              <Row gutter={16}>
-                <Col span={12}>
-                  <Form.Item
-                    label="Protocol"
-                    name={['server', 'protocol']}
-                    rules={[{ required: true, message: 'Protocol is required' }]}
-                  >
-                    <Select>
-                      <Option value="https">HTTPS</Option>
-                      <Option value="http">HTTP</Option>
-                    </Select>
-                  </Form.Item>
-                </Col>
-                <Col span={12}>
-                  <Form.Item
-                    label="Port"
-                    name={['server', 'port']}
-                    rules={[
-                      { required: true, message: 'Port is required' },
-                      { type: 'number', min: 1, max: 65535, message: 'Port must be between 1 and 65535' }
-                    ]}
-                  >
-                    <InputNumber style={{ width: '100%' }} placeholder="8443" />
-                  </Form.Item>
-                </Col>
-              </Row>
-
-              <Row gutter={16}>
-                <Col span={12}>
-                  <Form.Item
-                    label="Timeout (seconds)"
-                    name={['server', 'timeout_seconds']}
-                    rules={[
-                      { required: true, message: 'Timeout is required' },
-                      { type: 'number', min: 1, max: 300, message: 'Timeout must be between 1 and 300 seconds' }
-                    ]}
-                  >
-                    <InputNumber style={{ width: '100%' }} placeholder="30" />
-                  </Form.Item>
-                </Col>
-                <Col span={12}>
-                  <Form.Item
-                    label="Retry Attempts"
-                    name={['server', 'retry_attempts']}
-                    rules={[
-                      { required: true, message: 'Retry attempts is required' },
-                      { type: 'number', min: 0, max: 10, message: 'Retry attempts must be between 0 and 10' }
-                    ]}
-                  >
-                    <InputNumber style={{ width: '100%' }} placeholder="3" />
-                  </Form.Item>
-                </Col>
-              </Row>
-
-              <Form.Item
-                label="TLS Certificate Verification"
-                name={['server', 'tls_verify']}
-                valuePropName="checked"
-              >
-                <Switch 
-                  checkedChildren="Enabled" 
-                  unCheckedChildren="Disabled"
-                />
-              </Form.Item>
-            </Card>
-
             {/* 2FA Configuration */}
             <Card 
               title={
@@ -300,22 +212,31 @@ export const GlobalSettings: React.FC = () => {
 
           <Col xs={24} lg={12}>
             {/* Offline Configuration */}
-            <Card 
+            <Card
               title={
                 <Space>
                   <SecurityScanOutlined style={{ color: '#faad14' }} />
-                  Offline Caching
+                  Offline Authentication
                 </Space>
               }
               style={{ marginBottom: '24px' }}
             >
+              <Alert
+                message="Offline Authentication Methods"
+                description="Configure how users can authenticate when the server is unreachable."
+                type="info"
+                showIcon
+                style={{ marginBottom: '16px' }}
+              />
+
               <Form.Item
                 label="Enable Offline Caching"
                 name={['offline', 'enabled']}
                 valuePropName="checked"
+                extra="Pre-compute OTP hashes for time-limited offline validation (more secure, limited duration)"
               >
-                <Switch 
-                  checkedChildren="Enabled" 
+                <Switch
+                  checkedChildren="Enabled"
                   unCheckedChildren="Disabled"
                 />
               </Form.Item>
@@ -340,6 +261,26 @@ export const GlobalSettings: React.FC = () => {
                 ]}
               >
                 <InputNumber style={{ width: '100%' }} placeholder="50" />
+              </Form.Item>
+
+              <Alert
+                message="Security Warning"
+                description="Enabling local secret storage allows TOTP secrets to be stored on client machines for indefinite offline validation. This is less secure but provides unlimited offline access."
+                type="warning"
+                showIcon
+                style={{ marginTop: '16px', marginBottom: '16px' }}
+              />
+
+              <Form.Item
+                label="Allow Local Secret Storage"
+                name={['offline', 'allow_local_secret_storage']}
+                valuePropName="checked"
+                extra="Allow storing TOTP secrets locally on machines for indefinite offline validation (less secure, unlimited duration)"
+              >
+                <Switch
+                  checkedChildren="Allowed"
+                  unCheckedChildren="Disabled"
+                />
               </Form.Item>
             </Card>
 

@@ -44,6 +44,7 @@ CREATE TABLE users (
     user_sid VARCHAR(255), -- Windows SID
     is_enabled BOOLEAN DEFAULT true,
     require_2fa BOOLEAN DEFAULT true,
+    allow_local_secret_storage BOOLEAN DEFAULT false, -- Allow user to store TOTP secrets locally for offline validation
     locked_until TIMESTAMP,
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()
@@ -63,6 +64,8 @@ CREATE TABLE user_2fa_methods (
     last_used TIMESTAMP,
     hotp_counter BIGINT DEFAULT NULL, -- HOTP counter for YubiKey HOTP
     touch_policy VARCHAR(10) DEFAULT 'NEVER', -- 'NEVER', 'CACHED', 'ALWAYS' for YubiKey touch requirement
+    allow_offline_cache BOOLEAN DEFAULT true, -- Allow pre-computed offline OTP cache for this method
+    allow_local_secret_storage BOOLEAN DEFAULT false, -- Allow this secret to be stored locally on client machines
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()
 );

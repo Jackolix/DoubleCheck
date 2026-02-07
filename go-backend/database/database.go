@@ -808,6 +808,21 @@ func runSchemaMigrations() error {
 		return fmt.Errorf("failed to add code_index column to offline_otp_cache: %v", err)
 	}
 
+	// Migration: Add allow_offline_cache column to user_2fa_methods table
+	if err := addColumnIfNotExists("user_2fa_methods", "allow_offline_cache", "BOOLEAN DEFAULT true"); err != nil {
+		return fmt.Errorf("failed to add allow_offline_cache column to user_2fa_methods: %v", err)
+	}
+
+	// Migration: Add allow_local_secret_storage column to user_2fa_methods table
+	if err := addColumnIfNotExists("user_2fa_methods", "allow_local_secret_storage", "BOOLEAN DEFAULT false"); err != nil {
+		return fmt.Errorf("failed to add allow_local_secret_storage column to user_2fa_methods: %v", err)
+	}
+
+	// Migration: Add allow_local_secret_storage column to users table (per-user policy)
+	if err := addColumnIfNotExists("users", "allow_local_secret_storage", "BOOLEAN DEFAULT false"); err != nil {
+		return fmt.Errorf("failed to add allow_local_secret_storage column to users: %v", err)
+	}
+
 	// Migration: Drop old incorrect unique constraint on otp_hash and add correct one on time_step
 	var oldConstraintExists bool
 	err := DB.Get(&oldConstraintExists, `
@@ -1096,6 +1111,7 @@ func createUser2FAMethodsTable() error {
 			last_used TIMESTAMP,
 			hotp_counter BIGINT DEFAULT NULL,
 			touch_policy VARCHAR(10) DEFAULT 'NEVER',
+			allow_local_secret_storage BOOLEAN DEFAULT false,
 			created_at TIMESTAMP DEFAULT NOW(),
 			updated_at TIMESTAMP DEFAULT NOW()
 		);

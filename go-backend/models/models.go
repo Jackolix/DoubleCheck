@@ -44,11 +44,12 @@ type User struct {
 	DisplayName    *string    `json:"display_name" db:"display_name"`
 	Email          *string    `json:"email" db:"email"`
 	UserSID        *string    `json:"user_sid" db:"user_sid"`
-	IsEnabled      bool       `json:"is_enabled" db:"is_enabled"`
-	Require2FA     bool       `json:"require_2fa" db:"require_2fa"`
-	LockedUntil    *time.Time `json:"locked_until" db:"locked_until"`
-	CreatedAt      time.Time  `json:"created_at" db:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at" db:"updated_at"`
+	IsEnabled              bool       `json:"is_enabled" db:"is_enabled"`
+	Require2FA             bool       `json:"require_2fa" db:"require_2fa"`
+	AllowLocalSecretStorage bool       `json:"allow_local_secret_storage" db:"allow_local_secret_storage"`
+	LockedUntil            *time.Time `json:"locked_until" db:"locked_until"`
+	CreatedAt              time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt              time.Time  `json:"updated_at" db:"updated_at"`
 }
 
 // TwoFAMethod represents a 2FA method registered by a user
@@ -72,6 +73,8 @@ type TwoFAMethod struct {
 	YubikeySlot          *int       `json:"yubikey_slot,omitempty" db:"yubikey_slot"` // YubiKey slot (1 or 2)
 	YubikeyMethodType    *string    `json:"yubikey_method_type,omitempty" db:"yubikey_method_type"` // "otp" or "oath"
 	TouchPolicy          *string    `json:"touch_policy,omitempty" db:"touch_policy"` // Touch policy: NEVER (seamless), ALWAYS (require touch)
+	AllowOfflineCache       *bool   `json:"allow_offline_cache,omitempty" db:"allow_offline_cache"` // Allow pre-computed offline OTP cache
+	AllowLocalSecretStorage *bool   `json:"allow_local_secret_storage,omitempty" db:"allow_local_secret_storage"` // Allow secret to be stored locally on client
 	CreatedAt            time.Time  `json:"created_at" db:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at" db:"updated_at"`
 }

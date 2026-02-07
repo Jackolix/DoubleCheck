@@ -105,6 +105,16 @@ struct UserStatusRequest {
     std::wstring domain;
 };
 
+// Method info for user status response
+struct MethodInfo {
+    std::wstring id;
+    std::wstring type;
+    std::wstring name;
+    bool is_primary = false;
+    bool allow_offline_cache = true;
+    bool allow_local_secret_storage = false;
+};
+
 // User status response
 struct UserStatusResponse {
     bool success = false;
@@ -118,6 +128,7 @@ struct UserStatusResponse {
 
     // Available 2FA methods
     std::vector<std::wstring> available_methods; // "totp", "yubikey", etc.
+    std::vector<MethodInfo> methods; // Detailed method information
 
     // Enforcement configuration
     std::wstring enforcement_mode = L"all_users"; // "all_users", "registered_only", "disabled"
@@ -128,6 +139,10 @@ struct UserStatusResponse {
     bool seamless_auth = false;         // Skip OTP field entirely
     std::wstring primary_method_type;   // Type of user's primary method
     std::wstring touch_policy = L"NEVER";  // YubiKey touch policy: "NEVER" or "ALWAYS"
+
+    // Offline authentication settings
+    bool offline_enabled = false;       // Whether offline cache is enabled
+    bool local_secret_allowed = false;  // Whether local secret storage is allowed
 };
 
 // Seamless YubiKey authentication request
@@ -176,6 +191,7 @@ public:
     // Authentication methods
     bool ValidateOTP(const AuthRequest& request, AuthResponse& response);
     bool FetchOfflineCache(const AuthRequest& request, AuthResponse& response);
+    bool GetTOTPSecretForLocalStorage(const std::string& username, const std::string& domain, const std::string& methodId, std::wstring& secretBase32);
     bool RegisterMachine(const MachineRegistrationRequest& request, MachineRegistrationResponse& response);
     bool SendHeartbeat(const std::wstring& machineGuid, const std::wstring& status);
     

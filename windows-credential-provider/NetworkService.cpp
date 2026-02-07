@@ -201,6 +201,58 @@ bool NetworkService::FetchOfflineCache(const AuthRequest& request, AuthResponse&
     }
 }
 
+bool NetworkService::GetTOTPSecretForLocalStorage(const std::string& username, const std::string& domain, const std::string& methodId, std::wstring& secretBase32) {
+    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::GetTOTPSecretForLocalStorage\n");
+
+    if (!initialized_ && !Initialize()) {
+        OutputDebugStringW(L"[2FA-DEBUG] Network service not initialized\n");
+        return false;
+    }
+
+    // Convert to wstring for JSON building
+    std::wstring usernameW(username.begin(), username.end());
+    std::wstring domainW(domain.begin(), domain.end());
+    std::wstring methodIdW(methodId.begin(), methodId.end());
+
+    // Build request JSON
+    std::wstring escapedUsername = EscapeJsonString(usernameW);
+    std::wstring escapedDomain = EscapeJsonString(domainW);
+    std::wstring escapedMethodId = EscapeJsonString(methodIdW);
+
+    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername +
+                              L"\",\"domain\":\"" + escapedDomain +
+                              L"\",\"method_id\":\"" + escapedMethodId + L"\"}";
+    std::wstring jsonResponse;
+
+    std::wstring path = serverPath_ + L"/auth/offline/get-secret";
+
+    OutputDebugStringW(L"[2FA-DEBUG] Requesting TOTP secret from server\n");
+
+    if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
+        // Parse JSON response to extract secret
+        size_t secretPos = jsonResponse.find(L"\"secret\"");
+        if (secretPos != std::wstring::npos) {
+            size_t colonPos = jsonResponse.find(L":", secretPos);
+            if (colonPos != std::wstring::npos) {
+                size_t quoteStart = jsonResponse.find(L"\"", colonPos);
+                if (quoteStart != std::wstring::npos) {
+                    size_t quoteEnd = jsonResponse.find(L"\"", quoteStart + 1);
+                    if (quoteEnd != std::wstring::npos) {
+                        secretBase32 = jsonResponse.substr(quoteStart + 1, quoteEnd - quoteStart - 1);
+                        OutputDebugStringW(L"[2FA-DEBUG] Secret retrieved successfully\n");
+                        return true;
+                    }
+                }
+            }
+        }
+        OutputDebugStringW(L"[2FA-DEBUG] Failed to parse secret from response\n");
+        return false;
+    } else {
+        OutputDebugStringW(L"[2FA-DEBUG] Network request failed for secret download\n");
+        return false;
+    }
+}
+
 bool NetworkService::RegisterMachine(const MachineRegistrationRequest& request, MachineRegistrationResponse& response) {
     OutputDebugStringW(L"[2FA-DEBUG] NetworkService::RegisterMachine\n");
     
@@ -1007,6 +1059,93 @@ bool NetworkService::ParseUserStatusResponse(const std::wstring& jsonResponse, U
             size_t touchEnd = jsonResponse.find(L"\"", touchStart);
             if (touchEnd != std::wstring::npos) {
                 response.touch_policy = jsonResponse.substr(touchStart, touchEnd - touchStart);
+            }
+        }
+
+        // Extract offline_enabled
+        if (jsonResponse.find(L"\"offline_enabled\":true") != std::wstring::npos) {
+            response.offline_enabled = true;
+        } else if (jsonResponse.find(L"\"offline_enabled\":false") != std::wstring::npos) {
+            response.offline_enabled = false;
+        }
+
+        // Extract local_secret_allowed
+        if (jsonResponse.find(L"\"local_secret_allowed\":true") != std::wstring::npos) {
+            response.local_secret_allowed = true;
+        } else if (jsonResponse.find(L"\"local_secret_allowed\":false") != std::wstring::npos) {
+            response.local_secret_allowed = false;
+        }
+
+        // Extract available_methods array
+        size_t methodsArrayStart = jsonResponse.find(L"\"available_methods\":[");
+        if (methodsArrayStart != std::wstring::npos) {
+            methodsArrayStart += 21; // Length of "\"available_methods\":["
+            size_t methodsArrayEnd = jsonResponse.find(L"]", methodsArrayStart);
+            if (methodsArrayEnd != std::wstring::npos) {
+                std::wstring methodsStr = jsonResponse.substr(methodsArrayStart, methodsArrayEnd - methodsArrayStart);
+
+                // Parse each method object
+                size_t pos = 0;
+                while (pos < methodsStr.length()) {
+                    size_t objStart = methodsStr.find(L"{", pos);
+                    if (objStart == std::wstring::npos) break;
+
+                    size_t objEnd = methodsStr.find(L"}", objStart);
+                    if (objEnd == std::wstring::npos) break;
+
+                    std::wstring methodObj = methodsStr.substr(objStart, objEnd - objStart + 1);
+
+                    MethodInfo method;
+
+                    // Extract id
+                    size_t idStart = methodObj.find(L"\"id\":\"");
+                    if (idStart != std::wstring::npos) {
+                        idStart += 6;
+                        size_t idEnd = methodObj.find(L"\"", idStart);
+                        if (idEnd != std::wstring::npos) {
+                            method.id = methodObj.substr(idStart, idEnd - idStart);
+                        }
+                    }
+
+                    // Extract type
+                    size_t typeStart = methodObj.find(L"\"type\":\"");
+                    if (typeStart != std::wstring::npos) {
+                        typeStart += 8;
+                        size_t typeEnd = methodObj.find(L"\"", typeStart);
+                        if (typeEnd != std::wstring::npos) {
+                            method.type = methodObj.substr(typeStart, typeEnd - typeStart);
+                        }
+                    }
+
+                    // Extract name
+                    size_t nameStart = methodObj.find(L"\"name\":\"");
+                    if (nameStart != std::wstring::npos) {
+                        nameStart += 8;
+                        size_t nameEnd = methodObj.find(L"\"", nameStart);
+                        if (nameEnd != std::wstring::npos) {
+                            method.name = methodObj.substr(nameStart, nameEnd - nameStart);
+                        }
+                    }
+
+                    // Extract is_primary
+                    if (methodObj.find(L"\"is_primary\":true") != std::wstring::npos) {
+                        method.is_primary = true;
+                    }
+
+                    // Extract allow_offline_cache (defaults to true)
+                    if (methodObj.find(L"\"allow_offline_cache\":false") != std::wstring::npos) {
+                        method.allow_offline_cache = false;
+                    }
+
+                    // Extract allow_local_secret_storage
+                    if (methodObj.find(L"\"allow_local_secret_storage\":true") != std::wstring::npos) {
+                        method.allow_local_secret_storage = true;
+                    }
+
+                    response.methods.push_back(method);
+
+                    pos = objEnd + 1;
+                }
             }
         }
 

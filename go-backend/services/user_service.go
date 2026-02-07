@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"log"
 
 	"2fa-backend/database"
 	"2fa-backend/models"
@@ -336,6 +337,53 @@ func (s *UserService) DisableUser(userID uuid.UUID) error {
 		return fmt.Errorf("failed to disable user: %w", err)
 	}
 
+	return nil
+}
+
+func (s *UserService) EnableLocalSecretStorage(userID uuid.UUID) error {
+	// Check if global policy allows local secret storage
+	if !database.GetSystemSettingBool("allow_client_totp_storage", false) {
+		return fmt.Errorf("local secret storage is disabled by organization policy")
+	}
+
+	query := `UPDATE users SET allow_local_secret_storage = true, updated_at = $1 WHERE id = $2`
+	result, err := database.DB.Exec(query, time.Now().UTC(), userID)
+	if err != nil {
+		return fmt.Errorf("failed to enable local secret storage for user: %w", err)
+	}
+
+	rowsAffected, _ := result.RowsAffected()
+	if rowsAffected == 0 {
+		return fmt.Errorf("user not found")
+	}
+
+	log.Printf("Local secret storage enabled for user ID %s", userID)
+	return nil
+}
+
+func (s *UserService) DisableLocalSecretStorage(userID uuid.UUID) error {
+	query := `UPDATE users SET allow_local_secret_storage = false, updated_at = $1 WHERE id = $2`
+	result, err := database.DB.Exec(query, time.Now().UTC(), userID)
+	if err != nil {
+		return fmt.Errorf("failed to disable local secret storage for user: %w", err)
+	}
+
+	rowsAffected, _ := result.RowsAffected()
+	if rowsAffected == 0 {
+		return fmt.Errorf("user not found")
+	}
+
+	// Also disable all 2FA methods' local secret storage for this user
+	_, err = database.DB.Exec(`
+		UPDATE user_2fa_methods
+		SET allow_local_secret_storage = false, updated_at = $1
+		WHERE user_id = $2
+	`, time.Now().UTC(), userID)
+	if err != nil {
+		log.Printf("WARNING: Failed to disable local secret storage for user's 2FA methods: %v", err)
+	}
+
+	log.Printf("Local secret storage disabled for user ID %s and all their 2FA methods", userID)
 	return nil
 }
 

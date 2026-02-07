@@ -102,6 +102,11 @@ func main() {
 	api.HandleFunc("/auth/validate-offline", handleValidateOfflineOTP(authService)).Methods("POST")
 	api.HandleFunc("/auth/seamless-yubikey", handleSeamlessYubiKeyAuth(authService)).Methods("POST")
 
+	// Offline local secret storage endpoints (requires machine auth)
+	api.HandleFunc("/auth/offline/enable-local-secret", handleEnableLocalSecret(authService)).Methods("POST")
+	api.HandleFunc("/auth/offline/disable-local-secret", handleDisableLocalSecret(authService)).Methods("POST")
+	api.HandleFunc("/auth/offline/get-secret", handleGetLocalSecret(authService)).Methods("POST")
+
 	// 2FA Management endpoints (admin)
 	api.HandleFunc("/users/{user_id}/2fa-methods", handleGetUser2FAMethods(authService)).Methods("GET")
 	api.HandleFunc("/users/{user_id}/2fa-methods", handleOptions).Methods("OPTIONS")
@@ -111,6 +116,14 @@ func main() {
 	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/disable", handleOptions).Methods("OPTIONS")
 	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/enable", handleEnableUser2FAMethod(authService)).Methods("POST")
 	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/enable", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/enable-offline-cache", handleAdminEnableOfflineCache(authService)).Methods("POST")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/enable-offline-cache", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/disable-offline-cache", handleAdminDisableOfflineCache(authService)).Methods("POST")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/disable-offline-cache", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/enable-local-secret", handleAdminEnableLocalSecret(authService)).Methods("POST")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/enable-local-secret", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/disable-local-secret", handleAdminDisableLocalSecret(authService)).Methods("POST")
+	api.HandleFunc("/users/{user_id}/2fa-methods/{method_id}/disable-local-secret", handleOptions).Methods("OPTIONS")
 
 	// Admin authentication endpoints (no auth required)
 	api.HandleFunc("/admin/login", handleAdminLogin(adminService)).Methods("POST")
@@ -145,6 +158,10 @@ func main() {
 	api.HandleFunc("/users/{id}/enable", handleOptions).Methods("OPTIONS")
 	api.HandleFunc("/users/{id}/disable", handleDisableUser(userService)).Methods("POST")
 	api.HandleFunc("/users/{id}/disable", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/users/{id}/enable-local-secret", handleEnableUserLocalSecret(userService)).Methods("POST")
+	api.HandleFunc("/users/{id}/enable-local-secret", handleOptions).Methods("OPTIONS")
+	api.HandleFunc("/users/{id}/disable-local-secret", handleDisableUserLocalSecret(userService)).Methods("POST")
+	api.HandleFunc("/users/{id}/disable-local-secret", handleOptions).Methods("OPTIONS")
 
 	// Admin management endpoints (super admin auth required)
 	api.HandleFunc("/admin/logout", handleAdminLogout(adminService)).Methods("POST")
@@ -814,6 +831,121 @@ func handleValidateOfflineOTP(authService *services.AuthService) http.HandlerFun
 	}
 }
 
+// Handler to enable local secret storage for a 2FA method
+func handleEnableLocalSecret(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		machine := r.Context().Value("machine").(*models.Machine)
+
+		var req struct {
+			Username string `json:"username"`
+			Domain   string `json:"domain"`
+			MethodID string `json:"method_id"` // UUID of the 2FA method
+		}
+
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid JSON", http.StatusBadRequest)
+			return
+		}
+
+		log.Printf("Enable local secret storage for user %s@%s, method %s from machine %s",
+			req.Username, req.Domain, req.MethodID, machine.MachineGUID)
+
+		err := authService.EnableLocalSecretStorage(req.Username, req.Domain, req.MethodID)
+		if err != nil {
+			log.Printf("Error enabling local secret storage: %v", err)
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"message": fmt.Sprintf("Failed to enable local secret storage: %v", err),
+			})
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "Local secret storage enabled successfully",
+		})
+	}
+}
+
+// Handler to disable local secret storage for a 2FA method
+func handleDisableLocalSecret(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		machine := r.Context().Value("machine").(*models.Machine)
+
+		var req struct {
+			Username string `json:"username"`
+			Domain   string `json:"domain"`
+			MethodID string `json:"method_id"`
+		}
+
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid JSON", http.StatusBadRequest)
+			return
+		}
+
+		log.Printf("Disable local secret storage for user %s@%s, method %s from machine %s",
+			req.Username, req.Domain, req.MethodID, machine.MachineGUID)
+
+		err := authService.DisableLocalSecretStorage(req.Username, req.Domain, req.MethodID)
+		if err != nil {
+			log.Printf("Error disabling local secret storage: %v", err)
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"message": fmt.Sprintf("Failed to disable local secret storage: %v", err),
+			})
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "Local secret storage disabled successfully",
+		})
+	}
+}
+
+// Handler to retrieve TOTP secret for local storage
+func handleGetLocalSecret(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		machine := r.Context().Value("machine").(*models.Machine)
+
+		var req struct {
+			Username string `json:"username"`
+			Domain   string `json:"domain"`
+			MethodID string `json:"method_id"`
+		}
+
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid JSON", http.StatusBadRequest)
+			return
+		}
+
+		log.Printf("Get TOTP secret for user %s@%s, method %s from machine %s",
+			req.Username, req.Domain, req.MethodID, machine.MachineGUID)
+
+		secret, err := authService.GetTOTPSecretForLocalStorage(req.Username, req.Domain, req.MethodID)
+		if err != nil {
+			log.Printf("Error retrieving TOTP secret: %v", err)
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"message": fmt.Sprintf("Failed to retrieve secret: %v", err),
+			})
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"message": "Secret retrieved successfully",
+			"secret":  secret,
+		})
+	}
+}
+
 func handleSeamlessYubiKeyAuth(authService *services.AuthService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		machine := r.Context().Value("machine").(*models.Machine)
@@ -1227,6 +1359,146 @@ func handleEnableUser2FAMethod(authService *services.AuthService) http.HandlerFu
 		response := map[string]interface{}{
 			"success": true,
 			"message": "2FA method enabled successfully",
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
+func handleAdminEnableOfflineCache(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		userID := vars["user_id"]
+		methodID := vars["method_id"]
+
+		if userID == "" || methodID == "" {
+			http.Error(w, "User ID and Method ID are required", http.StatusBadRequest)
+			return
+		}
+
+		log.Printf("Admin enabling offline cache for method %s (user %s)", methodID, userID)
+
+		err := authService.SetOfflineCacheEnabled(userID, methodID, true)
+		if err != nil {
+			log.Printf("Error enabling offline cache: %v", err)
+			if err.Error() == "method not found" {
+				http.Error(w, "2FA method not found", http.StatusNotFound)
+			} else if err.Error() == "only TOTP methods support offline cache" {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			} else {
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+			}
+			return
+		}
+
+		response := map[string]interface{}{
+			"success": true,
+			"message": "Offline cache enabled successfully",
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
+func handleAdminDisableOfflineCache(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		userID := vars["user_id"]
+		methodID := vars["method_id"]
+
+		if userID == "" || methodID == "" {
+			http.Error(w, "User ID and Method ID are required", http.StatusBadRequest)
+			return
+		}
+
+		log.Printf("Admin disabling offline cache for method %s (user %s)", methodID, userID)
+
+		err := authService.SetOfflineCacheEnabled(userID, methodID, false)
+		if err != nil {
+			log.Printf("Error disabling offline cache: %v", err)
+			if err.Error() == "method not found" {
+				http.Error(w, "2FA method not found", http.StatusNotFound)
+			} else {
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+			}
+			return
+		}
+
+		response := map[string]interface{}{
+			"success": true,
+			"message": "Offline cache disabled successfully",
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
+func handleAdminEnableLocalSecret(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		userID := vars["user_id"]
+		methodID := vars["method_id"]
+
+		if userID == "" || methodID == "" {
+			http.Error(w, "User ID and Method ID are required", http.StatusBadRequest)
+			return
+		}
+
+		log.Printf("Admin enabling local secret storage for method %s (user %s)", methodID, userID)
+
+		err := authService.SetLocalSecretStorageEnabled(userID, methodID, true)
+		if err != nil {
+			log.Printf("Error enabling local secret storage: %v", err)
+			if err.Error() == "method not found" {
+				http.Error(w, "2FA method not found", http.StatusNotFound)
+			} else if err.Error() == "only TOTP methods support local secret storage" {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			} else {
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+			}
+			return
+		}
+
+		response := map[string]interface{}{
+			"success": true,
+			"message": "Local secret storage enabled successfully",
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
+func handleAdminDisableLocalSecret(authService *services.AuthService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		userID := vars["user_id"]
+		methodID := vars["method_id"]
+
+		if userID == "" || methodID == "" {
+			http.Error(w, "User ID and Method ID are required", http.StatusBadRequest)
+			return
+		}
+
+		log.Printf("Admin disabling local secret storage for method %s (user %s)", methodID, userID)
+
+		err := authService.SetLocalSecretStorageEnabled(userID, methodID, false)
+		if err != nil {
+			log.Printf("Error disabling local secret storage: %v", err)
+			if err.Error() == "method not found" {
+				http.Error(w, "2FA method not found", http.StatusNotFound)
+			} else {
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+			}
+			return
+		}
+
+		response := map[string]interface{}{
+			"success": true,
+			"message": "Local secret storage disabled successfully",
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -1737,6 +2009,58 @@ func handleDisableUser(userService *services.UserService) http.HandlerFunc {
 	}
 }
 
+func handleEnableUserLocalSecret(userService *services.UserService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		userID, err := uuid.Parse(vars["id"])
+		if err != nil {
+			http.Error(w, "Invalid user ID", http.StatusBadRequest)
+			return
+		}
+
+		err = userService.EnableLocalSecretStorage(userID)
+		if err != nil {
+			log.Printf("Error enabling local secret storage for user: %v", err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		response := map[string]interface{}{
+			"success": true,
+			"message": "Local secret storage enabled for user",
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
+func handleDisableUserLocalSecret(userService *services.UserService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		userID, err := uuid.Parse(vars["id"])
+		if err != nil {
+			http.Error(w, "Invalid user ID", http.StatusBadRequest)
+			return
+		}
+
+		err = userService.DisableLocalSecretStorage(userID)
+		if err != nil {
+			log.Printf("Error disabling local secret storage for user: %v", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		response := map[string]interface{}{
+			"success": true,
+			"message": "Local secret storage disabled for user",
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
+}
+
 func handleUserStats(userService *services.UserService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		stats, err := userService.GetUserStats()
@@ -2149,8 +2473,8 @@ func handleGetGlobalSettings() http.HandlerFunc {
 		// Get the default configuration template
 		var configTemplate models.ConfigTemplate
 		err := database.DB.Get(&configTemplate, `
-			SELECT config_json FROM config_templates 
-			WHERE is_default = true 
+			SELECT config_json FROM config_templates
+			WHERE is_default = true
 			LIMIT 1
 		`)
 
@@ -2160,8 +2484,32 @@ func handleGetGlobalSettings() http.HandlerFunc {
 			return
 		}
 
+		// Parse the config JSON
+		var config map[string]interface{}
+		if err := json.Unmarshal([]byte(configTemplate.ConfigJSON), &config); err != nil {
+			log.Printf("Error parsing config JSON: %v", err)
+			http.Error(w, "Failed to parse configuration", http.StatusInternalServerError)
+			return
+		}
+
+		// Get the allow_client_totp_storage system setting and merge it into offline config
+		allowLocalSecret := database.GetSystemSettingBool("allow_client_totp_storage", false)
+
+		// Ensure offline section exists
+		if config["offline"] == nil {
+			config["offline"] = make(map[string]interface{})
+		}
+
+		offlineConfig, ok := config["offline"].(map[string]interface{})
+		if !ok {
+			offlineConfig = make(map[string]interface{})
+			config["offline"] = offlineConfig
+		}
+
+		offlineConfig["allow_local_secret_storage"] = allowLocalSecret
+
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(configTemplate.ConfigJSON))
+		json.NewEncoder(w).Encode(config)
 	}
 }
 
@@ -2176,6 +2524,30 @@ func handleUpdateGlobalSettings() http.HandlerFunc {
 			return
 		}
 
+		// Extract and save the allow_local_secret_storage system setting
+		if offlineConfig, ok := config["offline"].(map[string]interface{}); ok {
+			if allowLocalSecret, exists := offlineConfig["allow_local_secret_storage"]; exists {
+				// Save to system_settings table
+				allowValue := "false"
+				if allow, ok := allowLocalSecret.(bool); ok && allow {
+					allowValue = "true"
+				}
+
+				_, err := database.DB.Exec(`
+					INSERT INTO system_settings (key, value, description, updated_at)
+					VALUES ('allow_client_totp_storage', $1, 'Allow clients to store TOTP secrets locally', NOW())
+					ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = NOW()
+				`, allowValue)
+
+				if err != nil {
+					log.Printf("Error updating allow_client_totp_storage: %v", err)
+				}
+
+				// Remove from config before storing in config_templates
+				delete(offlineConfig, "allow_local_secret_storage")
+			}
+		}
+
 		// Convert back to JSON string for storage
 		configJSON, err := json.Marshal(config)
 		if err != nil {
@@ -2185,8 +2557,8 @@ func handleUpdateGlobalSettings() http.HandlerFunc {
 
 		// Update the default configuration template
 		_, err = database.DB.Exec(`
-			UPDATE config_templates 
-			SET config_json = $1, updated_at = NOW() 
+			UPDATE config_templates
+			SET config_json = $1, updated_at = NOW()
 			WHERE is_default = true
 		`, string(configJSON))
 

@@ -181,7 +181,7 @@ BEGIN
     LTEXT           "Slot:", IDC_STATIC, 35, 95, 80, 15, SS_LEFT
     LTEXT           "", IDC_YUBIKEY_SLOT_DISPLAY, 125, 95, 260, 15, SS_LEFT
     LTEXT           "Issuer:", IDC_STATIC, 35, 115, 80, 15, SS_LEFT
-    LTEXT           "Enterprise 2FA System (YubiKey)", IDC_STATIC, 125, 115, 260, 15, SS_LEFT
+    LTEXT           "2FA System (YubiKey)", IDC_STATIC, 125, 115, 260, 15, SS_LEFT
     LTEXT           "Your YubiKey has been programmed. Click 'Generate Code' to get a verification code.", IDC_STATIC, 35, 135, 350, 15, SS_LEFT
     
     // Verification

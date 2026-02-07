@@ -18,6 +18,7 @@
 #include "CredentialUtilityManager.h"
 #include "YubiKeyOATH.h"
 #include "OfflineCacheManager.h"
+#include "LocalSecretManager.h"
 #include "resource.h"
 #include <string>
 #include "dll.h"
@@ -922,46 +923,25 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
         }
     }
 
+    // Extract username and domain from qualified name (before try block for wider scope)
+    std::wstring username, domain;
+    ExtractUsernameAndDomain(username, domain);
+    std::string usernameStr = WideStringToString(username);
+    std::string domainStr = WideStringToString(domain);
+    std::string otpCodeStr = WideStringToString(pwzOtpCode);
+
     // Try network validation first
     try {
         OutputDebugStringW(L"[2FA-DEBUG] Attempting network OTP validation\n");
-        
+
         // Prepare authentication request
         AuthRequest authRequest;
         authRequest.machine_guid = ConfigService::GetInstance().GetMachineGUID();
         authRequest.otp_code = pwzOtpCode;
         authRequest.method_type = L"totp";
         authRequest.session_id = L"test-session-" + std::to_wstring(GetTickCount64());
-
-        // Extract username and domain from qualified name
-        std::wstring username, domain;
-        ExtractUsernameAndDomain(username, domain);
         authRequest.username = username;
         authRequest.domain = domain;
-
-        // OFFLINE-FIRST OPTIMIZATION: Check if offline cache exists before attempting network
-        // This prevents UI hangs when backend is down
-        OfflineCacheManager offlineCache;
-        std::string usernameStr = WideStringToString(username);
-        std::string domainStr = WideStringToString(domain);
-        std::string otpCodeStr = WideStringToString(pwzOtpCode);
-
-        bool hasOfflineCache = offlineCache.HasValidCache(usernameStr);
-
-        if (hasOfflineCache) {
-            OutputDebugStringW(L"[2FA-DEBUG] Offline cache detected - trying offline validation first\n");
-            ApplicationLogger::GetInstance().LogInfo(L"Offline cache available, attempting offline validation", L"CustomCredential");
-
-            if (offlineCache.ValidateOfflineOTP(usernameStr, otpCodeStr)) {
-                CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Offline OTP validation successful");
-                ApplicationLogger::GetInstance().LogInfo(L"Offline OTP validation successful", L"CustomCredential");
-                OutputDebugStringW(L"[2FA-DEBUG] Offline OTP validation successful\n");
-                return TRUE;
-            }
-
-            OutputDebugStringW(L"[2FA-DEBUG] Offline validation failed, attempting network validation\n");
-            ApplicationLogger::GetInstance().LogWarning(L"Offline validation failed, trying network", L"CustomCredential");
-        }
 
         // Make network request (with reduced 3-second timeout)
         AuthResponse authResponse;
@@ -971,46 +951,67 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
                 ApplicationLogger::GetInstance().LogInfo(L"Network OTP validation successful", L"CustomCredential");
                 OutputDebugStringW(L"[2FA-DEBUG] Network OTP validation successful\n");
 
-                // Check if we already have valid offline cache before fetching
+                // Check if any TOTP method allows offline cache
+                bool anyMethodAllowsOfflineCache = false;
+                for (const auto& method : _smartLoginFlow.methods) {
+                    if (method.type == L"totp" && method.allow_offline_cache) {
+                        anyMethodAllowsOfflineCache = true;
+                        break;
+                    }
+                }
+
+                OfflineCacheManager offlineCache;
                 bool hasValidCache = offlineCache.HasValidCache(usernameStr);
 
-                if (hasValidCache) {
-                    ApplicationLogger::GetInstance().LogInfo(L"Valid offline cache already exists - skipping fetch", L"CustomCredential");
-                    OutputDebugStringW(L"[2FA-DEBUG] Valid offline cache exists, no fetch needed\n");
-                } else {
-                    // Try to fetch offline codes for future use (non-blocking, fast request)
-                    ApplicationLogger::GetInstance().LogInfo(L"No local cache - fetching offline codes from server...", L"CustomCredential");
-                    OutputDebugStringW(L"[2FA-DEBUG] Attempting to fetch offline codes...\n");
+                // If cache is not allowed but exists, delete it
+                if (!anyMethodAllowsOfflineCache && hasValidCache) {
+                    ApplicationLogger::GetInstance().LogInfo(
+                        L"Offline cache disabled for user - removing existing cache",
+                        L"CustomCredential"
+                    );
+                    offlineCache.ClearCache(usernameStr);
+                    OutputDebugStringW(L"[2FA-DEBUG] Removed offline cache (disabled by policy)\n");
+                }
+                // If cache is allowed, fetch it if needed
+                else if (anyMethodAllowsOfflineCache) {
+                    if (hasValidCache) {
+                        ApplicationLogger::GetInstance().LogInfo(L"Valid offline cache already exists - skipping fetch", L"CustomCredential");
+                        OutputDebugStringW(L"[2FA-DEBUG] Valid offline cache exists, no fetch needed\n");
+                    } else {
+                        // Try to fetch offline codes for future use
+                        ApplicationLogger::GetInstance().LogInfo(L"No local cache - fetching offline codes from server...", L"CustomCredential");
+                        OutputDebugStringW(L"[2FA-DEBUG] Attempting to fetch offline codes...\n");
 
-                    try {
-                        AuthRequest fetchRequest;
-                        fetchRequest.machine_guid = ConfigService::GetInstance().GetMachineGUID();
-                        fetchRequest.username = username;
-                        fetchRequest.domain = domain;
+                        try {
+                            AuthRequest fetchRequest;
+                            fetchRequest.machine_guid = ConfigService::GetInstance().GetMachineGUID();
+                            fetchRequest.username = username;
+                            fetchRequest.domain = domain;
 
-                        if (NetworkService::GetInstance().FetchOfflineCache(fetchRequest, authResponse)) {
-                            if (authResponse.success && !authResponse.offline_codes.empty()) {
-                                // Store codes using OfflineCacheManager
-                                std::vector<std::string> codeHashes;
-                                for (const auto& code : authResponse.offline_codes) {
-                                    codeHashes.push_back(WideStringToString(code));
+                            if (NetworkService::GetInstance().FetchOfflineCache(fetchRequest, authResponse)) {
+                                if (authResponse.success && !authResponse.offline_codes.empty()) {
+                                    // Store codes using OfflineCacheManager
+                                    std::vector<std::string> codeHashes;
+                                    for (const auto& code : authResponse.offline_codes) {
+                                        codeHashes.push_back(WideStringToString(code));
+                                    }
+
+                                    int cacheDurationHours = authResponse.cache_duration_hours > 0 ? authResponse.cache_duration_hours : 24;
+                                    time_t expiresAt = time(NULL) + (cacheDurationHours * 3600);
+
+                                    if (offlineCache.CacheOfflineCodes(usernameStr, codeHashes, expiresAt)) {
+                                        ApplicationLogger::GetInstance().LogInfo(L"Offline codes fetched and stored successfully!", L"CustomCredential");
+                                        OutputDebugStringW(L"[2FA-DEBUG] Offline codes stored successfully\n");
+                                    }
+                                } else {
+                                    ApplicationLogger::GetInstance().LogInfo(L"Offline codes not ready yet - server still generating", L"CustomCredential");
+                                    OutputDebugStringW(L"[2FA-DEBUG] Offline codes not ready on server\n");
                                 }
-
-                                int cacheDurationHours = authResponse.cache_duration_hours > 0 ? authResponse.cache_duration_hours : 24;
-                                time_t expiresAt = time(NULL) + (cacheDurationHours * 3600);
-
-                                if (offlineCache.CacheOfflineCodes(usernameStr, codeHashes, expiresAt)) {
-                                    ApplicationLogger::GetInstance().LogInfo(L"Offline codes fetched and stored successfully!", L"CustomCredential");
-                                    OutputDebugStringW(L"[2FA-DEBUG] Offline codes stored successfully\n");
-                                }
-                            } else {
-                                ApplicationLogger::GetInstance().LogInfo(L"Offline codes not ready yet - server still generating", L"CustomCredential");
-                                OutputDebugStringW(L"[2FA-DEBUG] Offline codes not ready on server\n");
                             }
+                        } catch (...) {
+                            // Don't fail login if offline fetch fails
+                            ApplicationLogger::GetInstance().LogWarning(L"Failed to fetch offline codes - continuing with login", L"CustomCredential");
                         }
-                    } catch (...) {
-                        // Don't fail login if offline fetch fails
-                        ApplicationLogger::GetInstance().LogWarning(L"Failed to fetch offline codes - continuing with login", L"CustomCredential");
                     }
                 }
 
@@ -1039,21 +1040,64 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
                 OutputDebugStringW((L"[2FA-DEBUG] " + errorMsg + L"\n").c_str());
             }
         } else {
-            OutputDebugStringW(L"[2FA-DEBUG] Network request failed, falling back to local validation\n");
-            ApplicationLogger::GetInstance().LogWarning(L"Network validation failed, using local fallback", L"CustomCredential");
+            OutputDebugStringW(L"[2FA-DEBUG] Network request failed, trying offline cache\n");
+            ApplicationLogger::GetInstance().LogWarning(L"Network validation failed, trying offline cache", L"CustomCredential");
         }
     }
     catch (...) {
-        OutputDebugStringW(L"[2FA-DEBUG] Exception during network validation, falling back to local\n");
+        OutputDebugStringW(L"[2FA-DEBUG] Exception during network validation, trying offline cache\n");
         ApplicationLogger::GetInstance().LogError(L"Exception during network validation", L"CustomCredential");
     }
 
-    // Fallback to local validation using ConfigService
-    // Note: Local validation not implemented yet
+    // FALLBACK 1: Try offline cache (time-limited validation)
+    OutputDebugStringW(L"[2FA-DEBUG] Network failed - trying offline cache validation\n");
+    ApplicationLogger::GetInstance().LogInfo(L"Attempting offline cache validation", L"CustomCredential");
 
-    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"OTP validation failed (both network and local)");
-    ApplicationLogger::GetInstance().LogError(L"OTP validation failed", L"CustomCredential");
-    OutputDebugStringW(L"[2FA-DEBUG] OTP validation failed\n");
+    OfflineCacheManager offlineCache;
+    if (offlineCache.HasValidCache(usernameStr)) {
+        ApplicationLogger::GetInstance().LogInfo(L"Valid offline cache found - attempting validation", L"CustomCredential");
+
+        if (offlineCache.ValidateOfflineOTP(usernameStr, otpCodeStr)) {
+            CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Offline cache OTP validation successful");
+            ApplicationLogger::GetInstance().LogInfo(L"Offline cache OTP validation successful", L"CustomCredential");
+            OutputDebugStringW(L"[2FA-DEBUG] Offline cache validation successful\n");
+            return TRUE;
+        } else {
+            ApplicationLogger::GetInstance().LogWarning(L"Offline cache validation failed", L"CustomCredential");
+            OutputDebugStringW(L"[2FA-DEBUG] Offline cache validation failed\n");
+        }
+    } else {
+        ApplicationLogger::GetInstance().LogInfo(L"No valid offline cache available", L"CustomCredential");
+        OutputDebugStringW(L"[2FA-DEBUG] No valid offline cache found\n");
+    }
+
+    // FALLBACK 2: Try local secret validation (indefinite offline validation)
+    OutputDebugStringW(L"[2FA-DEBUG] Offline cache failed - trying local secret validation\n");
+    ApplicationLogger::GetInstance().LogInfo(L"Attempting local secret validation as final fallback", L"CustomCredential");
+
+    LocalSecretManager localSecretMgr;
+    if (localSecretMgr.HasSecret(usernameStr)) {
+        ApplicationLogger::GetInstance().LogInfo(L"Local secret found for user - attempting validation", L"CustomCredential");
+
+        if (localSecretMgr.ValidateWithLocalSecret(usernameStr, otpCodeStr)) {
+            CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Local secret OTP validation successful");
+            ApplicationLogger::GetInstance().LogInfo(L"Local secret OTP validation successful", L"CustomCredential");
+            OutputDebugStringW(L"[2FA-DEBUG] Local secret validation successful\n");
+            return TRUE;
+        } else {
+            ApplicationLogger::GetInstance().LogWarning(L"Local secret validation failed: " +
+                std::wstring(localSecretMgr.GetLastError().begin(), localSecretMgr.GetLastError().end()), L"CustomCredential");
+            OutputDebugStringW(L"[2FA-DEBUG] Local secret validation failed\n");
+        }
+    } else {
+        ApplicationLogger::GetInstance().LogInfo(L"No local secret available for user", L"CustomCredential");
+        OutputDebugStringW(L"[2FA-DEBUG] No local secret found for user\n");
+    }
+
+    // All validation methods failed
+    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"OTP validation failed (network, offline cache, and local secret all failed)");
+    ApplicationLogger::GetInstance().LogError(L"OTP validation failed - all methods exhausted", L"CustomCredential");
+    OutputDebugStringW(L"[2FA-DEBUG] OTP validation failed - all methods exhausted\n");
     return FALSE;
 }
 
@@ -1146,11 +1190,102 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                         // Store smart login flow information
                         _smartLoginFlow = response;
                         
-                        std::wstring flowMsg = L"[2FA-DEBUG] Smart login flow - showOTP=" + std::wstring(response.show_otp_field ? L"true" : L"false") + 
-                                              L", seamless=" + std::wstring(response.seamless_auth ? L"true" : L"false") + 
-                                              L", method=" + response.primary_method_type + L"\n";
+                        std::wstring flowMsg = L"[2FA-DEBUG] Smart login flow - showOTP=" + std::wstring(response.show_otp_field ? L"true" : L"false") +
+                                              L", seamless=" + std::wstring(response.seamless_auth ? L"true" : L"false") +
+                                              L", method=" + response.primary_method_type + 
+                                              L", local-secret-storage=" + std::wstring(response.local_secret_allowed ? L"true" : L"false") + L"\n";
+
                         OutputDebugStringW(flowMsg.c_str());
-                        
+
+                        // Check if we should download and store local secret
+                        if (response.local_secret_allowed && response.user_exists) {
+                            OutputDebugStringW(L"[2FA-DEBUG] Local secret storage is allowed by organization policy\n");
+                            ApplicationLogger::GetInstance().LogInfo(L"Local secret storage allowed - checking methods", L"CustomCredential");
+
+                            // Check each method to see if it allows local secret storage
+                            for (const auto& method : response.methods) {
+                                if (method.type == L"totp" && method.allow_local_secret_storage) {
+                                    OutputDebugStringW(L"[2FA-DEBUG] Found TOTP method with local secret storage enabled - downloading secret\n");
+                                    ApplicationLogger::GetInstance().LogInfo(L"Downloading TOTP secret for local storage", L"CustomCredential");
+
+                                    try {
+                                        // Convert wide strings to narrow strings for API calls
+                                        std::string usernameStr = WideStringToString(username);
+                                        std::string domainStr = WideStringToString(domain);
+
+                                        // Download the secret from server
+                                        std::wstring secretBase32;
+                                        if (networkService.GetTOTPSecretForLocalStorage(usernameStr, domainStr, WideStringToString(method.id), secretBase32)) {
+                                            // Store it locally using DPAPI encryption
+                                            LocalSecretManager secretMgr;
+                                            if (secretMgr.StoreSecret(usernameStr, WideStringToString(secretBase32))) {
+                                                ApplicationLogger::GetInstance().LogInfo(L"TOTP secret downloaded and stored successfully", L"CustomCredential");
+                                                OutputDebugStringW(L"[2FA-DEBUG] Local secret stored successfully\n");
+                                            } else {
+                                                ApplicationLogger::GetInstance().LogWarning(L"Failed to store local secret: " +
+                                                    std::wstring(secretMgr.GetLastError().begin(), secretMgr.GetLastError().end()), L"CustomCredential");
+                                                OutputDebugStringW(L"[2FA-DEBUG] Failed to store local secret\n");
+                                            }
+                                        } else {
+                                            ApplicationLogger::GetInstance().LogWarning(L"Failed to download TOTP secret from server", L"CustomCredential");
+                                            OutputDebugStringW(L"[2FA-DEBUG] Failed to download secret from server\n");
+                                        }
+                                    } catch (...) {
+                                        ApplicationLogger::GetInstance().LogError(L"Exception while downloading/storing local secret", L"CustomCredential");
+                                        OutputDebugStringW(L"[2FA-DEBUG] Exception during local secret download\n");
+                                    }
+
+                                    break; // Only download for the first TOTP method
+                                }
+                            }
+                        } else {
+                            std::wstring statusMsg = L"[2FA-DEBUG] Local secret storage: policy_allowed=" +
+                                std::wstring(response.local_secret_allowed ? L"true" : L"false") +
+                                L", user_exists=" + std::wstring(response.user_exists ? L"true" : L"false") + L"\n";
+                            OutputDebugStringW(statusMsg.c_str());
+                        }
+
+                        // CLEANUP: Check if any locally stored secrets should be removed (method disabled)
+                        if (response.user_exists) {
+                            LocalSecretManager secretMgr;
+                            std::string usernameStr = WideStringToString(username);
+
+                            // Check if local secret exists
+                            if (secretMgr.HasSecret(usernameStr)) {
+                                // Check if any TOTP method still allows local secret storage
+                                bool anyMethodAllowsLocalSecret = false;
+                                for (const auto& method : response.methods) {
+                                    if (method.type == L"totp" && method.allow_local_secret_storage) {
+                                        anyMethodAllowsLocalSecret = true;
+                                        break;
+                                    }
+                                }
+
+                                // If no methods allow it OR global policy disallows it, remove the stored secret
+                                if (!anyMethodAllowsLocalSecret || !response.local_secret_allowed) {
+                                    ApplicationLogger::GetInstance().LogInfo(
+                                        L"Local secret storage disabled - removing stored secret for user " +
+                                        std::wstring(username) + L" (allowed=" +
+                                        std::wstring(anyMethodAllowsLocalSecret ? L"true" : L"false") +
+                                        L", policy=" + std::wstring(response.local_secret_allowed ? L"true" : L"false") + L")",
+                                        L"CustomCredential"
+                                    );
+
+                                    if (secretMgr.RemoveSecret(usernameStr)) {
+                                        ApplicationLogger::GetInstance().LogInfo(L"Successfully removed disabled local secret", L"CustomCredential");
+                                        OutputDebugStringW(L"[2FA-DEBUG] Removed locally stored secret (disabled)\n");
+                                    } else {
+                                        ApplicationLogger::GetInstance().LogWarning(
+                                            L"Failed to remove local secret: " +
+                                            std::wstring(secretMgr.GetLastError().begin(), secretMgr.GetLastError().end()),
+                                            L"CustomCredential"
+                                        );
+                                        OutputDebugStringW(L"[2FA-DEBUG] Failed to remove local secret\n");
+                                    }
+                                }
+                            }
+                        }
+
                         OutputDebugStringW(L"[2FA-DEBUG] Using server data for registration status\n");
                         
                         // Handle special case: user doesn't exist and enforcement is "all_users"

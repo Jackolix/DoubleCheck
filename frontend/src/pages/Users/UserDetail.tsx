@@ -9,14 +9,18 @@ import {
   Row,
   Col,
   Alert,
-  Spin
+  Spin,
+  Switch,
+  Modal,
+  message
 } from 'antd';
 import {
   ArrowLeftOutlined,
   UserOutlined,
-  EditOutlined
+  EditOutlined,
+  ExclamationCircleOutlined
 } from '@ant-design/icons';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useParams, useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
 import { User2FAManager } from '../../components/User2FAManager';
@@ -27,12 +31,55 @@ const { Title, Text } = Typography;
 export const UserDetail: React.FC = () => {
   const { userId } = useParams<{ userId: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const { data: user, isLoading, error } = useQuery({
     queryKey: ['user', userId],
     queryFn: () => apiService.getUserById(userId!),
     enabled: !!userId,
   });
+
+  const enableLocalSecretMutation = useMutation({
+    mutationFn: () => apiService.enableUserLocalSecretStorage(userId!),
+    onSuccess: () => {
+      message.success('Local secret storage enabled for user');
+      queryClient.invalidateQueries({ queryKey: ['user', userId] });
+    },
+    onError: (error: any) => {
+      message.error(error.response?.data?.message || 'Failed to enable local secret storage');
+    },
+  });
+
+  const disableLocalSecretMutation = useMutation({
+    mutationFn: () => apiService.disableUserLocalSecretStorage(userId!),
+    onSuccess: () => {
+      message.success('Local secret storage disabled for user');
+      queryClient.invalidateQueries({ queryKey: ['user', userId] });
+    },
+    onError: (error: any) => {
+      message.error(error.response?.data?.message || 'Failed to disable local secret storage');
+    },
+  });
+
+  const handleLocalSecretToggle = (checked: boolean) => {
+    if (checked) {
+      enableLocalSecretMutation.mutate();
+    } else {
+      Modal.confirm({
+        title: 'Disable Local Secret Storage',
+        icon: <ExclamationCircleOutlined />,
+        content: (
+          <div>
+            <p>This will disable local secret storage for this user and all their 2FA methods.</p>
+            <p>Any locally stored secrets on client machines will be cleaned up on next authentication.</p>
+          </div>
+        ),
+        onOk: () => {
+          disableLocalSecretMutation.mutate();
+        },
+      });
+    }
+  };
 
   if (isLoading) {
     return (
@@ -116,6 +163,22 @@ export const UserDetail: React.FC = () => {
                 <Tag color={user.require_2fa ? 'blue' : 'default'}>
                   {user.require_2fa ? 'Required' : 'Optional'}
                 </Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="Allow Local Secret Storage">
+                <Space>
+                  <Switch
+                    checked={user.allow_local_secret_storage ?? true}
+                    onChange={handleLocalSecretToggle}
+                    checkedChildren="Allowed"
+                    unCheckedChildren="Disabled"
+                    loading={enableLocalSecretMutation.isPending || disableLocalSecretMutation.isPending}
+                  />
+                  {!(user.allow_local_secret_storage ?? true) && (
+                    <Text type="secondary" style={{ fontSize: '12px' }}>
+                      (Local secret storage disabled for this user)
+                    </Text>
+                  )}
+                </Space>
               </Descriptions.Item>
               {user.locked_until && (
                 <Descriptions.Item label="Locked Until">

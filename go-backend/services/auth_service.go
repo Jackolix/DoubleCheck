@@ -1,6 +1,7 @@
 package services
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"fmt"
 	"log"
@@ -81,11 +82,23 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 	// Convert to response format
 	var availableMethods []MethodInfo
 	for _, method := range methods {
+		allowOfflineCache := true
+		if method.AllowOfflineCache != nil {
+			allowOfflineCache = *method.AllowOfflineCache
+		}
+
+		allowLocalSecret := false
+		if method.AllowLocalSecretStorage != nil {
+			allowLocalSecret = *method.AllowLocalSecretStorage
+		}
+
 		availableMethods = append(availableMethods, MethodInfo{
-			ID:        method.ID.String(),
-			Type:      method.MethodType,
-			Name:      method.Name,
-			IsPrimary: method.IsPrimary,
+			ID:                      method.ID.String(),
+			Type:                    method.MethodType,
+			Name:                    method.Name,
+			IsPrimary:               method.IsPrimary,
+			AllowOfflineCache:       allowOfflineCache,
+			AllowLocalSecretStorage: allowLocalSecret,
 		})
 	}
 
@@ -150,6 +163,10 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 	log.Printf("CheckUserStatus: user=%s@%s, methods_count=%d, primaryMethod=%s, showOTP=%t, seamless=%t, touchPolicy=%s",
 		user.Username, user.Domain, len(methods), primaryMethodType, showOTPField, seamlessAuth, touchPolicy)
 
+	// Get offline settings from system config
+	offlineEnabled := database.GetSystemSettingBool("offline_cache_hours", true) // Offline cache is enabled if duration is set
+	localSecretAllowed := database.GetSystemSettingBool("allow_client_totp_storage", false)
+
 	response := &UserStatusResponse{
 		Success:             true,
 		UserID:              user.ID.String(),
@@ -165,6 +182,8 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 		SeamlessAuth:        seamlessAuth,
 		PrimaryMethodType:   primaryMethodType,
 		TouchPolicy:         touchPolicy,
+		OfflineEnabled:      offlineEnabled,
+		LocalSecretAllowed:  localSecretAllowed,
 	}
 
 	log.Printf("CheckUserStatus: FINAL RESPONSE - user_exists=%t, twofa_enabled=%t, has_methods=%t, require_setup=%t, show_otp=%t, enforcement=%s",
@@ -1121,6 +1140,150 @@ func (as *AuthService) FetchOfflineCache(username, domain, machineGUID string) (
 	}, nil
 }
 
+// EnableLocalSecretStorage enables local secret storage for a specific 2FA method
+func (as *AuthService) EnableLocalSecretStorage(username, domain, methodID string) error {
+	log.Printf("EnableLocalSecretStorage called for username='%s', domain='%s', methodID='%s'", username, domain, methodID)
+
+	// Check if the organization allows local secret storage (global policy)
+	if !database.GetSystemSettingBool("allow_client_totp_storage", false) {
+		return fmt.Errorf("local secret storage is disabled by organization policy")
+	}
+
+	// Check if the user allows local secret storage (user policy)
+	var userAllows bool
+	err := database.DB.Get(&userAllows, `
+		SELECT allow_local_secret_storage FROM users
+		WHERE LOWER(username) = LOWER($1)
+			AND (
+				($2 = '' AND (domain IS NULL OR domain = ''))
+				OR LOWER(domain) = LOWER($2)
+			)
+	`, username, domain)
+
+	if err != nil {
+		log.Printf("Failed to retrieve user settings: %v", err)
+		return fmt.Errorf("user not found")
+	}
+
+	if !userAllows {
+		return fmt.Errorf("local secret storage is disabled for this user")
+	}
+
+	// Update the method to allow local secret storage
+	result, err := database.DB.Exec(`
+		UPDATE user_2fa_methods
+		SET allow_local_secret_storage = true, updated_at = NOW()
+		WHERE id = $1
+			AND user_id IN (
+				SELECT id FROM users
+				WHERE LOWER(username) = LOWER($2)
+					AND (
+						($3 = '' AND (domain IS NULL OR domain = ''))
+						OR LOWER(domain) = LOWER($3)
+					)
+			)
+	`, methodID, username, domain)
+
+	if err != nil {
+		log.Printf("Failed to enable local secret storage: %v", err)
+		return fmt.Errorf("failed to enable local secret storage: %v", err)
+	}
+
+	rowsAffected, _ := result.RowsAffected()
+	if rowsAffected == 0 {
+		return fmt.Errorf("method not found or does not belong to user")
+	}
+
+	log.Printf("Local secret storage enabled successfully for method %s", methodID)
+	return nil
+}
+
+// DisableLocalSecretStorage disables local secret storage for a specific 2FA method
+func (as *AuthService) DisableLocalSecretStorage(username, domain, methodID string) error {
+	log.Printf("DisableLocalSecretStorage called for username='%s', domain='%s', methodID='%s'", username, domain, methodID)
+
+	// Update the method to disallow local secret storage
+	_, err := database.DB.Exec(`
+		UPDATE user_2fa_methods
+		SET allow_local_secret_storage = false, updated_at = NOW()
+		WHERE id = $1
+			AND user_id IN (
+				SELECT id FROM users
+				WHERE LOWER(username) = LOWER($2)
+					AND (
+						($3 = '' AND (domain IS NULL OR domain = ''))
+						OR LOWER(domain) = LOWER($3)
+					)
+			)
+	`, methodID, username, domain)
+
+	if err != nil {
+		log.Printf("Failed to disable local secret storage: %v", err)
+		return fmt.Errorf("failed to disable local secret storage: %v", err)
+	}
+
+	log.Printf("Local secret storage disabled successfully for method %s", methodID)
+	return nil
+}
+
+// GetTOTPSecretForLocalStorage retrieves the TOTP secret for local storage (requires permission)
+func (as *AuthService) GetTOTPSecretForLocalStorage(username, domain, methodID string) (string, error) {
+	log.Printf("GetTOTPSecretForLocalStorage called for username='%s', domain='%s', methodID='%s'", username, domain, methodID)
+
+	// Check if the organization allows local secret storage
+	if !database.GetSystemSettingBool("allow_client_totp_storage", false) {
+		return "", fmt.Errorf("local secret storage is disabled by organization policy")
+	}
+
+	// Get the method and verify permissions (check all 3 levels: global, user, method)
+	type methodInfo struct {
+		SecretEncrypted              string `db:"secret_encrypted"`
+		MethodAllowLocalSecret       bool   `db:"method_allow_local_secret"`
+		UserAllowLocalSecret         bool   `db:"user_allow_local_secret"`
+	}
+
+	var method methodInfo
+	err := database.DB.Get(&method, `
+		SELECT
+			m.secret_encrypted,
+			m.allow_local_secret_storage as method_allow_local_secret,
+			u.allow_local_secret_storage as user_allow_local_secret
+		FROM user_2fa_methods m
+		JOIN users u ON m.user_id = u.id
+		WHERE m.id = $1
+			AND m.method_type = 'totp'
+			AND LOWER(u.username) = LOWER($2)
+			AND (
+				($3 = '' AND (u.domain IS NULL OR u.domain = ''))
+				OR LOWER(u.domain) = LOWER($3)
+			)
+	`, methodID, username, domain)
+
+	if err != nil {
+		log.Printf("Failed to retrieve method: %v", err)
+		return "", fmt.Errorf("method not found or not a TOTP method")
+	}
+
+	// Check 3-level hierarchy: user setting must also allow it
+	if !method.UserAllowLocalSecret {
+		return "", fmt.Errorf("local secret storage is disabled for this user")
+	}
+
+	// Check if local secret storage is allowed for this method
+	if !method.MethodAllowLocalSecret {
+		return "", fmt.Errorf("local secret storage is not enabled for this method")
+	}
+
+	// Return the secret (stored as base32-encoded TOTP secret)
+	// Note: The field is named "encrypted" but it's actually just the base32 secret
+	if method.SecretEncrypted == "" {
+		return "", fmt.Errorf("secret not found for this method")
+	}
+
+	log.Printf("TOTP secret retrieved successfully for method %s", methodID)
+	return method.SecretEncrypted, nil
+}
+
 // ValidateOfflineOTP validates an OTP code against cached offline codes
 func (as *AuthService) ValidateOfflineOTP(req OTPValidationRequest) (*OTPValidationResponse, error) {
 	log.Printf("ValidateOfflineOTP called for username='%s', domain='%s', machine='%s'", req.Username, req.Domain, req.MachineGUID)
@@ -1399,13 +1562,18 @@ type UserStatusResponse struct {
 	SeamlessAuth        bool         `json:"seamless_auth"`            // Skip OTP field entirely
 	PrimaryMethodType   string       `json:"primary_method_type"`      // Type of user's primary method
 	TouchPolicy         string       `json:"touch_policy,omitempty"`   // Touch policy for YubiKey OATH: "NEVER" or "ALWAYS"
+	// Offline authentication settings
+	OfflineEnabled      bool         `json:"offline_enabled"`          // Whether offline authentication is enabled
+	LocalSecretAllowed  bool         `json:"local_secret_allowed"`     // Whether local secret storage is allowed by policy
 }
 
 type MethodInfo struct {
-	ID        string `json:"id"`
-	Type      string `json:"type"`
-	Name      string `json:"name"`
-	IsPrimary bool   `json:"is_primary"`
+	ID                      string `json:"id"`
+	Type                    string `json:"type"`
+	Name                    string `json:"name"`
+	IsPrimary               bool   `json:"is_primary"`
+	AllowOfflineCache       bool   `json:"allow_offline_cache"`        // Whether this method allows offline OTP cache
+	AllowLocalSecretStorage bool   `json:"allow_local_secret_storage"` // Whether this method allows local secret storage
 }
 
 type TOTPSetupResponse struct {
@@ -1480,13 +1648,14 @@ type OfflineCacheResponse struct {
 }
 
 type TwoFAMethodInfo struct {
-	ID          string    `json:"id" db:"id"`
-	MethodType  string    `json:"method_type" db:"method_type"`
-	Name        string    `json:"name" db:"name"`
-	IsPrimary   bool      `json:"is_primary" db:"is_primary"`
-	IsEnabled   bool      `json:"is_enabled" db:"is_enabled"`
-	CreatedAt   time.Time `json:"created_at" db:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at" db:"updated_at"`
+	ID                      string    `json:"id" db:"id"`
+	MethodType              string    `json:"method_type" db:"method_type"`
+	Name                    string    `json:"name" db:"name"`
+	IsPrimary               bool      `json:"is_primary" db:"is_primary"`
+	IsEnabled               bool      `json:"is_enabled" db:"is_enabled"`
+	AllowLocalSecretStorage *bool     `json:"allow_local_secret_storage,omitempty" db:"allow_local_secret_storage"`
+	CreatedAt               time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt               time.Time `json:"updated_at" db:"updated_at"`
 }
 
 // 2FA Management Methods
@@ -1495,15 +1664,16 @@ func (as *AuthService) GetUser2FAMethods(userID string) ([]TwoFAMethodInfo, erro
 
 	var methods []TwoFAMethodInfo
 	err := database.DB.Select(&methods, `
-		SELECT 
+		SELECT
 			id,
 			method_type,
 			name,
 			is_primary,
 			is_enabled,
+			allow_local_secret_storage,
 			created_at,
 			updated_at
-		FROM user_2fa_methods 
+		FROM user_2fa_methods
 		WHERE user_id = $1
 		ORDER BY created_at DESC
 	`, userID)
@@ -1575,6 +1745,116 @@ func (as *AuthService) SetUser2FAMethodEnabled(userID, methodID string, enabled 
 		status = "enabled"
 	}
 	log.Printf("Successfully %s 2FA method %s for user %s", status, methodID, userID)
+	return nil
+}
+
+func (as *AuthService) SetOfflineCacheEnabled(userID, methodID string, enabled bool) error {
+	log.Printf("SetOfflineCacheEnabled called for user ID: %s, method ID: %s, enabled: %v", userID, methodID, enabled)
+
+	// First check if the method is TOTP
+	var methodType string
+	err := database.DB.Get(&methodType, `
+		SELECT method_type
+		FROM user_2fa_methods
+		WHERE user_id = $1 AND id = $2
+	`, userID, methodID)
+
+	if err == sql.ErrNoRows {
+		log.Printf("No 2FA method found with ID %s for user %s", methodID, userID)
+		return fmt.Errorf("method not found")
+	}
+
+	if err != nil {
+		log.Printf("Error querying 2FA method %s for user %s: %v", methodID, userID, err)
+		return fmt.Errorf("failed to query 2FA method: %v", err)
+	}
+
+	if methodType != "totp" {
+		log.Printf("Method %s is not a TOTP method (type: %s)", methodID, methodType)
+		return fmt.Errorf("only TOTP methods support offline cache")
+	}
+
+	// Update the allow_offline_cache flag
+	result, err := database.DB.Exec(`
+		UPDATE user_2fa_methods
+		SET allow_offline_cache = $1, updated_at = $2
+		WHERE user_id = $3 AND id = $4
+	`, enabled, time.Now(), userID, methodID)
+
+	if err != nil {
+		log.Printf("Error updating offline cache for method %s (user %s): %v", methodID, userID, err)
+		return fmt.Errorf("failed to update offline cache: %v", err)
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		log.Printf("Error getting rows affected for method %s (user %s): %v", methodID, userID, err)
+		return fmt.Errorf("failed to verify update: %v", err)
+	}
+
+	if rowsAffected == 0 {
+		log.Printf("No rows affected when updating offline cache for method %s (user %s)", methodID, userID)
+		return fmt.Errorf("method not found")
+	}
+
+	log.Printf("Successfully updated offline cache to %v for method %s (user %s)", enabled, methodID, userID)
+	return nil
+}
+
+func (as *AuthService) SetLocalSecretStorageEnabled(userID, methodID string, enabled bool) error {
+	log.Printf("SetLocalSecretStorageEnabled called for user ID: %s, method ID: %s, enabled: %v", userID, methodID, enabled)
+
+	// First check if the method is TOTP
+	var methodType string
+	err := database.DB.Get(&methodType, `
+		SELECT method_type
+		FROM user_2fa_methods
+		WHERE user_id = $1 AND id = $2
+	`, userID, methodID)
+
+	if err == sql.ErrNoRows {
+		log.Printf("No 2FA method found with ID %s for user %s", methodID, userID)
+		return fmt.Errorf("method not found")
+	}
+
+	if err != nil {
+		log.Printf("Error querying 2FA method %s for user %s: %v", methodID, userID, err)
+		return fmt.Errorf("failed to query 2FA method: %v", err)
+	}
+
+	if methodType != "totp" {
+		log.Printf("Method %s is not a TOTP method (type: %s)", methodID, methodType)
+		return fmt.Errorf("only TOTP methods support local secret storage")
+	}
+
+	// Update the allow_local_secret_storage flag
+	result, err := database.DB.Exec(`
+		UPDATE user_2fa_methods
+		SET allow_local_secret_storage = $1, updated_at = $2
+		WHERE user_id = $3 AND id = $4
+	`, enabled, time.Now(), userID, methodID)
+
+	if err != nil {
+		log.Printf("Error updating local secret storage for method %s (user %s): %v", methodID, userID, err)
+		return fmt.Errorf("failed to update local secret storage: %v", err)
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		log.Printf("Error checking rows affected: %v", err)
+		return fmt.Errorf("failed to verify update: %v", err)
+	}
+
+	if rowsAffected == 0 {
+		log.Printf("No 2FA method found with ID %s for user %s", methodID, userID)
+		return fmt.Errorf("method not found")
+	}
+
+	status := "disabled"
+	if enabled {
+		status = "enabled"
+	}
+	log.Printf("Successfully %s local secret storage for method %s (user %s)", status, methodID, userID)
 	return nil
 }
 

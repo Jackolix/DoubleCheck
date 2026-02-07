@@ -7,6 +7,7 @@ export interface User {
   user_sid?: string;
   is_enabled: boolean;
   require_2fa: boolean;
+  allow_local_secret_storage?: boolean;
   locked_until?: string;
   created_at: string;
   updated_at: string;
@@ -227,6 +228,8 @@ export interface TwoFAMethod {
   name: string;
   is_primary: boolean;
   is_enabled: boolean;
+  allow_offline_cache?: boolean;
+  allow_local_secret_storage?: boolean;
   created_at: string;
   updated_at: string;
 }

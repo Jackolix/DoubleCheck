@@ -30,7 +30,6 @@ import {
   HistoryOutlined,
   SecurityScanOutlined,
   FileTextOutlined,
-  GlobalOutlined,
   WifiOutlined,
   DisconnectOutlined
 } from '@ant-design/icons';
@@ -577,34 +576,6 @@ export const MachineDetails: React.FC = () => {
             >
               <Row gutter={24}>
                 <Col xs={24} lg={12}>
-                  {/* Server Configuration */}
-                  <Card 
-                    title={
-                      <Space>
-                        <GlobalOutlined style={{ color: '#1890ff' }} />
-                        Server Configuration
-                      </Space>
-                    }
-                    style={{ marginBottom: '24px' }}
-                  >
-                    <Form.Item
-                      label="Server Endpoint"
-                      name={['server', 'endpoint']}
-                      rules={[
-                        { required: true, message: 'Server endpoint is required' },
-                        { type: 'url', message: 'Please enter a valid URL' }
-                      ]}
-                    >
-                      <Input placeholder="https://localhost:8443/api/v1" />
-                    </Form.Item>
-                    
-                    <div style={{ marginBottom: '16px' }}>
-                      <Text type="secondary" style={{ fontSize: '12px' }}>
-                        The endpoint URL should include protocol, host, port, and API path (e.g., https://server:8443/api/v1)
-                      </Text>
-                    </div>
-                  </Card>
-
                   {/* 2FA Configuration */}
                   <Card 
                     title={
