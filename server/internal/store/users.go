@@ -1,0 +1,169 @@
+package store
+
+import (
+	"context"
+	"strings"
+	"time"
+)
+
+// NormalizeName is how usernames, domains and emails are compared.
+func NormalizeName(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+func (q *Q) CreateUser(ctx context.Context, u *User) error {
+	u.UsernameNorm, u.DomainNorm = NormalizeName(u.Username), NormalizeName(u.Domain)
+	_, err := q.exec(ctx, `INSERT INTO users (id, tenant_id, username, domain, username_norm, domain_norm, display_name,
+			email, source, external_id, enabled, mfa_exempt, failed_attempts, locked_until, enrollment_code_hash,
+			enrollment_code_expires_at, last_login_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.TenantID, u.Username, u.Domain, u.UsernameNorm, u.DomainNorm, u.DisplayName, u.Email, u.Source,
+		u.ExternalID, u.Enabled, u.MFAExempt, u.FailedAttempts, u.LockedUntil, u.EnrollmentCodeHash,
+		u.EnrollmentCodeExpiresAt, u.LastLoginAt, u.CreatedAt, u.UpdatedAt)
+	return err
+}
+
+func (q *Q) GetUser(ctx context.Context, tenantID, id string) (*User, error) {
+	var u User
+	return &u, q.get(ctx, &u, `SELECT * FROM users WHERE tenant_id = ? AND id = ?`, tenantID, id)
+}
+
+// FindUser looks a Windows account up case-insensitively. An empty domain
+// matches local accounts only.
+func (q *Q) FindUser(ctx context.Context, tenantID, username, domain string) (*User, error) {
+	var u User
+	return &u, q.get(ctx, &u, `SELECT * FROM users WHERE tenant_id = ? AND username_norm = ? AND domain_norm = ?`,
+		tenantID, NormalizeName(username), NormalizeName(domain))
+}
+
+func (q *Q) FindUserByExternalID(ctx context.Context, tenantID, source, externalID string) (*User, error) {
+	var u User
+	return &u, q.get(ctx, &u, `SELECT * FROM users WHERE tenant_id = ? AND source = ? AND external_id = ?`,
+		tenantID, source, externalID)
+}
+
+// UserFilter selects users for the console list.
+type UserFilter struct {
+	Query  string
+	Status string // all, enrolled, not_enrolled, locked, disabled
+	Offset int
+	Limit  int
+	Now    time.Time
+}
+
+const userCountsSelect = `SELECT u.*,
+	(SELECT COUNT(*) FROM mfa_methods m WHERE m.user_id = u.id AND m.status = 'active') AS active_methods,
+	(SELECT COUNT(*) FROM mfa_methods m WHERE m.user_id = u.id AND m.status <> 'pending') AS method_count
+	FROM users u`
+
+func (q *Q) ListUsers(ctx context.Context, tenantID string, f UserFilter) ([]UserWithCounts, int, error) {
+	where := []string{"u.tenant_id = ?"}
+	args := []any{tenantID}
+	if f.Query != "" {
+		where = append(where, `(u.username_norm LIKE ? ESCAPE '\' OR u.domain_norm LIKE ? ESCAPE '\'
+			OR lower(u.display_name) LIKE ? ESCAPE '\' OR lower(u.email) LIKE ? ESCAPE '\')`)
+		p := likePattern(f.Query)
+		args = append(args, p, p, p, p)
+	}
+	active := `EXISTS (SELECT 1 FROM mfa_methods m WHERE m.user_id = u.id AND m.status = 'active')`
+	switch f.Status {
+	case "enrolled":
+		where = append(where, active)
+	case "not_enrolled":
+		where = append(where, "NOT "+active)
+	case "locked":
+		where = append(where, "u.locked_until > ?")
+		args = append(args, f.Now)
+	case "disabled":
+		where = append(where, "u.enabled = ?")
+		args = append(args, false)
+	}
+	cond := " WHERE " + strings.Join(where, " AND ")
+
+	var total int
+	if err := q.get(ctx, &total, `SELECT COUNT(*) FROM users u`+cond, args...); err != nil {
+		return nil, 0, err
+	}
+	var us []UserWithCounts
+	err := q.sel(ctx, &us, userCountsSelect+cond+` ORDER BY u.domain_norm, u.username_norm LIMIT ? OFFSET ?`,
+		append(args, f.Limit, f.Offset)...)
+	return us, total, err
+}
+
+func (q *Q) GetUserWithCounts(ctx context.Context, tenantID, id string) (*UserWithCounts, error) {
+	var u UserWithCounts
+	return &u, q.get(ctx, &u, userCountsSelect+` WHERE u.tenant_id = ? AND u.id = ?`, tenantID, id)
+}
+
+// ListUsersBySource returns all users of a directory source (for sync).
+func (q *Q) ListUsersBySource(ctx context.Context, tenantID, source string) ([]User, error) {
+	var us []User
+	err := q.sel(ctx, &us, `SELECT * FROM users WHERE tenant_id = ? AND source = ?`, tenantID, source)
+	return us, err
+}
+
+func (q *Q) UpdateUser(ctx context.Context, u *User) error {
+	u.UsernameNorm, u.DomainNorm = NormalizeName(u.Username), NormalizeName(u.Domain)
+	return q.execOne(ctx, `UPDATE users SET username = ?, domain = ?, username_norm = ?, domain_norm = ?,
+			display_name = ?, email = ?, source = ?, external_id = ?, enabled = ?, mfa_exempt = ?,
+			failed_attempts = ?, locked_until = ?, enrollment_code_hash = ?, enrollment_code_expires_at = ?,
+			last_login_at = ?, updated_at = ?
+		WHERE tenant_id = ? AND id = ?`,
+		u.Username, u.Domain, u.UsernameNorm, u.DomainNorm, u.DisplayName, u.Email, u.Source, u.ExternalID,
+		u.Enabled, u.MFAExempt, u.FailedAttempts, u.LockedUntil, u.EnrollmentCodeHash, u.EnrollmentCodeExpiresAt,
+		u.LastLoginAt, u.UpdatedAt, u.TenantID, u.ID)
+}
+
+// RecordFailedAttempt increments the failure counter atomically and locks the
+// user when threshold is reached. It returns the new counter and lock time.
+func (q *Q) RecordFailedAttempt(ctx context.Context, tenantID, id string, threshold int, lockFor time.Duration, now time.Time) (int, *time.Time, error) {
+	if _, err := q.exec(ctx, `UPDATE users SET failed_attempts = failed_attempts + 1, updated_at = ?
+		WHERE tenant_id = ? AND id = ?`, now, tenantID, id); err != nil {
+		return 0, nil, err
+	}
+	var n int
+	if err := q.get(ctx, &n, `SELECT failed_attempts FROM users WHERE tenant_id = ? AND id = ?`, tenantID, id); err != nil {
+		return 0, nil, err
+	}
+	if n < threshold {
+		return n, nil, nil
+	}
+	until := now.Add(lockFor)
+	if _, err := q.exec(ctx, `UPDATE users SET locked_until = ?, failed_attempts = 0 WHERE tenant_id = ? AND id = ?`,
+		until, tenantID, id); err != nil {
+		return 0, nil, err
+	}
+	return n, &until, nil
+}
+
+// RecordSuccessfulLogin clears failure state.
+func (q *Q) RecordSuccessfulLogin(ctx context.Context, tenantID, id string, now time.Time) error {
+	_, err := q.exec(ctx, `UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login_at = ?, updated_at = ?
+		WHERE tenant_id = ? AND id = ?`, now, now, tenantID, id)
+	return err
+}
+
+func (q *Q) DeleteUser(ctx context.Context, tenantID, id string) error {
+	return q.execOne(ctx, `DELETE FROM users WHERE tenant_id = ? AND id = ?`, tenantID, id)
+}
+
+// UserCounts are dashboard counters. Enrolled counts enabled, non-exempt
+// users with an active method: the users the coverage figure is about.
+type UserCounts struct {
+	Total    int `db:"total"`
+	Enrolled int `db:"enrolled"`
+	Locked   int `db:"locked"`
+	Exempt   int `db:"exempt"`
+	Disabled int `db:"disabled"`
+}
+
+func (q *Q) CountUsers(ctx context.Context, tenantID string, now time.Time) (UserCounts, error) {
+	var c UserCounts
+	err := q.get(ctx, &c, `SELECT
+			COUNT(*) AS total,
+			COALESCE(SUM(CASE WHEN u.enabled = ? AND u.mfa_exempt = ?
+				AND EXISTS (SELECT 1 FROM mfa_methods m WHERE m.user_id = u.id AND m.status = 'active') THEN 1 ELSE 0 END), 0) AS enrolled,
+			COALESCE(SUM(CASE WHEN u.locked_until > ? THEN 1 ELSE 0 END), 0) AS locked,
+			COALESCE(SUM(CASE WHEN u.mfa_exempt = ? AND u.enabled = ? THEN 1 ELSE 0 END), 0) AS exempt,
+			COALESCE(SUM(CASE WHEN u.enabled = ? THEN 1 ELSE 0 END), 0) AS disabled
+		FROM users u WHERE u.tenant_id = ?`, true, false, now, true, true, false, tenantID)
+	return c, err
+}

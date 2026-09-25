@@ -70,3 +70,14 @@ $RECYCLE.BIN/
 
 # Visual Studio resource compiler temp files
 RC[a-z][0-9][0-9][0-9][0-9][0-9]
+
+# Local Go workspace
+go.work
+go.work.sum
+
+# Built web console (embedded into the server binary)
+server/internal/web/dist/*
+!server/internal/web/dist/.gitkeep
+
+# Local server data (database, master key) from `go run` in server/
+server/data/

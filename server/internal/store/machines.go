@@ -1,0 +1,135 @@
+package store
+
+import (
+	"context"
+	"strings"
+	"time"
+)
+
+// UpsertMachine registers a machine, or re-registers it (new credential) if
+// the tenant already knows its GUID. It returns the stored row.
+func (q *Q) UpsertMachine(ctx context.Context, m *Machine) (*Machine, error) {
+	_, err := q.exec(ctx, `INSERT INTO machines (id, tenant_id, machine_guid, hostname, os_version, client_version,
+			ip_address, secret_hash, enabled, notes, registered_via, enrollment_token_id, tpm_available, last_seen_at,
+			created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (tenant_id, machine_guid) DO UPDATE SET hostname = excluded.hostname,
+			os_version = excluded.os_version, client_version = excluded.client_version,
+			ip_address = excluded.ip_address, secret_hash = excluded.secret_hash,
+			registered_via = excluded.registered_via, enrollment_token_id = excluded.enrollment_token_id,
+			tpm_available = excluded.tpm_available, last_seen_at = excluded.last_seen_at,
+			updated_at = excluded.updated_at`,
+		m.ID, m.TenantID, m.MachineGUID, m.Hostname, m.OSVersion, m.ClientVersion, m.IPAddress, m.SecretHash,
+		m.Enabled, m.Notes, m.RegisteredVia, m.EnrollmentTokenID, m.TPMAvailable, m.LastSeenAt, m.CreatedAt, m.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	var out Machine
+	return &out, q.get(ctx, &out, `SELECT * FROM machines WHERE tenant_id = ? AND machine_guid = ?`, m.TenantID, m.MachineGUID)
+}
+
+func (q *Q) GetMachine(ctx context.Context, tenantID, id string) (*Machine, error) {
+	var m Machine
+	return &m, q.get(ctx, &m, `SELECT * FROM machines WHERE tenant_id = ? AND id = ?`, tenantID, id)
+}
+
+// GetMachineByID loads a machine without a tenant (machine authentication
+// resolves the tenant from the machine).
+func (q *Q) GetMachineByID(ctx context.Context, id string) (*Machine, error) {
+	var m Machine
+	return &m, q.get(ctx, &m, `SELECT * FROM machines WHERE id = ?`, id)
+}
+
+func (q *Q) ListMachines(ctx context.Context, tenantID, query string, offset, limit int) ([]Machine, int, error) {
+	where := []string{"tenant_id = ?"}
+	args := []any{tenantID}
+	if query != "" {
+		where = append(where, `(lower(hostname) LIKE ? ESCAPE '\' OR lower(machine_guid) LIKE ? ESCAPE '\' OR lower(ip_address) LIKE ? ESCAPE '\')`)
+		p := likePattern(query)
+		args = append(args, p, p, p)
+	}
+	cond := " WHERE " + strings.Join(where, " AND ")
+	var total int
+	if err := q.get(ctx, &total, `SELECT COUNT(*) FROM machines`+cond, args...); err != nil {
+		return nil, 0, err
+	}
+	var ms []Machine
+	err := q.sel(ctx, &ms, `SELECT * FROM machines`+cond+` ORDER BY lower(hostname) LIMIT ? OFFSET ?`,
+		append(args, limit, offset)...)
+	return ms, total, err
+}
+
+func (q *Q) UpdateMachine(ctx context.Context, m *Machine) error {
+	return q.execOne(ctx, `UPDATE machines SET hostname = ?, os_version = ?, client_version = ?, ip_address = ?,
+			enabled = ?, notes = ?, tpm_available = ?, last_seen_at = ?, updated_at = ?
+		WHERE tenant_id = ? AND id = ?`,
+		m.Hostname, m.OSVersion, m.ClientVersion, m.IPAddress, m.Enabled, m.Notes, m.TPMAvailable, m.LastSeenAt,
+		m.UpdatedAt, m.TenantID, m.ID)
+}
+
+func (q *Q) TouchMachine(ctx context.Context, tenantID, id string, now time.Time) error {
+	_, err := q.exec(ctx, `UPDATE machines SET last_seen_at = ? WHERE tenant_id = ? AND id = ?`, now, tenantID, id)
+	return err
+}
+
+func (q *Q) DeleteMachine(ctx context.Context, tenantID, id string) error {
+	return q.execOne(ctx, `DELETE FROM machines WHERE tenant_id = ? AND id = ?`, tenantID, id)
+}
+
+// MachineCounts are dashboard counters.
+type MachineCounts struct {
+	Total  int `db:"total"`
+	Recent int `db:"recent"`
+}
+
+func (q *Q) CountMachines(ctx context.Context, tenantID string, since time.Time) (MachineCounts, error) {
+	var c MachineCounts
+	err := q.get(ctx, &c, `SELECT COUNT(*) AS total,
+			COALESCE(SUM(CASE WHEN last_seen_at >= ? THEN 1 ELSE 0 END), 0) AS recent
+		FROM machines WHERE tenant_id = ?`, since, tenantID)
+	return c, err
+}
+
+// ------------------------------------------------------- enrollment tokens
+
+func (q *Q) CreateEnrollmentToken(ctx context.Context, t *EnrollmentToken) error {
+	_, err := q.exec(ctx, `INSERT INTO enrollment_tokens (id, tenant_id, name, token_hash, prefix, max_uses, uses,
+			expires_at, enabled, created_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.ID, t.TenantID, t.Name, t.TokenHash, t.Prefix, t.MaxUses, t.Uses, t.ExpiresAt, t.Enabled, t.CreatedBy, t.CreatedAt)
+	return err
+}
+
+func (q *Q) GetEnrollmentToken(ctx context.Context, tenantID, id string) (*EnrollmentToken, error) {
+	var t EnrollmentToken
+	return &t, q.get(ctx, &t, `SELECT * FROM enrollment_tokens WHERE tenant_id = ? AND id = ?`, tenantID, id)
+}
+
+// GetEnrollmentTokenByHash resolves a token across tenants (registration
+// learns the tenant from the token).
+func (q *Q) GetEnrollmentTokenByHash(ctx context.Context, hash string) (*EnrollmentToken, error) {
+	var t EnrollmentToken
+	return &t, q.get(ctx, &t, `SELECT * FROM enrollment_tokens WHERE token_hash = ?`, hash)
+}
+
+func (q *Q) ListEnrollmentTokens(ctx context.Context, tenantID string) ([]EnrollmentToken, error) {
+	var ts []EnrollmentToken
+	err := q.sel(ctx, &ts, `SELECT * FROM enrollment_tokens WHERE tenant_id = ? ORDER BY created_at DESC`, tenantID)
+	return ts, err
+}
+
+func (q *Q) UpdateEnrollmentToken(ctx context.Context, t *EnrollmentToken) error {
+	return q.execOne(ctx, `UPDATE enrollment_tokens SET name = ?, enabled = ? WHERE tenant_id = ? AND id = ?`,
+		t.Name, t.Enabled, t.TenantID, t.ID)
+}
+
+// UseEnrollmentToken counts one use, unless the token ran out in the meantime.
+func (q *Q) UseEnrollmentToken(ctx context.Context, t *EnrollmentToken) (bool, error) {
+	n, err := q.exec(ctx, `UPDATE enrollment_tokens SET uses = uses + 1
+		WHERE id = ? AND enabled = ? AND (max_uses IS NULL OR uses < max_uses)`, t.ID, true)
+	return n == 1, err
+}
+
+func (q *Q) DeleteEnrollmentToken(ctx context.Context, tenantID, id string) error {
+	return q.execOne(ctx, `DELETE FROM enrollment_tokens WHERE tenant_id = ? AND id = ?`, tenantID, id)
+}
