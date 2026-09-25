@@ -1,100 +1,40 @@
 version: 2
 updates:
-  # GitHub Actions dependencies
-  - package-ecosystem: "github-actions"
-    directory: "/"
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "github-actions"
+      interval: monthly
+    labels: [dependencies, github-actions]
     commit-message:
-      prefix: "chore"
-      include: "scope"
+      prefix: chore
+      include: scope
 
-  # Docker dependencies for backend
-  - package-ecosystem: "docker"
-    directory: "/go-backend"
+  - package-ecosystem: gomod
+    directory: /server
     schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 3
-    labels:
-      - "dependencies"
-      - "docker"
-      - "backend"
-
-  # Docker dependencies for frontend
-  - package-ecosystem: "docker"
-    directory: "/frontend"
-    schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 3
-    labels:
-      - "dependencies"
-      - "docker"
-      - "frontend"
-
-  # Go modules for backend
-  - package-ecosystem: "gomod"
-    directory: "/go-backend"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "go"
-      - "backend"
+      interval: weekly
+    labels: [dependencies, server]
     commit-message:
-      prefix: "chore"
-      include: "scope"
-
-  # npm dependencies for frontend (if applicable)
-  - package-ecosystem: "npm"
-    directory: "/frontend"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 10
-    labels:
-      - "dependencies"
-      - "npm"
-      - "frontend"
-    commit-message:
-      prefix: "chore"
-      include: "scope"
-    # Group minor and patch updates together
+      prefix: chore
+      include: scope
     groups:
-      minor-and-patch:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
+      go-minor-and-patch:
+        update-types: [minor, patch]
 
-  # NuGet dependencies for Windows credential provider
-  - package-ecosystem: "nuget"
-    directory: "/windows-credential-provider"
+  - package-ecosystem: npm
+    directory: /web
     schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "nuget"
-      - "windows-client"
+      interval: weekly
+    labels: [dependencies, web]
     commit-message:
-      prefix: "chore"
-      include: "scope"
+      prefix: chore
+      include: scope
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
 
-  # NuGet dependencies for RegisterUI
-  - package-ecosystem: "nuget"
-    directory: "/RegisterUI"
+  - package-ecosystem: docker
+    directory: /
     schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "nuget"
-      - "windows-client"
-    commit-message:
-      prefix: "chore"
-      include: "scope"
+      interval: monthly
+    labels: [dependencies, docker]

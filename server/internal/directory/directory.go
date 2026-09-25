@@ -1,0 +1,344 @@
+// Package directory reads user accounts from Active Directory (LDAP) and
+// Microsoft Entra ID (Microsoft Graph).
+package directory
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+)
+
+// User is an account read from a directory.
+type User struct {
+	ExternalID  string
+	Username    string
+	Domain      string
+	DisplayName string
+	Email       string
+	Enabled     bool
+}
+
+// --------------------------------------------------------------------- LDAP
+
+// LDAPConfig describes an Active Directory connection.
+type LDAPConfig struct {
+	URL                string // ldaps://dc01.corp.example.com:636 or ldap://... (StartTLS)
+	BindDN             string
+	BindPassword       string
+	BaseDN             string
+	UserFilter         string
+	GroupDN            string // optional: only members (including nested) of this group
+	Domain             string // NetBIOS domain for synced users; derived from BaseDN if empty
+	InsecureSkipVerify bool
+}
+
+// DefaultLDAPFilter selects enabled and disabled user accounts, not computers.
+const DefaultLDAPFilter = "(&(objectCategory=person)(objectClass=user))"
+
+// FetchLDAP returns all users matching the configuration.
+func FetchLDAP(ctx context.Context, cfg LDAPConfig) ([]User, error) {
+	conn, err := dialLDAP(cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+
+	filter := strings.TrimSpace(cfg.UserFilter)
+	if filter == "" {
+		filter = DefaultLDAPFilter
+	}
+	if cfg.GroupDN != "" {
+		// LDAP_MATCHING_RULE_IN_CHAIN resolves nested group membership.
+		filter = "(&" + filter + "(memberOf:1.2.840.113556.1.4.1941:=" + ldap.EscapeFilter(cfg.GroupDN) + "))"
+	}
+	req := ldap.NewSearchRequest(cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false, filter,
+		[]string{"objectGUID", "sAMAccountName", "displayName", "mail", "userPrincipalName", "userAccountControl"}, nil)
+	res, err := conn.SearchWithPaging(req, 500)
+	if err != nil {
+		return nil, fmt.Errorf("LDAP search: %w", err)
+	}
+	domain := strings.ToUpper(strings.TrimSpace(cfg.Domain))
+	if domain == "" {
+		domain = domainFromDN(cfg.BaseDN)
+	}
+	users := make([]User, 0, len(res.Entries))
+	for _, e := range res.Entries {
+		sam := e.GetAttributeValue("sAMAccountName")
+		if sam == "" {
+			continue
+		}
+		uac, _ := strconv.ParseInt(e.GetAttributeValue("userAccountControl"), 10, 64)
+		email := e.GetAttributeValue("mail")
+		if email == "" {
+			email = e.GetAttributeValue("userPrincipalName")
+		}
+		users = append(users, User{
+			ExternalID:  guidString(e.GetRawAttributeValue("objectGUID")),
+			Username:    sam,
+			Domain:      domain,
+			DisplayName: e.GetAttributeValue("displayName"),
+			Email:       email,
+			Enabled:     uac&0x2 == 0, // ACCOUNTDISABLE
+		})
+	}
+	return users, nil
+}
+
+func dialLDAP(cfg LDAPConfig) (*ldap.Conn, error) {
+	u, err := url.Parse(cfg.URL)
+	if err != nil || (u.Scheme != "ldap" && u.Scheme != "ldaps") || u.Hostname() == "" {
+		return nil, fmt.Errorf("LDAP URL must look like ldaps://dc.example.com:636 or ldap://dc.example.com:389")
+	}
+	tlsCfg := &tls.Config{ServerName: u.Hostname(), InsecureSkipVerify: cfg.InsecureSkipVerify, MinVersion: tls.VersionTLS12} //nolint:gosec // opt-in
+	dialer := ldap.DialWithDialer(&net.Dialer{Timeout: 15 * time.Second})
+	conn, err := ldap.DialURL(cfg.URL, dialer, ldap.DialWithTLSConfig(tlsCfg))
+	if err != nil {
+		return nil, fmt.Errorf("connect to %s: %w", u.Host, err)
+	}
+	conn.SetTimeout(30 * time.Second)
+	if u.Scheme == "ldap" {
+		// Never send the bind password in clear text.
+		if err := conn.StartTLS(tlsCfg); err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("StartTLS on %s failed (use ldaps:// or enable LDAP over TLS): %w", u.Host, err)
+		}
+	}
+	if err := conn.Bind(cfg.BindDN, cfg.BindPassword); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("bind as %s: %w", cfg.BindDN, err)
+	}
+	return conn, nil
+}
+
+// domainFromDN returns the first DC component, e.g. CORP for DC=corp,DC=example,DC=com.
+func domainFromDN(dn string) string {
+	for _, part := range strings.Split(dn, ",") {
+		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if ok && strings.EqualFold(k, "DC") {
+			return strings.ToUpper(v)
+		}
+	}
+	return ""
+}
+
+// guidString formats a binary objectGUID as xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.
+func guidString(b []byte) string {
+	if len(b) != 16 {
+		return hex.EncodeToString(b)
+	}
+	// The first three fields are little-endian.
+	o := []byte{b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]}
+	h := hex.EncodeToString(o)
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}
+
+// ------------------------------------------------------------------- Entra
+
+// EntraConfig describes an app registration with User.Read.All and
+// GroupMember.Read.All application permissions.
+type EntraConfig struct {
+	TenantID     string
+	ClientID     string
+	ClientSecret string
+	GroupIDs     []string // optional: only (transitive) members of these groups
+	Domain       string   // optional: domain for synced users (see mapEntraUser)
+}
+
+// Group is an Entra ID group.
+type Group struct {
+	ID, DisplayName, Description string
+}
+
+var (
+	graphBase = "https://graph.microsoft.com/v1.0"
+	loginBase = "https://login.microsoftonline.com"
+)
+
+const userSelect = "id,userPrincipalName,displayName,mail,accountEnabled,onPremisesSamAccountName,onPremisesDomainName"
+
+type graphUser struct {
+	ID                       string `json:"id"`
+	UserPrincipalName        string `json:"userPrincipalName"`
+	DisplayName              string `json:"displayName"`
+	Mail                     string `json:"mail"`
+	AccountEnabled           *bool  `json:"accountEnabled"`
+	OnPremisesSamAccountName string `json:"onPremisesSamAccountName"`
+	OnPremisesDomainName     string `json:"onPremisesDomainName"`
+}
+
+// FetchEntra returns the users of the tenant, or of the configured groups.
+func FetchEntra(ctx context.Context, client *http.Client, cfg EntraConfig) ([]User, error) {
+	g, err := newGraph(ctx, client, cfg)
+	if err != nil {
+		return nil, err
+	}
+	var urls []string
+	if len(cfg.GroupIDs) == 0 {
+		urls = []string{graphBase + "/users?$top=999&$select=" + userSelect}
+	} else {
+		for _, id := range cfg.GroupIDs {
+			urls = append(urls, graphBase+"/groups/"+url.PathEscape(id)+"/transitiveMembers/microsoft.graph.user?$top=999&$select="+userSelect)
+		}
+	}
+	seen := map[string]bool{}
+	var users []User
+	for _, next := range urls {
+		for next != "" {
+			var page struct {
+				Value    []graphUser `json:"value"`
+				NextLink string      `json:"@odata.nextLink"`
+			}
+			if err := g.get(ctx, next, &page); err != nil {
+				return nil, err
+			}
+			for _, gu := range page.Value {
+				if seen[gu.ID] || gu.UserPrincipalName == "" {
+					continue
+				}
+				seen[gu.ID] = true
+				users = append(users, mapEntraUser(gu, cfg.Domain))
+			}
+			next = page.NextLink
+		}
+	}
+	return users, nil
+}
+
+// mapEntraUser maps a Graph user to a Windows account. Hybrid users sign in
+// with their on-premises sAMAccountName; cloud-only users with the part of
+// the UPN before the @.
+func mapEntraUser(gu graphUser, domain string) User {
+	u := User{ExternalID: gu.ID, DisplayName: gu.DisplayName, Email: gu.Mail, Enabled: gu.AccountEnabled == nil || *gu.AccountEnabled}
+	if u.Email == "" {
+		u.Email = gu.UserPrincipalName
+	}
+	prefix, suffix, _ := strings.Cut(gu.UserPrincipalName, "@")
+	switch {
+	case gu.OnPremisesSamAccountName != "":
+		u.Username = gu.OnPremisesSamAccountName
+		if d, _, _ := strings.Cut(gu.OnPremisesDomainName, "."); d != "" {
+			u.Domain = strings.ToUpper(d)
+		}
+	default:
+		u.Username, u.Domain = prefix, suffix
+	}
+	if domain = strings.TrimSpace(domain); domain != "" {
+		u.Domain = strings.ToUpper(domain)
+	}
+	return u
+}
+
+// SearchEntraGroups lists groups whose display name starts with query.
+func SearchEntraGroups(ctx context.Context, client *http.Client, cfg EntraConfig, query string) ([]Group, error) {
+	g, err := newGraph(ctx, client, cfg)
+	if err != nil {
+		return nil, err
+	}
+	u := graphBase + "/groups?$top=50&$select=id,displayName,description&$orderby=displayName"
+	if q := strings.TrimSpace(query); q != "" {
+		u += "&$filter=" + url.QueryEscape("startswith(displayName,'"+strings.ReplaceAll(q, "'", "''")+"')")
+	}
+	var page struct {
+		Value []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"displayName"`
+			Description string `json:"description"`
+		} `json:"value"`
+	}
+	if err := g.get(ctx, u, &page); err != nil {
+		return nil, err
+	}
+	groups := make([]Group, 0, len(page.Value))
+	for _, v := range page.Value {
+		groups = append(groups, Group{ID: v.ID, DisplayName: v.DisplayName, Description: v.Description})
+	}
+	return groups, nil
+}
+
+type graph struct {
+	client *http.Client
+	token  string
+}
+
+func newGraph(ctx context.Context, client *http.Client, cfg EntraConfig) (*graph, error) {
+	if cfg.TenantID == "" || cfg.ClientID == "" || cfg.ClientSecret == "" {
+		return nil, errors.New("Entra ID needs a tenant ID, client ID and client secret")
+	}
+	form := url.Values{
+		"client_id":     {cfg.ClientID},
+		"client_secret": {cfg.ClientSecret},
+		"scope":         {"https://graph.microsoft.com/.default"},
+		"grant_type":    {"client_credentials"},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		loginBase+"/"+url.PathEscape(cfg.TenantID)+"/oauth2/v2.0/token", strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	var tok struct {
+		AccessToken string `json:"access_token"`
+		Error       string `json:"error_description"`
+	}
+	if err := do(client, req, &tok); err != nil {
+		return nil, fmt.Errorf("Entra ID sign-in: %w", err)
+	}
+	return &graph{client: client, token: tok.AccessToken}, nil
+}
+
+func (g *graph) get(ctx context.Context, u string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+g.token)
+	req.Header.Set("ConsistencyLevel", "eventual")
+	return do(g.client, req, out)
+}
+
+func do(client *http.Client, req *http.Request, out any) error {
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		var e struct {
+			Error            any    `json:"error"`
+			ErrorDescription string `json:"error_description"`
+		}
+		_ = json.Unmarshal(body, &e)
+		msg := e.ErrorDescription
+		if m, ok := e.Error.(map[string]any); ok && msg == "" {
+			msg, _ = m["message"].(string)
+		}
+		if msg == "" {
+			msg = http.StatusText(resp.StatusCode)
+		}
+		return fmt.Errorf("%s (HTTP %d)", firstLine(msg), resp.StatusCode)
+	}
+	return json.Unmarshal(body, out)
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+		return s[:i]
+	}
+	return s
+}

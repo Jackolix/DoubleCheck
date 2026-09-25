@@ -43,7 +43,7 @@ bool NetworkService::Initialize() {
 
     // Initialize WinHTTP session
     hSession_ = WinHttpOpen(
-        L"2FA-CredentialProvider/1.0",
+        L"DoubleCheck-CredentialProvider/2.0",
         WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
         WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS,
@@ -161,96 +161,18 @@ bool NetworkService::ValidateOTP(const AuthRequest& request, AuthResponse& respo
     std::wstring jsonRequest = CreateJsonFromAuthRequest(request);
     std::wstring jsonResponse;
     
-    std::wstring path = serverPath_ + L"/auth/validate-otp";
-    if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
+    std::wstring path = serverPath_ + L"/client/auth/verify";
+    lastStatusCode_ = 0;
+    bool ok = SendHttpRequest(path, jsonRequest, jsonResponse);
+    response.reached_server = lastStatusCode_ != 0;
+    if (ok) {
         return ParseAuthResponse(jsonResponse, response);
-    } else {
-        response.success = false;
-        response.message = L"Network request failed";
-        return false;
     }
-}
-
-bool NetworkService::FetchOfflineCache(const AuthRequest& request, AuthResponse& response) {
-    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::FetchOfflineCache\n");
-
-    if (!initialized_ && !Initialize()) {
-        response.success = false;
-        response.message = L"Network service not initialized";
-        return false;
-    }
-
-    // Build request JSON with username and domain only
-    std::wstring escapedUsername = EscapeJsonString(request.username);
-    std::wstring escapedDomain = EscapeJsonString(request.domain);
-
-    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername +
-                              L"\",\"domain\":\"" + escapedDomain + L"\"}";
-    std::wstring jsonResponse;
-
-    std::wstring path = serverPath_ + L"/auth/fetch-offline-cache";
-
-    OutputDebugStringW(L"[2FA-DEBUG] Fetching offline cache from server\n");
-
-    if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
-        return ParseAuthResponse(jsonResponse, response);
-    } else {
-        response.success = false;
-        response.message = L"Network request failed";
-        return false;
-    }
-}
-
-bool NetworkService::GetTOTPSecretForLocalStorage(const std::string& username, const std::string& domain, const std::string& methodId, std::wstring& secretBase32) {
-    OutputDebugStringW(L"[2FA-DEBUG] NetworkService::GetTOTPSecretForLocalStorage\n");
-
-    if (!initialized_ && !Initialize()) {
-        OutputDebugStringW(L"[2FA-DEBUG] Network service not initialized\n");
-        return false;
-    }
-
-    // Convert to wstring for JSON building
-    std::wstring usernameW(username.begin(), username.end());
-    std::wstring domainW(domain.begin(), domain.end());
-    std::wstring methodIdW(methodId.begin(), methodId.end());
-
-    // Build request JSON
-    std::wstring escapedUsername = EscapeJsonString(usernameW);
-    std::wstring escapedDomain = EscapeJsonString(domainW);
-    std::wstring escapedMethodId = EscapeJsonString(methodIdW);
-
-    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername +
-                              L"\",\"domain\":\"" + escapedDomain +
-                              L"\",\"method_id\":\"" + escapedMethodId + L"\"}";
-    std::wstring jsonResponse;
-
-    std::wstring path = serverPath_ + L"/auth/offline/get-secret";
-
-    OutputDebugStringW(L"[2FA-DEBUG] Requesting TOTP secret from server\n");
-
-    if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
-        // Parse JSON response to extract secret
-        size_t secretPos = jsonResponse.find(L"\"secret\"");
-        if (secretPos != std::wstring::npos) {
-            size_t colonPos = jsonResponse.find(L":", secretPos);
-            if (colonPos != std::wstring::npos) {
-                size_t quoteStart = jsonResponse.find(L"\"", colonPos);
-                if (quoteStart != std::wstring::npos) {
-                    size_t quoteEnd = jsonResponse.find(L"\"", quoteStart + 1);
-                    if (quoteEnd != std::wstring::npos) {
-                        secretBase32 = jsonResponse.substr(quoteStart + 1, quoteEnd - quoteStart - 1);
-                        OutputDebugStringW(L"[2FA-DEBUG] Secret retrieved successfully\n");
-                        return true;
-                    }
-                }
-            }
-        }
-        OutputDebugStringW(L"[2FA-DEBUG] Failed to parse secret from response\n");
-        return false;
-    } else {
-        OutputDebugStringW(L"[2FA-DEBUG] Network request failed for secret download\n");
-        return false;
-    }
+    response.success = false;
+    response.message = response.reached_server
+        ? L"The server rejected the request (HTTP " + std::to_wstring(lastStatusCode_) + L")"
+        : L"Network request failed";
+    return false;
 }
 
 bool NetworkService::RegisterMachine(const MachineRegistrationRequest& request, MachineRegistrationResponse& response) {
@@ -265,7 +187,7 @@ bool NetworkService::RegisterMachine(const MachineRegistrationRequest& request, 
     std::wstring jsonRequest = CreateJsonFromMachineRequest(request);
     std::wstring jsonResponse;
     
-    std::wstring path = serverPath_ + L"/machines/register/auto";
+    std::wstring path = serverPath_ + L"/client/register";
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
         return ParseMachineResponse(jsonResponse, response);
     } else {
@@ -289,7 +211,7 @@ bool NetworkService::SendHeartbeat(const std::wstring& machineGuid, const std::w
                               L"\",\"status\":\"" + escapedStatus + L"\"}";
     std::wstring jsonResponse;
     
-    std::wstring path = serverPath_ + L"/machines/heartbeat";
+    std::wstring path = serverPath_ + L"/client/heartbeat";
     return SendHttpRequest(path, jsonRequest, jsonResponse);
 }
 
@@ -305,7 +227,7 @@ bool NetworkService::CheckUserStatus(const UserStatusRequest& request, UserStatu
     std::wstring jsonRequest = CreateJsonFromUserStatusRequest(request);
     std::wstring jsonResponse;
     
-    std::wstring path = serverPath_ + L"/auth/user/status";
+    std::wstring path = serverPath_ + L"/client/users/status";
     
     std::wstring debugMsg = L"[2FA-DEBUG] Checking user status for: " + request.username + L"@" + request.domain + L"\n";
     OutputDebugStringW(debugMsg.c_str());
@@ -329,11 +251,11 @@ bool NetworkService::SeamlessYubiKeyAuth(const SeamlessAuthRequest& request, Aut
         L"\"otp_code\":\"" + EscapeJsonString(request.otp_code) + L"\""
         L"}";
     
-    std::wstring path = serverPath_ + L"/auth/seamless-yubikey";
+    std::wstring path = serverPath_ + L"/client/auth/verify";
     std::wstring responseStr;
     
     if (SendHttpRequest(path, jsonData, responseStr)) {
-        OutputDebugStringW((L"[2FA-DEBUG] Seamless auth response: " + responseStr + L"\n").c_str());
+        OutputDebugStringW((L"[2FA-DEBUG] Seamless auth response (" + std::to_wstring(responseStr.length()) + L" chars)\n").c_str());
         return ParseAuthResponse(responseStr, response);
     } else {
         response.success = false;
@@ -386,15 +308,16 @@ bool NetworkService::RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRe
     std::wstring escapedDomain = EscapeJsonString(request.domain);
     std::wstring escapedDeviceName = EscapeJsonString(request.device_name);
     
-    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername + 
-                              L"\",\"domain\":\"" + escapedDomain + 
-                              L"\",\"device_name\":\"" + escapedDeviceName + L"\"}";
+    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername +
+                              L"\",\"domain\":\"" + escapedDomain +
+                              L"\",\"device_name\":\"" + escapedDeviceName +
+                              L"\",\"method_type\":\"totp\"}";
     std::wstring jsonResponse;
-    
+
     // Debug: Log the exact JSON being sent
     OutputDebugStringW((L"[2FA-DEBUG] TOTP setup JSON request: " + jsonRequest + L"\n").c_str());
     
-    std::wstring path = serverPath_ + L"/auth/user/setup-totp";
+    std::wstring path = serverPath_ + L"/client/enroll/otp";
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
         return ParseTOTPResponse(jsonResponse, response);
     } else {
@@ -422,14 +345,14 @@ bool NetworkService::VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegi
     
     std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername + 
                               L"\",\"domain\":\"" + escapedDomain + 
-                              L"\",\"verification_code\":\"" + escapedOtpCode + 
+                              L"\",\"otp_code\":\"" + escapedOtpCode + 
                               L"\",\"setup_token\":\"" + escapedSetupToken + 
                               L"\",\"method_id\":\"" + escapedMethodId + L"\"}";
     std::wstring jsonResponse;
     
     OutputDebugStringW((L"[2FA-DEBUG] TOTP verification JSON: " + jsonRequest + L"\n").c_str());
     
-    std::wstring path = serverPath_ + L"/auth/user/verify-totp-setup";
+    std::wstring path = serverPath_ + L"/client/enroll/verify";
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
         return ParseTOTPResponse(jsonResponse, response);
     } else {
@@ -457,14 +380,14 @@ bool NetworkService::VerifyYubiKeyOATH(const TOTPVerificationRequest& request, T
     
     std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername + 
                               L"\",\"domain\":\"" + escapedDomain + 
-                              L"\",\"verification_code\":\"" + escapedOtpCode + 
+                              L"\",\"otp_code\":\"" + escapedOtpCode + 
                               L"\",\"setup_token\":\"" + escapedSetupToken + 
                               L"\",\"method_id\":\"" + escapedMethodId + L"\"}";
     std::wstring jsonResponse;
     
     OutputDebugStringW((L"[2FA-DEBUG] YubiKey OATH verification JSON: " + jsonRequest + L"\n").c_str());
     
-    std::wstring path = serverPath_ + L"/auth/user/verify-totp-setup";
+    std::wstring path = serverPath_ + L"/client/enroll/verify";
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
         return ParseTOTPResponse(jsonResponse, response);
     } else {
@@ -487,19 +410,19 @@ bool NetworkService::RegisterYubiKeyOATH(const YubiKeyOATHRegistrationRequest& r
     std::wstring escapedUsername = EscapeJsonString(request.username);
     std::wstring escapedDomain = EscapeJsonString(request.domain);
     std::wstring escapedDeviceName = EscapeJsonString(request.device_name);
-    std::wstring escapedOathType = EscapeJsonString(request.oath_type);
-    
-    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername + 
-                              L"\",\"domain\":\"" + escapedDomain + 
-                              L"\",\"device_name\":\"" + escapedDeviceName + 
-                              L"\",\"slot\":" + std::to_wstring(request.slot) + 
-                              L",\"oath_type\":\"" + escapedOathType + L"\"}";
+    // The server stores counter-based and time-based OATH credentials as different method types.
+    std::wstring methodType = (request.oath_type == L"hotp") ? L"yubikey_hotp" : L"yubikey_totp";
+
+    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername +
+                              L"\",\"domain\":\"" + escapedDomain +
+                              L"\",\"device_name\":\"" + escapedDeviceName +
+                              L"\",\"method_type\":\"" + methodType + L"\"}";
     std::wstring jsonResponse;
     
     // Debug: Log the exact JSON being sent
     OutputDebugStringW((L"[2FA-DEBUG] YubiKey OATH setup JSON request: " + jsonRequest + L"\n").c_str());
     
-    std::wstring path = serverPath_ + L"/auth/user/setup-yubikey-oath";
+    std::wstring path = serverPath_ + L"/client/enroll/otp";
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
         return ParseTOTPResponse(jsonResponse, response);
     } else {
@@ -520,7 +443,7 @@ bool NetworkService::CheckServerHealth() {
     }
 
     std::wstring jsonResponse;
-    std::wstring path = serverPath_ + L"/health";
+    std::wstring path = L"/healthz";
     
     // For health check, we'll use GET method
     HINTERNET hRequest = WinHttpOpenRequest(
@@ -561,7 +484,7 @@ bool NetworkService::FetchServerConfig(MachineRegistrationResponse& config) {
     }
 
     std::wstring jsonResponse;
-    std::wstring path = serverPath_ + L"/machines/config";
+    std::wstring path = serverPath_ + L"/client/config";
     
     // Send empty POST request (machine auth handled by middleware)
     if (SendHttpRequest(path, L"{}", jsonResponse)) {
@@ -636,6 +559,7 @@ bool NetworkService::SendHttpRequest(const std::wstring& path, const std::wstrin
             WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                                WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusCodeSize, WINHTTP_NO_HEADER_INDEX);
             
+            lastStatusCode_ = statusCode;
             LogNetworkRequest(L"POST", path, std::to_wstring(statusCode));
 
             // Read response data - handle large responses by reading in chunks
@@ -695,14 +619,20 @@ std::wstring NetworkService::CreateJsonFromAuthRequest(const AuthRequest& reques
          << L"\"domain\":\"" << EscapeJsonString(request.domain) << L"\","
          << L"\"otp_code\":\"" << EscapeJsonString(request.otp_code) << L"\","
          << L"\"method_type\":\"" << EscapeJsonString(request.method_type) << L"\","
-         << L"\"session_id\":\"" << EscapeJsonString(request.session_id) << L"\""
+         << L"\"session_id\":\"" << EscapeJsonString(request.session_id) << L"\","
+         << L"\"request_offline_secret\":" << (request.request_offline_secret ? L"true" : L"false") << L","
+         << L"\"tpm_available\":" << (request.tpm_available ? L"true" : L"false")
          << L"}";
     return json.str();
 }
 
 std::wstring NetworkService::CreateJsonFromMachineRequest(const MachineRegistrationRequest& request) {
     std::wostringstream json;
-    json << L"{"
+    json << L"{";
+    if (!request.enrollment_token.empty()) {
+        json << L"\"enrollment_token\":\"" << EscapeJsonString(request.enrollment_token) << L"\",";
+    }
+    json << L"\"tpm_available\":" << (request.tpm_available ? L"true" : L"false") << L","
          << L"\"machine_guid\":\"" << EscapeJsonString(request.machine_guid) << L"\","
          << L"\"hostname\":\"" << EscapeJsonString(request.hostname) << L"\","
          << L"\"ip_address\":\"" << EscapeJsonString(request.ip_address) << L"\","
@@ -731,103 +661,79 @@ std::wstring NetworkService::CreateJsonFromUserStatusRequest(const UserStatusReq
     return jsonStr;
 }
 
+// Extracts the string value of "key" from a flat JSON object ("" if absent).
+static std::wstring JsonStringValue(const std::wstring& json, const std::wstring& key) {
+    std::wstring needle = L"\"" + key + L"\":\"";
+    size_t start = json.find(needle);
+    if (start == std::wstring::npos) {
+        return L"";
+    }
+    start += needle.length();
+    std::wstring value;
+    for (size_t i = start; i < json.length(); ++i) {
+        wchar_t c = json[i];
+        if (c == L'\\' && i + 1 < json.length()) {
+            wchar_t next = json[++i];
+            switch (next) {
+                case L'n': value += L'\n'; break;
+                case L't': value += L'\t'; break;
+                case L'r': value += L'\r'; break;
+                case L'u':
+                    if (i + 4 < json.length()) {
+                        value += static_cast<wchar_t>(wcstoul(json.substr(i + 1, 4).c_str(), nullptr, 16));
+                        i += 4;
+                    }
+                    break;
+                default: value += next; break;
+            }
+        } else if (c == L'"') {
+            break;
+        } else {
+            value += c;
+        }
+    }
+    return value;
+}
+
+// Extracts the integer value of "key" from a flat JSON object (fallback if absent).
+static int JsonIntValue(const std::wstring& json, const std::wstring& key, int fallback) {
+    std::wstring needle = L"\"" + key + L"\":";
+    size_t start = json.find(needle);
+    if (start == std::wstring::npos) {
+        return fallback;
+    }
+    return _wtoi(json.c_str() + start + needle.length());
+}
+
 bool NetworkService::ParseAuthResponse(const std::wstring& jsonResponse, AuthResponse& response) {
-    // Don't log entire response - could be 1MB+
     OutputDebugStringW((L"[2FA-DEBUG] Parsing auth response (length: " + std::to_wstring(jsonResponse.length()) + L" chars)\n").c_str());
 
-    // Check for requires_registration field
-    if (jsonResponse.find(L"\"requires_registration\":true") != std::wstring::npos) {
-        response.requires_registration = true;
-        response.success = false;
-    }
+    response.error = JsonStringValue(jsonResponse, L"error");
+    response.message = JsonStringValue(jsonResponse, L"message");
 
-    // Check for ready field
-    bool isReady = jsonResponse.find(L"\"ready\":true") != std::wstring::npos;
-    OutputDebugStringW(isReady ? L"[2FA-DEBUG] Response has ready:true\n" : L"[2FA-DEBUG] Response has ready:false or missing\n");
-
-    // Simple JSON parsing - look for success field
-    if (jsonResponse.find(L"\"success\":true") != std::wstring::npos || isReady) {
+    if (jsonResponse.find(L"\"success\":true") != std::wstring::npos) {
         response.success = true;
-        response.message = L"Authentication successful";
-        response.cache_duration_hours = 24; // Default value
-
-        // Try to parse cache_duration_hours
-        size_t durationPos = jsonResponse.find(L"\"cache_duration_hours\":");
-        if (durationPos != std::wstring::npos) {
-            durationPos += 23; // Length of "cache_duration_hours":
-            size_t endPos = jsonResponse.find_first_of(L",}", durationPos);
-            if (endPos != std::wstring::npos) {
-                std::wstring durationStr = jsonResponse.substr(durationPos, endPos - durationPos);
-                response.cache_duration_hours = _wtoi(durationStr.c_str());
-                OutputDebugStringW((L"[2FA-DEBUG] Cache duration: " + std::to_wstring(response.cache_duration_hours) + L" hours\n").c_str());
-            }
+        if (response.message.empty()) {
+            response.message = L"Authentication successful";
         }
-
-        // Parse cache_offline_codes array if present
-        size_t codesArrayPos = jsonResponse.find(L"\"cache_offline_codes\":[");
-        if (codesArrayPos != std::wstring::npos) {
-            OutputDebugStringW(L"[2FA-DEBUG] Found cache_offline_codes array\n");
-            codesArrayPos += 24; // Length of "cache_offline_codes":[
-            size_t arrayEnd = jsonResponse.find(L"]", codesArrayPos);
-            if (arrayEnd != std::wstring::npos) {
-                OutputDebugStringW((L"[2FA-DEBUG] Array content length: " + std::to_wstring(arrayEnd - codesArrayPos) + L" chars\n").c_str());
-                std::wstring arrayContent = jsonResponse.substr(codesArrayPos, arrayEnd - codesArrayPos);
-
-                // Parse each code_hash from the array
-                size_t pos = 0;
-                int parseCount = 0;
-                while (pos < arrayContent.length()) {
-                    size_t hashStart = arrayContent.find(L"\"code_hash\":\"", pos);
-                    if (hashStart == std::wstring::npos) break;
-
-                    hashStart += 13; // Length of "code_hash":"
-                    size_t hashEnd = arrayContent.find(L"\"", hashStart);
-                    if (hashEnd != std::wstring::npos) {
-                        std::wstring codeHash = arrayContent.substr(hashStart, hashEnd - hashStart);
-                        response.offline_codes.push_back(codeHash);
-                        pos = hashEnd + 1;
-                        parseCount++;
-
-                        // Log progress every 1000 codes
-                        if (parseCount % 1000 == 0) {
-                            OutputDebugStringW((L"[2FA-DEBUG] Parsed " + std::to_wstring(parseCount) + L" codes so far...\n").c_str());
-                        }
-                    } else {
-                        break;
-                    }
-                }
-
-                OutputDebugStringW((L"[2FA-DEBUG] Parsed " + std::to_wstring(response.offline_codes.size()) + L" offline codes\n").c_str());
-            } else {
-                OutputDebugStringW(L"[2FA-DEBUG] ERROR: Could not find closing bracket ] for array\n");
-            }
-        } else {
-            OutputDebugStringW(L"[2FA-DEBUG] No cache_offline_codes array found in response\n");
+        // Present only when this machine asked for it and the policy allows offline sign-in.
+        response.offline_secret = JsonStringValue(jsonResponse, L"offline_secret");
+        response.offline_max_days = JsonIntValue(jsonResponse, L"offline_max_days", 0);
+        if (!response.offline_secret.empty()) {
+            OutputDebugStringW(L"[2FA-DEBUG] Server granted an offline secret\n");
         }
-
         return true;
-    } else {
-        response.success = false;
-
-        // Try to extract error message
-        size_t messageStart = jsonResponse.find(L"\"message\":\"");
-        if (messageStart != std::wstring::npos) {
-            messageStart += 11; // Length of "\"message\":\""
-            size_t messageEnd = jsonResponse.find(L"\"", messageStart);
-            if (messageEnd != std::wstring::npos) {
-                response.message = jsonResponse.substr(messageStart, messageEnd - messageStart);
-            } else {
-                response.message = L"Invalid OTP code";
-            }
-        } else {
-            response.message = L"Authentication failed";
-        }
-        return false;
     }
+
+    response.success = false;
+    if (response.message.empty()) {
+        response.message = L"Authentication failed";
+    }
+    return false;
 }
 
 bool NetworkService::ParseMachineResponse(const std::wstring& jsonResponse, MachineRegistrationResponse& response) {
-    OutputDebugStringW((L"[2FA-DEBUG] Parsing machine response: " + jsonResponse + L"\n").c_str());
+    OutputDebugStringW((L"[2FA-DEBUG] Parsing machine response (" + std::to_wstring(jsonResponse.length()) + L" chars)\n").c_str());
     
     if (jsonResponse.find(L"\"success\":true") != std::wstring::npos) {
         response.success = true;
@@ -890,7 +796,7 @@ bool NetworkService::ParseMachineResponse(const std::wstring& jsonResponse, Mach
 }
 
 bool NetworkService::ParseTOTPResponse(const std::wstring& jsonResponse, TOTPRegistrationResponse& response) {
-    OutputDebugStringW((L"[2FA-DEBUG] Parsing TOTP response: " + jsonResponse + L"\n").c_str());
+    OutputDebugStringW((L"[2FA-DEBUG] Parsing TOTP response (" + std::to_wstring(jsonResponse.length()) + L" chars)\n").c_str());
     
     if (jsonResponse.find(L"\"success\":true") != std::wstring::npos) {
         response.success = true;
@@ -976,7 +882,7 @@ bool NetworkService::ParseTOTPResponse(const std::wstring& jsonResponse, TOTPReg
 }
 
 bool NetworkService::ParseUserStatusResponse(const std::wstring& jsonResponse, UserStatusResponse& response) {
-    OutputDebugStringW((L"[2FA-DEBUG] Parsing user status response: " + jsonResponse + L"\n").c_str());
+    OutputDebugStringW((L"[2FA-DEBUG] Parsing user status response (" + std::to_wstring(jsonResponse.length()) + L" chars)\n").c_str());
     
     if (jsonResponse.find(L"\"success\":true") != std::wstring::npos) {
         response.success = true;
@@ -1075,6 +981,12 @@ bool NetworkService::ParseUserStatusResponse(const std::wstring& jsonResponse, U
         } else if (jsonResponse.find(L"\"local_secret_allowed\":false") != std::wstring::npos) {
             response.local_secret_allowed = false;
         }
+
+        // Enrollment and account state
+        response.require_setup = jsonResponse.find(L"\"require_setup\":true") != std::wstring::npos;
+        response.can_enroll = jsonResponse.find(L"\"can_enroll\":true") != std::wstring::npos;
+        response.is_locked = jsonResponse.find(L"\"is_locked\":true") != std::wstring::npos;
+        response.message = JsonStringValue(jsonResponse, L"message");
 
         // Extract available_methods array
         size_t methodsArrayStart = jsonResponse.find(L"\"available_methods\":[");
@@ -1492,7 +1404,7 @@ bool NetworkService::SendLogsToServer(const std::wstring& jsonLogs) {
     }
 
     std::wstring jsonResponse;
-    std::wstring path = serverPath_ + L"/machines/logs";
+    std::wstring path = serverPath_ + L"/client/logs";
     
     if (SendHttpRequest(path, jsonLogs, jsonResponse)) {
         OutputDebugStringW(L"[2FA-DEBUG] Logs sent to server successfully\n");
@@ -1521,7 +1433,7 @@ bool NetworkService::SetupYubiKeyOTP(const YubiKeyOTPSetupRequest& request, Yubi
     jsonData += L"}";
 
     std::wstring jsonResponse;
-    std::wstring path = serverPath_ + L"/auth/user/setup-yubikey-otp";
+    std::wstring path = serverPath_ + L"/client/enroll/yubikey-otp";
     
     if (!SendHttpRequest(path, jsonData, jsonResponse)) {
         OutputDebugStringW(L"[2FA-DEBUG] Failed to send YubiKey OTP setup request\n");
@@ -1532,7 +1444,7 @@ bool NetworkService::SetupYubiKeyOTP(const YubiKeyOTPSetupRequest& request, Yubi
 }
 
 bool NetworkService::ParseYubiKeyOTPResponse(const std::wstring& jsonResponse, YubiKeyOTPSetupResponse& response) {
-    OutputDebugStringW((L"[2FA-DEBUG] Parsing YubiKey OTP response: " + jsonResponse + L"\n").c_str());
+    OutputDebugStringW((L"[2FA-DEBUG] Parsing YubiKey OTP response (" + std::to_wstring(jsonResponse.length()) + L" chars)\n").c_str());
     
     // Simple JSON parsing for YubiKey OTP response
     response.success = jsonResponse.find(L"\"success\":true") != std::wstring::npos;

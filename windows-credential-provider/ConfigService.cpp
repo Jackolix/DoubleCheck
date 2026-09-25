@@ -173,6 +173,7 @@ bool ConfigService::LoadFromRegistry() {
     ReadRegistryValue(hKey, L"MachineGuid", config_.machine.guid, L"");
     ReadRegistryValue(hKey, L"MachineHostname", config_.machine.hostname, L"");
     ReadRegistryValue(hKey, L"MachineClientSecret", config_.machine.client_secret, L"");
+    ReadRegistryValue(hKey, L"EnrollmentToken", config_.machine.enrollment_token, L"");
 
     // Load security settings
     ReadRegistryValue(hKey, L"SecurityMaxFailedAttempts", config_.security.max_failed_attempts, 3);
@@ -379,6 +380,19 @@ std::wstring ConfigService::GetMachineGUID() const {
 
 std::wstring ConfigService::GetClientSecret() const {
     return config_.machine.client_secret;
+}
+
+std::wstring ConfigService::GetEnrollmentToken() const {
+    return config_.machine.enrollment_token;
+}
+
+void ConfigService::ClearEnrollmentToken() {
+    config_.machine.enrollment_token.clear();
+    HKEY hKey;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, GetRegistryKeyPath().c_str(), 0, KEY_SET_VALUE, &hKey) == ERROR_SUCCESS) {
+        RegDeleteValueW(hKey, L"EnrollmentToken");
+        RegCloseKey(hKey);
+    }
 }
 
 bool ConfigService::SetClientSecret(const std::wstring& clientSecret) {

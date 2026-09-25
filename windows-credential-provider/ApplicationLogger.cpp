@@ -241,22 +241,36 @@ void ApplicationLogger::SendLogsToServer() {
 
         // Build JSON payload for logs
         std::wstringstream jsonPayload;
-        jsonPayload << L"{\"logs\":[";
-        
-        for (size_t i = 0; i < logBuffer_.size(); ++i) {
+        auto escape = [](const std::wstring& in) {
+            std::wstring out;
+            for (wchar_t c : in) {
+                switch (c) {
+                    case L'"': out += L"\\\""; break;
+                    case L'\\': out += L"\\\\"; break;
+                    case L'\n': out += L"\\n"; break;
+                    case L'\r': out += L"\\r"; break;
+                    case L'\t': out += L"\\t"; break;
+                    default:
+                        if (c < 0x20) { wchar_t buf[8]; swprintf_s(buf, L"\\u%04X", (unsigned)c); out += buf; }
+                        else out += c;
+                }
+            }
+            return out;
+        };
+        jsonPayload << L"{\"entries\":[";
+
+        for (size_t i = 0; i < logBuffer_.size() && i < 500; ++i) {
             if (i > 0) jsonPayload << L",";
-            
+
             const LogEntry& entry = logBuffer_[i];
             jsonPayload << L"{"
-                       << L"\"timestamp\":\"" << entry.timestamp << L"\","
-                       << L"\"level\":\"" << LogLevelToString(entry.level) << L"\","
-                       << L"\"component\":\"" << entry.component << L"\","
-                       << L"\"message\":\"" << entry.message << L"\","
-                       << L"\"machine_guid\":\"" << config.GetMachineGUID() << L"\""
+                       << L"\"at\":\"" << escape(entry.timestamp) << L"\","
+                       << L"\"level\":\"" << escape(LogLevelToString(entry.level)) << L"\","
+                       << L"\"message\":\"" << escape(L"[" + entry.component + L"] " + entry.message).substr(0, 3900) << L"\""
                        << L"}";
         }
-        
-        jsonPayload << L"],\"machine_guid\":\"" << config.GetMachineGUID() << L"\"}";
+
+        jsonPayload << L"]}";
 
         // Send to server via NetworkService
         NetworkService& networkService = NetworkService::GetInstance();

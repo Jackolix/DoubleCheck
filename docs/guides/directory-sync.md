@@ -1,0 +1,80 @@
+# Directory sync
+
+Directory sync keeps DoubleCheck's user list in step with Active Directory
+(LDAP) or Microsoft Entra ID. It creates users, updates names and emails,
+mirrors disabled accounts, and can disable users who leave the directory.
+Second factors are never touched by sync.
+
+Configure it under **Directory sync**. **Test connection** checks the settings
+without saving them and shows a sample of the users it would sync.
+
+## Active Directory (LDAP)
+
+Only available for single-tenant servers (a cloud service usually cannot reach
+your domain controllers).
+
+| Field | Example |
+|---|---|
+| Server | `ldaps://dc01.corp.example.com:636` |
+| Windows domain | `CORP` (the NetBIOS name users sign in with; taken from the search base if empty) |
+| Bind account | `CN=svc-doublecheck,OU=Service Accounts,DC=corp,DC=example,DC=com` |
+| Bind password | stored encrypted |
+| Search base | `DC=corp,DC=example,DC=com` |
+| Only members of group | `CN=DoubleCheck Users,OU=Groups,DC=corp,DC=example,DC=com` (nested groups count) |
+| User filter | `(&(objectCategory=person)(objectClass=user))` |
+
+- The connection always uses TLS: `ldaps://`, or `ldap://` with StartTLS.
+  DoubleCheck refuses to send the bind password unencrypted.
+- *Skip certificate check* is for tests with a self-signed domain controller
+  certificate only.
+- The bind account needs read access to users (and group membership); a
+  normal domain user is enough.
+- Results are paged, so domains with more than 1,000 users sync completely.
+- Accounts disabled in AD (`userAccountControl` bit 2) are disabled in DoubleCheck.
+- Users are matched by `objectGUID`, so renames are followed.
+
+## Entra ID
+
+Create an app registration in the Entra admin center:
+
+1. **App registrations → New registration**, name it "DoubleCheck".
+2. **API permissions → Add → Microsoft Graph → Application permissions:**
+   `User.Read.All` and `GroupMember.Read.All`. Grant admin consent.
+3. **Certificates & secrets → New client secret.** Copy the value.
+
+In DoubleCheck enter the directory (tenant) ID, application (client) ID and
+client secret. Optionally pick groups (members of nested groups count).
+
+How Entra users map to Windows accounts:
+
+| Entra user | Username | Domain |
+|---|---|---|
+| Synced from on-prem AD (hybrid) | `onPremisesSamAccountName` | first label of `onPremisesDomainName`, e.g. `CORP` |
+| Cloud-only | part of the UPN before `@` | part of the UPN after `@` |
+
+Set **Windows domain** to force one domain for everyone, for example when your
+machines sign in with a different NetBIOS name.
+
+## Schedule
+
+With **Sync automatically** on, the sync runs every *N* minutes (at least 15)
+in the background. **Sync now** starts one immediately. In a cloud deployment
+with several replicas, each tenant's sync still runs only once at a time.
+
+## Existing users
+
+If a user with the same `DOMAIN\username` already exists (added by hand or at
+first sign-in), sync takes it over and keeps its second factors.
+
+## Troubleshooting
+
+| Message | Check |
+|---|---|
+| `connect to ...: ... connection refused` | Server address and port; firewall from the DoubleCheck server to the DC |
+| `StartTLS ... failed` | Use `ldaps://`, or enable LDAP over TLS on the domain controller |
+| `bind as ...: Invalid Credentials` | Bind DN (use the full DN, not `DOMAIN\user`) and password |
+| `certificate signed by unknown authority` | Install the domain CA on the server, or (tests only) skip the check |
+| `Entra ID sign-in: ... AADSTS7000215` | Wrong or expired client secret |
+| `Insufficient privileges` (HTTP 403) | Graph application permissions missing or not consented |
+
+Each sync run is listed under *Recent syncs* with counts and the first errors.

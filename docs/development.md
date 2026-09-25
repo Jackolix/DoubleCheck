@@ -1,0 +1,99 @@
+# Development
+
+## Requirements
+
+| Part | Needs |
+|---|---|
+| Server | Go 1.25+ |
+| Web console | Node.js 24+ |
+| Windows client | Visual Studio 2022 (C++ desktop workload), WiX 6 (`dotnet tool install --global wix --version 6.0.2`; WiX 7 requires accepting the OSMF EULA) |
+| PostgreSQL tests | Docker (or any PostgreSQL 14+) |
+
+## Run the server and console
+
+```bash
+# terminal 1: server on :8080 with a local SQLite database in ./data
+cd server
+go run ./cmd/doublecheck serve
+
+# terminal 2: console with hot reload on :5173, API proxied to :8080
+cd web
+npm ci
+npm run dev
+```
+
+Open <http://localhost:5173>. The setup token is in the server output and in
+`server/data/setup-token.txt`.
+
+To try multi-tenant mode locally:
+
+```bash
+docker run -d --name dc-pg -e POSTGRES_PASSWORD=dev -p 5432:5432 postgres:17-alpine
+export DOUBLECHECK_MODE=multi
+export DOUBLECHECK_DATABASE_URL="postgres://postgres:dev@localhost:5432/postgres?sslmode=disable"
+export DOUBLECHECK_MASTER_KEY=$(go run ./cmd/doublecheck keygen)
+export DOUBLECHECK_BASE_DOMAIN=localhost      # tenants at http://<slug>.localhost:8080
+go run ./cmd/doublecheck serve
+```
+
+## Changing the API
+
+1. Edit `api/openapi.yaml`.
+2. Regenerate the server code: `cd server && go generate ./...`
+3. Regenerate the web client: `cd web && npm run gen:api` (also part of `npm run build`).
+4. Implement the new operation in `server/internal/httpapi`; the compiler lists
+   missing methods of `api.StrictServerInterface`.
+
+Every operation must declare `security` (use `[]` for public endpoints); the
+server refuses to start otherwise.
+
+## Tests
+
+```bash
+cd server
+go test ./...                                   # SQLite
+docker run -d --name dc-test-pg -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:17-alpine
+DOUBLECHECK_TEST_POSTGRES_URL="postgres://postgres:test@localhost:55432/postgres?sslmode=disable" go test ./...
+```
+
+The API tests (`internal/httpapi/*_test.go`) run full HTTP flows against both
+databases with a controllable clock: setup, registration, enrollment,
+verification, replay and lockout, offline grants, roles, CSRF, and tenant
+isolation.
+
+```bash
+cd web
+npm run build      # type-checks and builds into server/internal/web/dist
+```
+
+## Schema changes
+
+Add a migration to **both** `server/internal/store/migrations/postgres` and
+`.../sqlite` with the next number. Keep queries portable:
+
+- `?` placeholders (rebound for PostgreSQL)
+- no database-side time functions: pass times from Go
+- case-insensitive matching through the `*_norm` columns, not `ILIKE`
+- `LIKE ... ESCAPE '\'` for user-entered search text
+
+## Building everything
+
+```bash
+docker build -t doublecheck .            # server + console image
+```
+
+The Windows client: see [Windows client internals](architecture/windows-client.md#building).
+
+## Layout
+
+```text
+api/openapi.yaml            API contract
+server/cmd/doublecheck      CLI, HTTP server, Windows service
+server/internal/...         see docs/architecture/overview.md
+web/src                     console: pages/, components/, api/, lib/
+windows-credential-provider credential provider DLL
+RegisterUI                  enrollment app
+installer                   WiX MSI
+deploy                      compose files
+docs                        this documentation
+```

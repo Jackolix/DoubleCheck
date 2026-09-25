@@ -1,0 +1,445 @@
+package httpapi
+
+import (
+	"context"
+
+	openapi_types "github.com/oapi-codegen/runtime/types"
+
+	"github.com/Jackolix/DoubleCheck/server/internal/api"
+	"github.com/Jackolix/DoubleCheck/server/internal/app"
+	"github.com/Jackolix/DoubleCheck/server/internal/store"
+)
+
+// ------------------------------------------------------------- dashboard
+
+func (h *Handler) GetStats(ctx context.Context, _ api.GetStatsRequestObject) (api.GetStatsResponseObject, error) {
+	s, err := h.app.GetStats(ctx, actor(ctx))
+	if err != nil {
+		return nil, err
+	}
+	out := api.Stats{UsersTotal: s.Users.Total, UsersEnrolled: s.Users.Enrolled, UsersLocked: s.Users.Locked,
+		UsersExempt: s.Users.Exempt, UsersDisabled: s.Users.Disabled,
+		MachinesTotal: s.Machines.Total, MachinesSeen24h: s.Machines.Recent, AuthSuccess24h: s.Success24h,
+		AuthFailure24h: s.Failure24h, RecentEvents: toAuditEvents(s.RecentEvents)}
+	for _, d := range s.Daily {
+		out.AuthDaily = append(out.AuthDaily, struct {
+			Date    openapi_types.Date `json:"date"`
+			Failure int                `json:"failure"`
+			Success int                `json:"success"`
+		}{Date: openapi_types.Date{Time: d.Date}, Failure: d.Failure, Success: d.Success})
+	}
+	return api.GetStats200JSONResponse(out), nil
+}
+
+// ----------------------------------------------------------------- users
+
+func (h *Handler) ListUsers(ctx context.Context, req api.ListUsersRequestObject) (api.ListUsersResponseObject, error) {
+	offset, limit, page, size := pageArgs(req.Params.Page, req.Params.PageSize)
+	f := store.UserFilter{Query: deref(req.Params.Q), Offset: offset, Limit: limit}
+	if req.Params.Status != nil {
+		f.Status = string(*req.Params.Status)
+	}
+	users, total, err := h.app.ListUsers(ctx, actor(ctx), f)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]api.User, len(users))
+	for i := range users {
+		items[i] = toUser(&users[i])
+	}
+	return api.ListUsers200JSONResponse{Items: items, Total: total, Page: page, PageSize: size}, nil
+}
+
+func (h *Handler) CreateUser(ctx context.Context, req api.CreateUserRequestObject) (api.CreateUserResponseObject, error) {
+	b := req.Body
+	u, err := h.app.CreateUser(ctx, actor(ctx), app.UserInput{Username: b.Username, Domain: deref(b.Domain),
+		DisplayName: deref(b.DisplayName), Email: deref(b.Email), MFAExempt: deref(b.MfaExempt)})
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateUser201JSONResponse(toUser(&store.UserWithCounts{User: *u})), nil
+}
+
+func (h *Handler) GetUser(ctx context.Context, req api.GetUserRequestObject) (api.GetUserResponseObject, error) {
+	d, err := h.app.GetUser(ctx, actor(ctx), req.UserId)
+	if err != nil {
+		return nil, err
+	}
+	u := toUser(d.User)
+	out := api.UserDetail{Id: u.Id, Username: u.Username, Domain: u.Domain, DisplayName: u.DisplayName, Email: u.Email,
+		Source: u.Source, Enabled: u.Enabled, MfaExempt: u.MfaExempt, Enrolled: u.Enrolled, MethodCount: u.MethodCount,
+		FailedAttempts: u.FailedAttempts, LockedUntil: u.LockedUntil, LastLoginAt: u.LastLoginAt, CreatedAt: u.CreatedAt,
+		UpdatedAt: u.UpdatedAt, Methods: []api.Method{}, OfflineGrants: []api.OfflineGrant{}}
+	for i := range d.Methods {
+		out.Methods = append(out.Methods, toMethod(&d.Methods[i]))
+	}
+	for _, g := range d.Grants {
+		out.OfflineGrants = append(out.OfflineGrants, api.OfflineGrant{Id: g.ID, MachineId: g.MachineID,
+			MachineHostname: g.MachineHostname, MethodId: g.MethodID, TpmProtected: ptr(g.TPMProtected),
+			GrantedAt: g.GrantedAt, RevokedAt: g.RevokedAt})
+	}
+	return api.GetUser200JSONResponse(out), nil
+}
+
+func (h *Handler) UpdateUser(ctx context.Context, req api.UpdateUserRequestObject) (api.UpdateUserResponseObject, error) {
+	b := req.Body
+	u, err := h.app.UpdateUser(ctx, actor(ctx), req.UserId, app.UserUpdate{DisplayName: b.DisplayName, Email: b.Email,
+		Enabled: b.Enabled, MFAExempt: b.MfaExempt})
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateUser200JSONResponse(toUser(u)), nil
+}
+
+func (h *Handler) DeleteUser(ctx context.Context, req api.DeleteUserRequestObject) (api.DeleteUserResponseObject, error) {
+	if err := h.app.DeleteUser(ctx, actor(ctx), req.UserId); err != nil {
+		return nil, err
+	}
+	return api.DeleteUser204Response{}, nil
+}
+
+func (h *Handler) UnlockUser(ctx context.Context, req api.UnlockUserRequestObject) (api.UnlockUserResponseObject, error) {
+	u, err := h.app.UnlockUser(ctx, actor(ctx), req.UserId)
+	if err != nil {
+		return nil, err
+	}
+	return api.UnlockUser200JSONResponse(toUser(u)), nil
+}
+
+func (h *Handler) CreateUserEnrollmentCode(ctx context.Context, req api.CreateUserEnrollmentCodeRequestObject) (api.CreateUserEnrollmentCodeResponseObject, error) {
+	code, exp, err := h.app.CreateEnrollmentCode(ctx, actor(ctx), req.UserId)
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateUserEnrollmentCode200JSONResponse{Code: code, ExpiresAt: exp}, nil
+}
+
+func (h *Handler) CreateUserOtpMethod(ctx context.Context, req api.CreateUserOtpMethodRequestObject) (api.CreateUserOtpMethodResponseObject, error) {
+	b := req.Body
+	touch := ""
+	if b.TouchPolicy != nil {
+		touch = string(*b.TouchPolicy)
+	}
+	p, err := h.app.StartUserOTPMethod(ctx, actor(ctx), req.UserId, string(b.Type), b.Name, touch)
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateUserOtpMethod201JSONResponse{Method: toMethod(p.Method), Secret: p.Secret, OtpauthUri: p.URI,
+		QrCodeImage: p.QR}, nil
+}
+
+func (h *Handler) VerifyUserMethod(ctx context.Context, req api.VerifyUserMethodRequestObject) (api.VerifyUserMethodResponseObject, error) {
+	m, err := h.app.VerifyUserMethod(ctx, actor(ctx), req.UserId, req.MethodId, req.Body.Code)
+	if err != nil {
+		return nil, err
+	}
+	return api.VerifyUserMethod200JSONResponse(toMethod(m)), nil
+}
+
+func (h *Handler) UpdateUserMethod(ctx context.Context, req api.UpdateUserMethodRequestObject) (api.UpdateUserMethodResponseObject, error) {
+	b := req.Body
+	m, err := h.app.UpdateUserMethod(ctx, actor(ctx), req.UserId, req.MethodId, app.MethodUpdate{Name: b.Name,
+		Enabled: b.Enabled, Primary: b.Primary, AllowOffline: b.AllowOffline})
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateUserMethod200JSONResponse(toMethod(m)), nil
+}
+
+func (h *Handler) DeleteUserMethod(ctx context.Context, req api.DeleteUserMethodRequestObject) (api.DeleteUserMethodResponseObject, error) {
+	if err := h.app.DeleteUserMethod(ctx, actor(ctx), req.UserId, req.MethodId); err != nil {
+		return nil, err
+	}
+	return api.DeleteUserMethod204Response{}, nil
+}
+
+func (h *Handler) RevokeOfflineGrant(ctx context.Context, req api.RevokeOfflineGrantRequestObject) (api.RevokeOfflineGrantResponseObject, error) {
+	if err := h.app.RevokeOfflineGrant(ctx, actor(ctx), req.UserId, req.GrantId); err != nil {
+		return nil, err
+	}
+	return api.RevokeOfflineGrant204Response{}, nil
+}
+
+// -------------------------------------------------------------- machines
+
+func (h *Handler) ListMachines(ctx context.Context, req api.ListMachinesRequestObject) (api.ListMachinesResponseObject, error) {
+	offset, limit, page, size := pageArgs(req.Params.Page, req.Params.PageSize)
+	ms, total, err := h.app.ListMachines(ctx, actor(ctx), deref(req.Params.Q), offset, limit)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]api.Machine, len(ms))
+	for i := range ms {
+		items[i] = toMachine(&ms[i])
+	}
+	return api.ListMachines200JSONResponse{Items: items, Total: total, Page: page, PageSize: size}, nil
+}
+
+func (h *Handler) GetMachine(ctx context.Context, req api.GetMachineRequestObject) (api.GetMachineResponseObject, error) {
+	m, err := h.app.GetMachine(ctx, actor(ctx), req.MachineId)
+	if err != nil {
+		return nil, err
+	}
+	return api.GetMachine200JSONResponse(toMachine(m)), nil
+}
+
+func (h *Handler) UpdateMachine(ctx context.Context, req api.UpdateMachineRequestObject) (api.UpdateMachineResponseObject, error) {
+	m, err := h.app.UpdateMachine(ctx, actor(ctx), req.MachineId, req.Body.Enabled, req.Body.Notes)
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateMachine200JSONResponse(toMachine(m)), nil
+}
+
+func (h *Handler) DeleteMachine(ctx context.Context, req api.DeleteMachineRequestObject) (api.DeleteMachineResponseObject, error) {
+	if err := h.app.DeleteMachine(ctx, actor(ctx), req.MachineId); err != nil {
+		return nil, err
+	}
+	return api.DeleteMachine204Response{}, nil
+}
+
+// ----------------------------------------------------- enrollment tokens
+
+func (h *Handler) ListEnrollmentTokens(ctx context.Context, _ api.ListEnrollmentTokensRequestObject) (api.ListEnrollmentTokensResponseObject, error) {
+	ts, err := h.app.ListEnrollmentTokens(ctx, actor(ctx))
+	if err != nil {
+		return nil, err
+	}
+	out := make(api.ListEnrollmentTokens200JSONResponse, len(ts))
+	for i := range ts {
+		out[i] = toToken(&ts[i])
+	}
+	return out, nil
+}
+
+func (h *Handler) CreateEnrollmentToken(ctx context.Context, req api.CreateEnrollmentTokenRequestObject) (api.CreateEnrollmentTokenResponseObject, error) {
+	t, secret, err := h.app.CreateEnrollmentToken(ctx, actor(ctx), req.Body.Name, req.Body.MaxUses, req.Body.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateEnrollmentToken201JSONResponse{Token: toToken(t), Secret: secret}, nil
+}
+
+func (h *Handler) UpdateEnrollmentToken(ctx context.Context, req api.UpdateEnrollmentTokenRequestObject) (api.UpdateEnrollmentTokenResponseObject, error) {
+	t, err := h.app.UpdateEnrollmentToken(ctx, actor(ctx), req.TokenId, req.Body.Name, req.Body.Enabled)
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateEnrollmentToken200JSONResponse(toToken(t)), nil
+}
+
+func (h *Handler) DeleteEnrollmentToken(ctx context.Context, req api.DeleteEnrollmentTokenRequestObject) (api.DeleteEnrollmentTokenResponseObject, error) {
+	if err := h.app.DeleteEnrollmentToken(ctx, actor(ctx), req.TokenId); err != nil {
+		return nil, err
+	}
+	return api.DeleteEnrollmentToken204Response{}, nil
+}
+
+// ----------------------------------------------------------------- audit
+
+func (h *Handler) ListAuditEvents(ctx context.Context, req api.ListAuditEventsRequestObject) (api.ListAuditEventsResponseObject, error) {
+	p := req.Params
+	offset, limit, page, size := pageArgs(p.Page, p.PageSize)
+	f := store.AuditFilter{TypePrefix: deref(p.Type), UserID: deref(p.UserId), MachineID: deref(p.MachineId),
+		Since: p.Since, Until: p.Until, Offset: offset, Limit: limit}
+	if p.Outcome != nil {
+		f.Outcome = string(*p.Outcome)
+	}
+	es, total, err := h.app.ListAudit(ctx, actor(ctx), f)
+	if err != nil {
+		return nil, err
+	}
+	return api.ListAuditEvents200JSONResponse{Items: toAuditEvents(es), Total: total, Page: page, PageSize: size}, nil
+}
+
+// -------------------------------------------------------------- settings
+
+func (h *Handler) GetSettings(ctx context.Context, _ api.GetSettingsRequestObject) (api.GetSettingsResponseObject, error) {
+	s, err := h.app.GetSettings(ctx, actor(ctx).TenantID)
+	if err != nil {
+		return nil, err
+	}
+	return api.GetSettings200JSONResponse(toSettings(s)), nil
+}
+
+func (h *Handler) UpdateSettings(ctx context.Context, req api.UpdateSettingsRequestObject) (api.UpdateSettingsResponseObject, error) {
+	a := actor(ctx)
+	if !a.CanWrite() {
+		return nil, app.Forbidden("your role is read-only")
+	}
+	s, err := h.app.UpdateSettings(ctx, a, fromSettings(*req.Body))
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateSettings200JSONResponse(toSettings(s)), nil
+}
+
+// ------------------------------------------------------------- directory
+
+func (h *Handler) GetDirectoryConfig(ctx context.Context, _ api.GetDirectoryConfigRequestObject) (api.GetDirectoryConfigResponseObject, error) {
+	ds, err := h.app.GetDirectory(ctx, actor(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return api.GetDirectoryConfig200JSONResponse(toDirectoryConfig(ds)), nil
+}
+
+func (h *Handler) UpdateDirectoryConfig(ctx context.Context, req api.UpdateDirectoryConfigRequestObject) (api.UpdateDirectoryConfigResponseObject, error) {
+	ds, err := h.app.SaveDirectory(ctx, actor(ctx), fromDirectoryInput(req.Body))
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateDirectoryConfig200JSONResponse(toDirectoryConfig(ds)), nil
+}
+
+func (h *Handler) TestDirectoryConfig(ctx context.Context, req api.TestDirectoryConfigRequestObject) (api.TestDirectoryConfigResponseObject, error) {
+	t, err := h.app.TestDirectory(ctx, actor(ctx), fromDirectoryInput(req.Body))
+	if err != nil {
+		return nil, err
+	}
+	return api.TestDirectoryConfig200JSONResponse{Ok: t.OK, Message: t.Message, UserCount: t.Count,
+		Sample: toDirectoryUsers(t.Sample)}, nil
+}
+
+func (h *Handler) RunDirectorySync(ctx context.Context, _ api.RunDirectorySyncRequestObject) (api.RunDirectorySyncResponseObject, error) {
+	run, err := h.app.StartDirectorySync(ctx, actor(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return api.RunDirectorySync202JSONResponse(toDirectoryRun(run)), nil
+}
+
+func (h *Handler) ListDirectoryRuns(ctx context.Context, req api.ListDirectoryRunsRequestObject) (api.ListDirectoryRunsResponseObject, error) {
+	limit := 20
+	if req.Params.Limit != nil {
+		limit = *req.Params.Limit
+	}
+	runs, err := h.app.ListDirectoryRuns(ctx, actor(ctx), limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make(api.ListDirectoryRuns200JSONResponse, len(runs))
+	for i := range runs {
+		out[i] = toDirectoryRun(&runs[i])
+	}
+	return out, nil
+}
+
+func (h *Handler) SearchEntraGroups(ctx context.Context, req api.SearchEntraGroupsRequestObject) (api.SearchEntraGroupsResponseObject, error) {
+	b := req.Body
+	var override *app.EntraSettings
+	if deref(b.TenantId) != "" {
+		override = &app.EntraSettings{TenantID: deref(b.TenantId), ClientID: deref(b.ClientId)}
+	}
+	groups, err := h.app.SearchEntraGroups(ctx, actor(ctx), deref(b.Query), override, deref(b.ClientSecret))
+	if err != nil {
+		return nil, err
+	}
+	out := make(api.SearchEntraGroups200JSONResponse, len(groups))
+	for i, g := range groups {
+		out[i] = api.EntraGroup{Id: g.ID, DisplayName: g.DisplayName, Description: strPtr(g.Description)}
+	}
+	return out, nil
+}
+
+// ---------------------------------------------------------------- admins
+
+func (h *Handler) ListAdmins(ctx context.Context, _ api.ListAdminsRequestObject) (api.ListAdminsResponseObject, error) {
+	as, err := h.app.ListAdmins(ctx, actor(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return api.ListAdmins200JSONResponse(toAdmins(as)), nil
+}
+
+func (h *Handler) CreateAdmin(ctx context.Context, req api.CreateAdminRequestObject) (api.CreateAdminResponseObject, error) {
+	b := req.Body
+	a, err := h.app.CreateAdmin(ctx, actor(ctx), string(b.Email), b.Name, string(b.Role), b.Password)
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateAdmin201JSONResponse(toAdmin(a)), nil
+}
+
+func (h *Handler) UpdateAdmin(ctx context.Context, req api.UpdateAdminRequestObject) (api.UpdateAdminResponseObject, error) {
+	b := req.Body
+	u := app.AdminUpdate{Name: b.Name, Disabled: b.Disabled, Password: b.Password}
+	if b.Role != nil {
+		u.Role = ptr(string(*b.Role))
+	}
+	a, err := h.app.UpdateAdmin(ctx, actor(ctx), req.AdminId, u)
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateAdmin200JSONResponse(toAdmin(a)), nil
+}
+
+func (h *Handler) DeleteAdmin(ctx context.Context, req api.DeleteAdminRequestObject) (api.DeleteAdminResponseObject, error) {
+	if err := h.app.DeleteAdmin(ctx, actor(ctx), req.AdminId); err != nil {
+		return nil, err
+	}
+	return api.DeleteAdmin204Response{}, nil
+}
+
+// -------------------------------------------------------------- platform
+
+func (h *Handler) ListTenants(ctx context.Context, _ api.ListTenantsRequestObject) (api.ListTenantsResponseObject, error) {
+	ts, err := h.app.ListTenants(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(api.ListTenants200JSONResponse, len(ts))
+	for i := range ts {
+		out[i] = toTenantSummary(&ts[i])
+	}
+	return out, nil
+}
+
+func (h *Handler) CreateTenant(ctx context.Context, req api.CreateTenantRequestObject) (api.CreateTenantResponseObject, error) {
+	b := req.Body
+	t, err := h.app.CreateTenant(ctx, actor(ctx), app.CreateTenantInput{Slug: b.Slug, Name: b.Name,
+		OwnerEmail: string(b.OwnerEmail), OwnerName: b.OwnerName, OwnerPassword: b.OwnerPassword})
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateTenant201JSONResponse(toTenantSummary(t)), nil
+}
+
+func (h *Handler) UpdateTenant(ctx context.Context, req api.UpdateTenantRequestObject) (api.UpdateTenantResponseObject, error) {
+	t, err := h.app.UpdateTenant(ctx, actor(ctx), req.TenantId, req.Body.Name, req.Body.Enabled)
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateTenant200JSONResponse(toTenantSummary(t)), nil
+}
+
+func (h *Handler) DeleteTenant(ctx context.Context, req api.DeleteTenantRequestObject) (api.DeleteTenantResponseObject, error) {
+	if err := h.app.DeleteTenant(ctx, actor(ctx), req.TenantId); err != nil {
+		return nil, err
+	}
+	return api.DeleteTenant204Response{}, nil
+}
+
+func (h *Handler) ListPlatformAdmins(ctx context.Context, _ api.ListPlatformAdminsRequestObject) (api.ListPlatformAdminsResponseObject, error) {
+	as, err := h.app.ListAdmins(ctx, actor(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return api.ListPlatformAdmins200JSONResponse(toAdmins(as)), nil
+}
+
+func (h *Handler) CreatePlatformAdmin(ctx context.Context, req api.CreatePlatformAdminRequestObject) (api.CreatePlatformAdminResponseObject, error) {
+	b := req.Body
+	a, err := h.app.CreateAdmin(ctx, actor(ctx), string(b.Email), b.Name, store.RolePlatformAdmin, b.Password)
+	if err != nil {
+		return nil, err
+	}
+	return api.CreatePlatformAdmin201JSONResponse(toAdmin(a)), nil
+}
+
+func (h *Handler) DeletePlatformAdmin(ctx context.Context, req api.DeletePlatformAdminRequestObject) (api.DeletePlatformAdminResponseObject, error) {
+	if err := h.app.DeleteAdmin(ctx, actor(ctx), req.AdminId); err != nil {
+		return nil, err
+	}
+	return api.DeletePlatformAdmin204Response{}, nil
+}

@@ -25,7 +25,6 @@ public:
     bool Is2FARequiredForUser(const std::wstring& qualifiedUsername);
     
     // Auto-registration
-    bool TryAutoRegistration(const std::wstring& qualifiedUsername);
     
     // Logging helper
     void LogAuthenticationAttempt(const std::wstring& username, bool success, const std::wstring& reason = L"");

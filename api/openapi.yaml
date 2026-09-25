@@ -1,0 +1,2008 @@
+openapi: 3.0.3
+info:
+  title: DoubleCheck API
+  version: 1.0.0
+  description: |
+    REST API of the DoubleCheck server.
+
+    * **Admin API** (`/api/v1/...`): used by the web console. Session cookie
+      `dc_session`; mutating requests must also send `X-Requested-With: doublecheck`.
+    * **Platform API** (`/api/v1/platform/...`): tenant management, multi-tenant mode only.
+    * **Client API** (`/api/v1/client/...`): used by the Windows credential provider
+      and RegisterUI. Authenticated with the machine credential
+      (`Authorization: Bearer dcm_...`). Business outcomes are reported with
+      HTTP 200 and `success: false` plus an `error` code, because the client
+      parses the body regardless of status.
+  license:
+    name: GPL-3.0
+servers:
+  - url: /api/v1
+
+tags:
+  - name: system
+  - name: auth
+  - name: users
+  - name: machines
+  - name: enrollment
+  - name: audit
+  - name: settings
+  - name: directory
+  - name: admins
+  - name: platform
+  - name: client
+
+paths:
+  # ------------------------------------------------------------------ system
+  /meta:
+    get:
+      tags: [system]
+      operationId: getMeta
+      summary: Deployment information for the web console (public)
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Meta" }
+
+  /setup:
+    post:
+      tags: [system]
+      operationId: runSetup
+      summary: Create the first administrator
+      description: |
+        Only works while no administrator exists. Requires the one-time setup
+        token that the server prints to its log (and writes to
+        `<data dir>/setup-token.txt`) on first start. In single mode the new
+        admin owns the default tenant; in multi mode it becomes a platform admin.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetupRequest" }
+      responses:
+        "201":
+          description: Created; the session cookie is set
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # -------------------------------------------------------------------- auth
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Logged in, or a second factor is required. The session cookie is set in both cases.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /auth/login/mfa:
+    post:
+      tags: [auth]
+      operationId: loginMfa
+      summary: Complete a login that requires the admin's TOTP code
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CodeRequest" }
+      responses:
+        "200":
+          description: Logged in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      security:
+        - adminSession: []
+        - platformSession: []
+      responses:
+        "204": { description: Logged out }
+
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      security:
+        - adminSession: []
+        - platformSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /auth/password:
+    post:
+      tags: [auth]
+      operationId: changePassword
+      security:
+        - adminSession: []
+        - platformSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChangePasswordRequest" }
+      responses:
+        "204": { description: Changed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /auth/mfa/setup:
+    post:
+      tags: [auth]
+      operationId: beginAdminMfaSetup
+      summary: Generate a TOTP secret for the signed-in admin
+      security:
+        - adminSession: []
+        - platformSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpSetup" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /auth/mfa/enable:
+    post:
+      tags: [auth]
+      operationId: enableAdminMfa
+      security:
+        - adminSession: []
+        - platformSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CodeRequest" }
+      responses:
+        "204": { description: Enabled }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /auth/mfa/disable:
+    post:
+      tags: [auth]
+      operationId: disableAdminMfa
+      security:
+        - adminSession: []
+        - platformSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordConfirmRequest" }
+      responses:
+        "204": { description: Disabled }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # --------------------------------------------------------------- dashboard
+  /stats:
+    get:
+      tags: [audit]
+      operationId: getStats
+      security:
+        - adminSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stats" }
+
+  # ------------------------------------------------------------------- users
+  /users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      security:
+        - adminSession: []
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/UserStatusFilter" }
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserPage" }
+    post:
+      tags: [users]
+      operationId: createUser
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateUserRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /users/{userId}:
+    parameters:
+      - { $ref: "#/components/parameters/UserId" }
+    get:
+      tags: [users]
+      operationId: getUser
+      security:
+        - adminSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserDetail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [users]
+      operationId: updateUser
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateUserRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [users]
+      operationId: deleteUser
+      security:
+        - adminSession: []
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /users/{userId}/unlock:
+    parameters:
+      - { $ref: "#/components/parameters/UserId" }
+    post:
+      tags: [users]
+      operationId: unlockUser
+      security:
+        - adminSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /users/{userId}/enrollment-code:
+    parameters:
+      - { $ref: "#/components/parameters/UserId" }
+    post:
+      tags: [users]
+      operationId: createUserEnrollmentCode
+      summary: One-time code that lets the user enroll a method at a workstation
+      description: |
+        Needed when the user already has an active method (for example a lost
+        phone). The code is valid for 24 hours and a single enrollment.
+      security:
+        - adminSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnrollmentCode" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /users/{userId}/methods:
+    parameters:
+      - { $ref: "#/components/parameters/UserId" }
+    post:
+      tags: [users]
+      operationId: createUserOtpMethod
+      summary: Start enrolling a TOTP/HOTP method from the console
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateOtpMethodRequest" }
+      responses:
+        "201":
+          description: Pending method; verify it with a code to activate
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PendingOtpMethod" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /users/{userId}/methods/{methodId}:
+    parameters:
+      - { $ref: "#/components/parameters/UserId" }
+      - { $ref: "#/components/parameters/MethodId" }
+    patch:
+      tags: [users]
+      operationId: updateUserMethod
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateMethodRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Method" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [users]
+      operationId: deleteUserMethod
+      security:
+        - adminSession: []
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /users/{userId}/methods/{methodId}/verify:
+    parameters:
+      - { $ref: "#/components/parameters/UserId" }
+      - { $ref: "#/components/parameters/MethodId" }
+    post:
+      tags: [users]
+      operationId: verifyUserMethod
+      summary: Activate a pending method, or test an active one
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CodeRequest" }
+      responses:
+        "200":
+          description: Code accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Method" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /users/{userId}/offline-grants/{grantId}:
+    parameters:
+      - { $ref: "#/components/parameters/UserId" }
+      - name: grantId
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      tags: [users]
+      operationId: revokeOfflineGrant
+      summary: Revoke offline login for this user on one machine
+      security:
+        - adminSession: []
+      responses:
+        "204": { description: Revoked }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- machines
+  /machines:
+    get:
+      tags: [machines]
+      operationId: listMachines
+      security:
+        - adminSession: []
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MachinePage" }
+
+  /machines/{machineId}:
+    parameters:
+      - name: machineId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [machines]
+      operationId: getMachine
+      security:
+        - adminSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Machine" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [machines]
+      operationId: updateMachine
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateMachineRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Machine" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [machines]
+      operationId: deleteMachine
+      summary: Remove a machine and revoke its credential
+      security:
+        - adminSession: []
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ------------------------------------------------------ enrollment tokens
+  /enrollment-tokens:
+    get:
+      tags: [enrollment]
+      operationId: listEnrollmentTokens
+      security:
+        - adminSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/EnrollmentToken" }
+    post:
+      tags: [enrollment]
+      operationId: createEnrollmentToken
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateEnrollmentTokenRequest" }
+      responses:
+        "201":
+          description: Created; the secret is only returned once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedEnrollmentToken" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /enrollment-tokens/{tokenId}:
+    parameters:
+      - name: tokenId
+        in: path
+        required: true
+        schema: { type: string }
+    patch:
+      tags: [enrollment]
+      operationId: updateEnrollmentToken
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateEnrollmentTokenRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnrollmentToken" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [enrollment]
+      operationId: deleteEnrollmentToken
+      security:
+        - adminSession: []
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ------------------------------------------------------------------- audit
+  /audit-events:
+    get:
+      tags: [audit]
+      operationId: listAuditEvents
+      security:
+        - adminSession: []
+      parameters:
+        - { name: type, in: query, schema: { type: string }, description: "Event type prefix, e.g. `auth.` or `user.created`" }
+        - { name: outcome, in: query, schema: { $ref: "#/components/schemas/AuditOutcome" } }
+        - { name: user_id, in: query, schema: { type: string } }
+        - { name: machine_id, in: query, schema: { type: string } }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: until, in: query, schema: { type: string, format: date-time } }
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditEventPage" }
+
+  # ---------------------------------------------------------------- settings
+  /settings:
+    get:
+      tags: [settings]
+      operationId: getSettings
+      security:
+        - adminSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+    put:
+      tags: [settings]
+      operationId: updateSettings
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Settings" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  # --------------------------------------------------------------- directory
+  /directory:
+    get:
+      tags: [directory]
+      operationId: getDirectoryConfig
+      security:
+        - adminSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DirectoryConfig" }
+    put:
+      tags: [directory]
+      operationId: updateDirectoryConfig
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DirectoryConfigInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DirectoryConfig" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /directory/test:
+    post:
+      tags: [directory]
+      operationId: testDirectoryConfig
+      summary: Test a configuration without saving it
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DirectoryConfigInput" }
+      responses:
+        "200":
+          description: Test finished (check `ok`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DirectoryTestResult" }
+
+  /directory/sync:
+    post:
+      tags: [directory]
+      operationId: runDirectorySync
+      security:
+        - adminSession: []
+      responses:
+        "202":
+          description: Sync started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DirectoryRun" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /directory/runs:
+    get:
+      tags: [directory]
+      operationId: listDirectoryRuns
+      security:
+        - adminSession: []
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/DirectoryRun" }
+
+  /directory/entra/groups:
+    post:
+      tags: [directory]
+      operationId: searchEntraGroups
+      summary: Search Entra ID groups with the given (or saved) credentials
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EntraGroupSearchRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/EntraGroup" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  # ------------------------------------------------------------------ admins
+  /admins:
+    get:
+      tags: [admins]
+      operationId: listAdmins
+      security:
+        - adminSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Admin" }
+    post:
+      tags: [admins]
+      operationId: createAdmin
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateAdminRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Admin" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /admins/{adminId}:
+    parameters:
+      - name: adminId
+        in: path
+        required: true
+        schema: { type: string }
+    patch:
+      tags: [admins]
+      operationId: updateAdmin
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateAdminRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Admin" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [admins]
+      operationId: deleteAdmin
+      security:
+        - adminSession: []
+      responses:
+        "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- platform
+  /platform/tenants:
+    get:
+      tags: [platform]
+      operationId: listTenants
+      security:
+        - platformSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/TenantSummary" }
+    post:
+      tags: [platform]
+      operationId: createTenant
+      security:
+        - platformSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTenantRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantSummary" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /platform/tenants/{tenantId}:
+    parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema: { type: string }
+    patch:
+      tags: [platform]
+      operationId: updateTenant
+      security:
+        - platformSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTenantRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantSummary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [platform]
+      operationId: deleteTenant
+      security:
+        - platformSession: []
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /platform/admins:
+    get:
+      tags: [platform]
+      operationId: listPlatformAdmins
+      security:
+        - platformSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Admin" }
+    post:
+      tags: [platform]
+      operationId: createPlatformAdmin
+      security:
+        - platformSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreatePlatformAdminRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Admin" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /platform/admins/{adminId}:
+    parameters:
+      - name: adminId
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      tags: [platform]
+      operationId: deletePlatformAdmin
+      security:
+        - platformSession: []
+      responses:
+        "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ------------------------------------------------------------------ client
+  /client/register:
+    post:
+      tags: [client]
+      operationId: clientRegister
+      summary: Register a Windows machine
+      description: |
+        Requires an enrollment token, unless the server runs in single mode
+        with automatic registration enabled. The response contains the
+        machine credential (`client_secret`); it is only returned once.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClientRegisterRequest" }
+      responses:
+        "200":
+          description: Result (check `success`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientRegisterResponse" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /client/heartbeat:
+    post:
+      tags: [client]
+      operationId: clientHeartbeat
+      security:
+        - machineToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClientHeartbeatRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientConfigResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /client/config:
+    post:
+      tags: [client]
+      operationId: clientConfig
+      security:
+        - machineToken: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientConfigResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /client/users/status:
+    post:
+      tags: [client]
+      operationId: clientUserStatus
+      summary: What the login screen should ask this user for
+      security:
+        - machineToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClientUserRef" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientUserStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /client/auth/verify:
+    post:
+      tags: [client]
+      operationId: clientVerify
+      summary: Verify a one-time code during Windows login
+      security:
+        - machineToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClientVerifyRequest" }
+      responses:
+        "200":
+          description: Result (check `success`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientVerifyResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /client/enroll/otp:
+    post:
+      tags: [client]
+      operationId: clientEnrollOtp
+      summary: Start enrolling an authenticator app or YubiKey OATH credential
+      security:
+        - machineToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClientEnrollOtpRequest" }
+      responses:
+        "200":
+          description: Result (check `success`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientEnrollOtpResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /client/enroll/yubikey-otp:
+    post:
+      tags: [client]
+      operationId: clientEnrollYubikeyOtp
+      summary: Start enrolling a YubiKey in Yubico OTP mode
+      security:
+        - machineToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClientEnrollYubikeyOtpRequest" }
+      responses:
+        "200":
+          description: Result (check `success`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientEnrollYubikeyOtpResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /client/enroll/verify:
+    post:
+      tags: [client]
+      operationId: clientEnrollVerify
+      summary: Activate a pending method with a first code
+      security:
+        - machineToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClientEnrollVerifyRequest" }
+      responses:
+        "200":
+          description: Result (check `success`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /client/logs:
+    post:
+      tags: [client]
+      operationId: clientLogs
+      summary: Upload client diagnostic log lines
+      security:
+        - machineToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClientLogsRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+components:
+  securitySchemes:
+    adminSession:
+      type: apiKey
+      in: cookie
+      name: dc_session
+      description: Session of a tenant administrator.
+    platformSession:
+      type: apiKey
+      in: cookie
+      name: dc_session
+      description: Session of a platform administrator (multi-tenant mode).
+    machineToken:
+      type: http
+      scheme: bearer
+      description: Machine credential `dcm_<machine id>_<secret>` issued at registration.
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: page_size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema: { type: string }
+    MethodId:
+      name: methodId
+      in: path
+      required: true
+      schema: { type: string }
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Not authenticated
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Not allowed
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: Conflicts with the current state
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooManyRequests:
+      description: Rate limited
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: not_found }
+            message: { type: string }
+
+    # ---------------------------------------------------------- system/auth
+    DeploymentMode:
+      type: string
+      enum: [single, multi]
+
+    Meta:
+      type: object
+      required: [mode, version, setup_required, features]
+      properties:
+        mode: { $ref: "#/components/schemas/DeploymentMode" }
+        version: { type: string }
+        setup_required: { type: boolean, description: No administrator exists yet }
+        tenant:
+          description: Tenant resolved from the request host (multi mode)
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/TenantRef"
+        features:
+          type: object
+          required: [directory_sync_ldap]
+          properties:
+            directory_sync_ldap:
+              type: boolean
+              description: On-prem LDAP sync is available (false in multi mode)
+
+    TenantRef:
+      type: object
+      required: [id, slug, name]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        name: { type: string }
+
+    SetupRequest:
+      type: object
+      required: [setup_token, email, name, password]
+      properties:
+        setup_token: { type: string }
+        email: { type: string, format: email }
+        name: { type: string }
+        password: { type: string, minLength: 12 }
+        organization_name:
+          type: string
+          description: Display name of the default tenant (single mode)
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string }
+        password: { type: string }
+        tenant:
+          type: string
+          description: Tenant slug; only needed in multi mode when the host does not identify the tenant. Omit to sign in as platform admin.
+
+    LoginResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, mfa_required]
+        me: { $ref: "#/components/schemas/Me" }
+
+    CodeRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string }
+
+    PasswordConfirmRequest:
+      type: object
+      required: [password]
+      properties:
+        password: { type: string }
+
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string }
+        new_password: { type: string, minLength: 12 }
+
+    Me:
+      type: object
+      required: [admin, tenant, mode]
+      properties:
+        admin: { $ref: "#/components/schemas/Admin" }
+        tenant: { $ref: "#/components/schemas/Tenant" }
+        mode: { $ref: "#/components/schemas/DeploymentMode" }
+
+    Tenant:
+      type: object
+      required: [id, slug, name, kind, enabled]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        name: { type: string }
+        kind:
+          type: string
+          enum: [default, customer, platform]
+        enabled: { type: boolean }
+
+    TotpSetup:
+      type: object
+      required: [secret, otpauth_uri, qr_code_image]
+      properties:
+        secret: { type: string, description: Base32 secret }
+        otpauth_uri: { type: string }
+        qr_code_image: { type: string, description: "data:image/png;base64,... QR code of otpauth_uri" }
+
+    # ------------------------------------------------------------ dashboard
+    Stats:
+      type: object
+      required: [users_total, users_enrolled, users_locked, users_exempt, users_disabled, machines_total, machines_seen_24h, auth_success_24h, auth_failure_24h, auth_daily, recent_events]
+      properties:
+        users_total: { type: integer }
+        users_enrolled: { type: integer }
+        users_locked: { type: integer }
+        users_exempt: { type: integer, description: Enabled users exempt from the second factor }
+        users_disabled: { type: integer }
+        machines_total: { type: integer }
+        machines_seen_24h: { type: integer }
+        auth_success_24h: { type: integer }
+        auth_failure_24h: { type: integer }
+        auth_daily:
+          type: array
+          description: Last 14 days, oldest first
+          items:
+            type: object
+            required: [date, success, failure]
+            properties:
+              date: { type: string, format: date }
+              success: { type: integer }
+              failure: { type: integer }
+        recent_events:
+          type: array
+          items: { $ref: "#/components/schemas/AuditEvent" }
+
+    # ---------------------------------------------------------------- users
+    UserStatusFilter:
+      type: string
+      enum: [all, enrolled, not_enrolled, locked, disabled]
+
+    UserSource:
+      type: string
+      enum: [manual, workstation, ldap, entra]
+
+    User:
+      type: object
+      required: [id, username, domain, display_name, email, source, enabled, mfa_exempt, enrolled, method_count, failed_attempts, created_at, updated_at]
+      properties:
+        id: { type: string }
+        username: { type: string }
+        domain: { type: string, description: Empty for local accounts }
+        display_name: { type: string }
+        email: { type: string }
+        source: { $ref: "#/components/schemas/UserSource" }
+        enabled: { type: boolean }
+        mfa_exempt:
+          type: boolean
+          description: Never asked for a second factor (e.g. break-glass accounts)
+        enrolled: { type: boolean, description: Has at least one active method }
+        method_count: { type: integer }
+        failed_attempts: { type: integer }
+        locked_until: { type: string, format: date-time, nullable: true }
+        last_login_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    UserDetail:
+      allOf:
+        - $ref: "#/components/schemas/User"
+        - type: object
+          required: [methods, offline_grants]
+          properties:
+            methods:
+              type: array
+              items: { $ref: "#/components/schemas/Method" }
+            offline_grants:
+              type: array
+              items: { $ref: "#/components/schemas/OfflineGrant" }
+
+    UserPage:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/User" }
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
+
+    CreateUserRequest:
+      type: object
+      required: [username]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 256 }
+        domain: { type: string, maxLength: 256 }
+        display_name: { type: string, maxLength: 256 }
+        email: { type: string, maxLength: 320 }
+        mfa_exempt: { type: boolean }
+
+    UpdateUserRequest:
+      type: object
+      properties:
+        display_name: { type: string, maxLength: 256 }
+        email: { type: string, maxLength: 320 }
+        enabled: { type: boolean }
+        mfa_exempt: { type: boolean }
+
+    EnrollmentCode:
+      type: object
+      required: [code, expires_at]
+      properties:
+        code: { type: string }
+        expires_at: { type: string, format: date-time }
+
+    MethodType:
+      type: string
+      enum: [totp, yubikey_totp, yubikey_hotp, yubikey_otp]
+
+    OtpMethodType:
+      type: string
+      enum: [totp, yubikey_totp, yubikey_hotp]
+
+    MethodStatus:
+      type: string
+      enum: [pending, active, disabled]
+
+    TouchPolicy:
+      type: string
+      enum: [NEVER, ALWAYS]
+
+    Method:
+      type: object
+      required: [id, type, name, status, primary, allow_offline, touch_policy, created_at]
+      properties:
+        id: { type: string }
+        type: { $ref: "#/components/schemas/MethodType" }
+        name: { type: string }
+        status: { $ref: "#/components/schemas/MethodStatus" }
+        primary: { type: boolean }
+        allow_offline: { type: boolean }
+        touch_policy: { $ref: "#/components/schemas/TouchPolicy" }
+        yubikey_public_id: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        verified_at: { type: string, format: date-time, nullable: true }
+        last_used_at: { type: string, format: date-time, nullable: true }
+
+    CreateOtpMethodRequest:
+      type: object
+      required: [type, name]
+      properties:
+        type: { $ref: "#/components/schemas/OtpMethodType" }
+        name: { type: string, minLength: 1, maxLength: 128 }
+        touch_policy: { $ref: "#/components/schemas/TouchPolicy" }
+
+    PendingOtpMethod:
+      type: object
+      required: [method, secret, otpauth_uri, qr_code_image]
+      properties:
+        method: { $ref: "#/components/schemas/Method" }
+        secret: { type: string }
+        otpauth_uri: { type: string }
+        qr_code_image: { type: string }
+
+    UpdateMethodRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        enabled: { type: boolean }
+        primary: { type: boolean }
+        allow_offline: { type: boolean }
+
+    OfflineGrant:
+      type: object
+      required: [id, machine_id, machine_hostname, method_id, granted_at]
+      properties:
+        id: { type: string }
+        machine_id: { type: string }
+        machine_hostname: { type: string }
+        method_id: { type: string }
+        tpm_protected: { type: boolean }
+        granted_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time, nullable: true }
+
+    # ------------------------------------------------------------- machines
+    Machine:
+      type: object
+      required: [id, machine_guid, hostname, os_version, client_version, ip_address, enabled, notes, registered_via, created_at]
+      properties:
+        id: { type: string }
+        machine_guid: { type: string }
+        hostname: { type: string }
+        os_version: { type: string }
+        client_version: { type: string }
+        ip_address: { type: string }
+        enabled: { type: boolean }
+        notes: { type: string }
+        registered_via:
+          type: string
+          description: Name of the enrollment token, or `automatic`
+        tpm_available: { type: boolean }
+        last_seen_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    MachinePage:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Machine" }
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
+
+    UpdateMachineRequest:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        notes: { type: string, maxLength: 2000 }
+
+    # ---------------------------------------------------- enrollment tokens
+    EnrollmentToken:
+      type: object
+      required: [id, name, prefix, uses, enabled, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        prefix: { type: string, description: First characters of the token, for recognition }
+        max_uses: { type: integer, nullable: true }
+        uses: { type: integer }
+        expires_at: { type: string, format: date-time, nullable: true }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        created_by: { type: string }
+
+    CreateEnrollmentTokenRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        max_uses: { type: integer, minimum: 1, nullable: true }
+        expires_at: { type: string, format: date-time, nullable: true }
+
+    CreatedEnrollmentToken:
+      type: object
+      required: [token, secret]
+      properties:
+        token: { $ref: "#/components/schemas/EnrollmentToken" }
+        secret: { type: string, description: The full token. Shown once. }
+
+    UpdateEnrollmentTokenRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        enabled: { type: boolean }
+
+    # ---------------------------------------------------------------- audit
+    AuditOutcome:
+      type: string
+      enum: [success, failure, info]
+
+    AuditEvent:
+      type: object
+      required: [id, at, type, outcome, actor_type, actor_name, message]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        type: { type: string, example: auth.verify }
+        outcome: { $ref: "#/components/schemas/AuditOutcome" }
+        actor_type:
+          type: string
+          enum: [admin, machine, system]
+        actor_id: { type: string, nullable: true }
+        actor_name: { type: string }
+        user_id: { type: string, nullable: true }
+        user_name: { type: string, nullable: true }
+        machine_id: { type: string, nullable: true }
+        machine_name: { type: string, nullable: true }
+        ip: { type: string, nullable: true }
+        message: { type: string }
+        details:
+          type: object
+          additionalProperties: true
+
+    AuditEventPage:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AuditEvent" }
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
+
+    # ------------------------------------------------------------- settings
+    Enforcement:
+      type: string
+      enum: [all_users, enrolled_only, disabled]
+      description: |
+        `all_users`: everyone needs a second factor; users without one must enroll at login.
+        `enrolled_only`: only users with an active method are asked.
+        `disabled`: nobody is asked (maintenance / rollout).
+
+    Settings:
+      type: object
+      required: [enforcement, self_enrollment, auto_create_users, allowed_methods, lockout_threshold, lockout_minutes, offline_login, auto_registration, client_heartbeat_minutes]
+      properties:
+        enforcement: { $ref: "#/components/schemas/Enforcement" }
+        self_enrollment:
+          type: boolean
+          description: Users without an active method may enroll one at the Windows login
+        auto_create_users:
+          type: boolean
+          description: Unknown Windows accounts are created on first login (otherwise only synced/manual users)
+        allowed_methods:
+          type: array
+          items: { $ref: "#/components/schemas/MethodType" }
+        lockout_threshold: { type: integer, minimum: 1, maximum: 100 }
+        lockout_minutes: { type: integer, minimum: 1, maximum: 10080 }
+        offline_login:
+          type: object
+          required: [enabled, require_tpm, max_days]
+          properties:
+            enabled: { type: boolean }
+            require_tpm:
+              type: boolean
+              description: Only provision offline secrets to machines that seal them with a TPM
+            max_days:
+              type: integer
+              minimum: 0
+              maximum: 365
+              description: Offline login stops working after this many days without contact (0 = no limit)
+        auto_registration:
+          type: boolean
+          description: Machines may register without an enrollment token (single mode only)
+        client_heartbeat_minutes: { type: integer, minimum: 1, maximum: 1440 }
+
+    # ------------------------------------------------------------ directory
+    DirectoryProvider:
+      type: string
+      enum: [none, ldap, entra]
+
+    LdapConfig:
+      type: object
+      required: [url, bind_dn, base_dn, user_filter, domain, insecure_skip_verify]
+      properties:
+        url: { type: string, example: "ldaps://dc01.corp.example.com:636" }
+        bind_dn: { type: string }
+        base_dn: { type: string }
+        user_filter:
+          type: string
+          example: "(&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
+        group_dn: { type: string, description: Only sync members of this group (optional) }
+        domain: { type: string, description: NetBIOS domain stored on synced users, e.g. CORP }
+        insecure_skip_verify: { type: boolean }
+
+    EntraConfig:
+      type: object
+      required: [tenant_id, client_id, group_ids, domain]
+      properties:
+        tenant_id: { type: string }
+        client_id: { type: string }
+        group_ids:
+          type: array
+          items: { type: string }
+          description: Only sync members of these groups (empty = all users)
+        domain:
+          type: string
+          description: Domain stored on synced users (NetBIOS name of the Windows domain, or empty to use the UPN suffix)
+
+    DirectoryConfig:
+      type: object
+      required: [provider, enabled, interval_minutes, disable_missing, has_secret]
+      properties:
+        provider: { $ref: "#/components/schemas/DirectoryProvider" }
+        enabled: { type: boolean }
+        interval_minutes: { type: integer }
+        disable_missing:
+          type: boolean
+          description: Disable users that disappeared from the directory
+        ldap: { $ref: "#/components/schemas/LdapConfig" }
+        entra: { $ref: "#/components/schemas/EntraConfig" }
+        has_secret: { type: boolean, description: A bind password / client secret is stored }
+        last_run:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/DirectoryRun"
+
+    DirectoryConfigInput:
+      type: object
+      required: [provider, enabled, interval_minutes, disable_missing]
+      properties:
+        provider: { $ref: "#/components/schemas/DirectoryProvider" }
+        enabled: { type: boolean }
+        interval_minutes: { type: integer, minimum: 15, maximum: 10080 }
+        disable_missing: { type: boolean }
+        ldap: { $ref: "#/components/schemas/LdapConfig" }
+        entra: { $ref: "#/components/schemas/EntraConfig" }
+        secret:
+          type: string
+          description: Bind password or client secret. Omit to keep the stored one.
+
+    DirectoryTestResult:
+      type: object
+      required: [ok, message, user_count, sample]
+      properties:
+        ok: { type: boolean }
+        message: { type: string }
+        user_count: { type: integer }
+        sample:
+          type: array
+          items:
+            type: object
+            required: [username, domain, display_name, email]
+            properties:
+              username: { type: string }
+              domain: { type: string }
+              display_name: { type: string }
+              email: { type: string }
+
+    DirectoryRun:
+      type: object
+      required: [id, status, trigger, started_at, created, updated, disabled, errors]
+      properties:
+        id: { type: string }
+        status:
+          type: string
+          enum: [running, success, failed]
+        trigger:
+          type: string
+          enum: [manual, schedule]
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time, nullable: true }
+        created: { type: integer }
+        updated: { type: integer }
+        disabled: { type: integer }
+        errors:
+          type: array
+          items: { type: string }
+
+    EntraGroupSearchRequest:
+      type: object
+      properties:
+        query: { type: string }
+        tenant_id: { type: string, description: Use these credentials instead of the saved ones }
+        client_id: { type: string }
+        client_secret: { type: string }
+
+    EntraGroup:
+      type: object
+      required: [id, display_name]
+      properties:
+        id: { type: string }
+        display_name: { type: string }
+        description: { type: string }
+
+    # --------------------------------------------------------------- admins
+    AdminRole:
+      type: string
+      enum: [owner, admin, viewer, platform_admin]
+      description: |
+        `owner`: everything, including managing admins. `admin`: everything except
+        managing admins. `viewer`: read-only. `platform_admin`: manages tenants (multi mode).
+
+    Admin:
+      type: object
+      required: [id, email, name, role, mfa_enabled, disabled, created_at]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/AdminRole" }
+        mfa_enabled: { type: boolean }
+        disabled: { type: boolean }
+        last_login_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    CreateAdminRequest:
+      type: object
+      required: [email, name, role, password]
+      properties:
+        email: { type: string, format: email }
+        name: { type: string, minLength: 1 }
+        role:
+          type: string
+          enum: [owner, admin, viewer]
+        password: { type: string, minLength: 12 }
+
+    UpdateAdminRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        role:
+          type: string
+          enum: [owner, admin, viewer]
+        disabled: { type: boolean }
+        password: { type: string, minLength: 12 }
+
+    # ------------------------------------------------------------- platform
+    TenantSummary:
+      allOf:
+        - $ref: "#/components/schemas/Tenant"
+        - type: object
+          required: [user_count, machine_count, created_at]
+          properties:
+            user_count: { type: integer }
+            machine_count: { type: integer }
+            created_at: { type: string, format: date-time }
+
+    CreateTenantRequest:
+      type: object
+      required: [slug, name, owner_email, owner_name, owner_password]
+      properties:
+        slug:
+          type: string
+          pattern: "^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$"
+        name: { type: string, minLength: 1 }
+        owner_email: { type: string, format: email }
+        owner_name: { type: string, minLength: 1 }
+        owner_password: { type: string, minLength: 12 }
+
+    UpdateTenantRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        enabled: { type: boolean }
+
+    CreatePlatformAdminRequest:
+      type: object
+      required: [email, name, password]
+      properties:
+        email: { type: string, format: email }
+        name: { type: string, minLength: 1 }
+        password: { type: string, minLength: 12 }
+
+    # --------------------------------------------------------------- client
+    ClientResult:
+      type: object
+      required: [success]
+      properties:
+        success: { type: boolean }
+        error: { type: string, description: Machine-readable error code }
+        message: { type: string }
+
+    ClientConfig:
+      type: object
+      required: [twofa_enforcement, offline_enabled, offline_require_tpm, offline_max_days, max_otp_attempts, lockout_duration_minutes, heartbeat_minutes]
+      properties:
+        twofa_enforcement: { $ref: "#/components/schemas/Enforcement" }
+        offline_enabled: { type: boolean }
+        offline_require_tpm: { type: boolean }
+        offline_max_days: { type: integer }
+        max_otp_attempts: { type: integer }
+        lockout_duration_minutes: { type: integer }
+        heartbeat_minutes: { type: integer }
+
+    ClientRegisterRequest:
+      type: object
+      required: [machine_guid, hostname]
+      properties:
+        enrollment_token: { type: string }
+        machine_guid: { type: string, minLength: 1, maxLength: 128 }
+        hostname: { type: string, minLength: 1, maxLength: 256 }
+        os_version: { type: string, maxLength: 256 }
+        credential_provider_version: { type: string, maxLength: 64 }
+        ip_address: { type: string, maxLength: 64 }
+        tpm_available: { type: boolean }
+
+    ClientRegisterResponse:
+      allOf:
+        - $ref: "#/components/schemas/ClientResult"
+        - type: object
+          properties:
+            machine_id: { type: string }
+            client_secret: { type: string }
+            server_config: { $ref: "#/components/schemas/ClientConfig" }
+
+    ClientHeartbeatRequest:
+      type: object
+      properties:
+        status: { type: string, maxLength: 64 }
+        hostname: { type: string, maxLength: 256 }
+        os_version: { type: string, maxLength: 256 }
+        credential_provider_version: { type: string, maxLength: 64 }
+        ip_address: { type: string, maxLength: 64 }
+        tpm_available: { type: boolean }
+
+    ClientConfigResponse:
+      allOf:
+        - $ref: "#/components/schemas/ClientResult"
+        - type: object
+          required: [server_config]
+          properties:
+            server_config: { $ref: "#/components/schemas/ClientConfig" }
+
+    ClientUserRef:
+      type: object
+      required: [username]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 256 }
+        domain: { type: string, maxLength: 256 }
+
+    ClientMethodInfo:
+      type: object
+      required: [id, type, name, is_primary, allow_offline_cache, allow_local_secret_storage, touch_policy]
+      properties:
+        id: { type: string }
+        type: { $ref: "#/components/schemas/MethodType" }
+        name: { type: string }
+        is_primary: { type: boolean }
+        allow_offline_cache: { type: boolean, description: Kept for older clients; same as allow_local_secret_storage }
+        allow_local_secret_storage: { type: boolean }
+        touch_policy: { $ref: "#/components/schemas/TouchPolicy" }
+
+    ClientUserStatus:
+      allOf:
+        - $ref: "#/components/schemas/ClientResult"
+        - type: object
+          required: [user_exists, twofa_enabled, has_registered_method, require_setup, can_enroll, is_locked, enforcement_mode, available_methods, show_otp_field, seamless_auth, primary_method_type, touch_policy, offline_enabled, local_secret_allowed, allowed_method_types]
+          properties:
+            user_exists: { type: boolean }
+            user_id: { type: string }
+            twofa_enabled: { type: boolean, description: This user must pass a second factor }
+            has_registered_method: { type: boolean }
+            require_setup: { type: boolean, description: Must enroll a method before the login can complete }
+            can_enroll: { type: boolean, description: Enrollment at this workstation is allowed right now }
+            is_locked: { type: boolean }
+            locked_until: { type: string, format: date-time, nullable: true }
+            enforcement_mode: { $ref: "#/components/schemas/Enforcement" }
+            available_methods:
+              type: array
+              items: { $ref: "#/components/schemas/ClientMethodInfo" }
+            allowed_method_types:
+              type: array
+              items: { $ref: "#/components/schemas/MethodType" }
+            show_otp_field: { type: boolean }
+            seamless_auth: { type: boolean, description: Read the code from the YubiKey automatically }
+            primary_method_type: { type: string }
+            touch_policy: { $ref: "#/components/schemas/TouchPolicy" }
+            offline_enabled: { type: boolean }
+            local_secret_allowed:
+              type: boolean
+              description: This machine may keep an offline secret for this user. When false, delete any stored one.
+
+    ClientVerifyRequest:
+      type: object
+      required: [username, otp_code]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 256 }
+        domain: { type: string, maxLength: 256 }
+        otp_code: { type: string, minLength: 1, maxLength: 64 }
+        method_id: { type: string }
+        method_type: { type: string, description: Hint which method type produced the code }
+        session_id: { type: string, maxLength: 128 }
+        request_offline_secret:
+          type: boolean
+          description: Ask for the method's secret to allow offline login on this machine
+        tpm_available: { type: boolean }
+
+    ClientVerifyResponse:
+      allOf:
+        - $ref: "#/components/schemas/ClientResult"
+        - type: object
+          properties:
+            user_id: { type: string }
+            method_id: { type: string }
+            locked_until: { type: string, format: date-time, nullable: true }
+            lockout_remaining_seconds: { type: integer }
+            remaining_attempts: { type: integer }
+            offline_secret:
+              type: string
+              description: Base32 TOTP secret for offline login; only returned when requested and allowed
+            offline_method_id: { type: string }
+            offline_max_days: { type: integer }
+
+    ClientEnrollOtpRequest:
+      type: object
+      required: [username, device_name]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 256 }
+        domain: { type: string, maxLength: 256 }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        method_type:
+          type: string
+          description: "`totp` (authenticator app), `yubikey_totp` or `yubikey_hotp`"
+        touch_policy: { $ref: "#/components/schemas/TouchPolicy" }
+        enrollment_code: { type: string, description: Required when the user already has an active method }
+
+    ClientEnrollOtpResponse:
+      allOf:
+        - $ref: "#/components/schemas/ClientResult"
+        - type: object
+          properties:
+            method_id: { type: string }
+            method_type: { type: string }
+            secret: { type: string, description: Base32 secret }
+            qr_code_uri: { type: string }
+            qr_code_image: { type: string, description: "data:image/png;base64,... (authenticator apps only)" }
+            touch_policy: { $ref: "#/components/schemas/TouchPolicy" }
+
+    ClientEnrollYubikeyOtpRequest:
+      type: object
+      required: [username, device_name]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 256 }
+        domain: { type: string, maxLength: 256 }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        slot: { type: integer, minimum: 1, maximum: 2 }
+        enrollment_code: { type: string }
+
+    ClientEnrollYubikeyOtpResponse:
+      allOf:
+        - $ref: "#/components/schemas/ClientResult"
+        - type: object
+          properties:
+            method_id: { type: string }
+            aes_key: { type: string, description: 32 hex characters }
+            private_id: { type: string, description: 12 hex characters }
+            slot: { type: integer }
+
+    ClientEnrollVerifyRequest:
+      type: object
+      required: [username, method_id, otp_code]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 256 }
+        domain: { type: string, maxLength: 256 }
+        method_id: { type: string }
+        otp_code: { type: string, minLength: 1, maxLength: 64 }
+
+    ClientLogsRequest:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [level, message]
+            properties:
+              at: { type: string }
+              level: { type: string }
+              message: { type: string, maxLength: 4000 }

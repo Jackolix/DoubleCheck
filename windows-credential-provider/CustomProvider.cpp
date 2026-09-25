@@ -6,6 +6,7 @@
 #include "CustomCredential.h"
 #include "ApplicationLogger.h"
 #include "NetworkService.h"
+#include "LocalSecretManager.h"
 #include "ConfigService.h"
 #include "common.h"
 #include "guid.h"
@@ -290,6 +291,8 @@ bool CustomProvider::_CheckServerConnectivity()
                 
                 // Attempt automatic machine registration
                 MachineRegistrationRequest regRequest;
+                regRequest.enrollment_token = configService.GetEnrollmentToken();
+                regRequest.tpm_available = LocalSecretManager::IsTpmAvailable();
                 regRequest.machine_guid = configService.GetMachineGUID();
                 regRequest.hostname = _GetHostname();
                 regRequest.ip_address = networkService.GetLocalIPAddress();
@@ -302,8 +305,9 @@ bool CustomProvider::_CheckServerConnectivity()
                         OutputDebugStringW(L"[2FA-DEBUG] Machine registration successful\n");
                         ApplicationLogger::GetInstance().LogInfo(L"Machine registration successful", L"CustomProvider");
                         
-                        // Store the client secret
+                        // Store the client secret; the enrollment token is no longer needed
                         configService.SetClientSecret(regResponse.client_secret);
+                        configService.ClearEnrollmentToken();
                         clientSecret = regResponse.client_secret;
                     } else {
                         OutputDebugStringW(L"[2FA-DEBUG] Machine registration failed - no client secret received\n");
