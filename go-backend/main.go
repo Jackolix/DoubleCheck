@@ -342,7 +342,7 @@ func handleMachineRegisterAuto(machineService *services.MachineService) http.Han
 		ipAddress := getClientIP(r)
 		req.IPAddress = &ipAddress
 
-		log.Printf("Automatic registration request from machine %s (%s)", req.Hostname, req.MachineGUID)
+		log.Printf("Automatic registration request from machine %s (%s)", req.HostnameOrEmpty(), req.MachineGUID)
 
 		response, err := machineService.RegisterMachineAutomatic(req)
 		if err != nil {
@@ -372,7 +372,7 @@ func handleMachineRegisterDeployToken(machineService *services.MachineService) h
 		ipAddress := getClientIP(r)
 		req.IPAddress = &ipAddress
 
-		log.Printf("Deploy token registration request from machine %s (%s)", req.Hostname, req.MachineGUID)
+		log.Printf("Deploy token registration request from machine %s (%s)", req.HostnameOrEmpty(), req.MachineGUID)
 
 		response, err := machineService.RegisterMachineWithDeployToken(req)
 		if err != nil {
@@ -402,7 +402,7 @@ func handleMachineRegisterManualToken(machineService *services.MachineService) h
 		ipAddress := getClientIP(r)
 		req.IPAddress = &ipAddress
 
-		log.Printf("Manual token registration request from machine %s (%s)", req.Hostname, req.MachineGUID)
+		log.Printf("Manual token registration request from machine %s (%s)", req.HostnameOrEmpty(), req.MachineGUID)
 
 		response, err := machineService.RegisterMachineWithManualToken(req)
 		if err != nil {

@@ -563,6 +563,14 @@ type MachineRegistrationRequest struct {
 	CredentialProviderVersion *string `json:"credential_provider_version"`
 }
 
+// HostnameOrEmpty returns the reported hostname, or "" if the client omitted it.
+func (r *MachineRegistrationRequest) HostnameOrEmpty() string {
+	if r.Hostname == nil {
+		return ""
+	}
+	return *r.Hostname
+}
+
 type DeployTokenRegistrationRequest struct {
 	DeployToken string `json:"deploy_token"`
 	MachineRegistrationRequest

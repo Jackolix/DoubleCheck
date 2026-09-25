@@ -2,6 +2,7 @@ package services
 
 import (
 	"crypto/aes"
+	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"log"
@@ -175,14 +176,14 @@ func (v *YubiKeyOTPValidator) validateCRC16(data []byte) bool {
 func (v *YubiKeyOTPValidator) GenerateYubiKeyOTPCredentials() (*YubiKeyOTPCredentials, error) {
 	// Generate random AES-128 key (16 bytes)
 	aesKey := make([]byte, 16)
-	for i := range aesKey {
-		aesKey[i] = byte(i) // TODO: Use crypto/rand for production
+	if _, err := rand.Read(aesKey); err != nil {
+		return nil, fmt.Errorf("failed to generate AES key: %v", err)
 	}
-	
-	// Generate random private ID (6 bytes)  
+
+	// Generate random private ID (6 bytes)
 	privateID := make([]byte, 6)
-	for i := range privateID {
-		privateID[i] = byte(i + 16) // TODO: Use crypto/rand for production
+	if _, err := rand.Read(privateID); err != nil {
+		return nil, fmt.Errorf("failed to generate private ID: %v", err)
 	}
 	
 	return &YubiKeyOTPCredentials{

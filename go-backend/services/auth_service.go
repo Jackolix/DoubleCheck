@@ -60,8 +60,8 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 	}
 
 	// User found in database
-	log.Printf("CheckUserStatus: User FOUND - id=%s, username='%s', domain='%s', require_2fa=%t",
-		user.ID.String(), user.Username, user.Domain, user.Require2FA)
+	log.Printf("CheckUserStatus: User FOUND - id=%s, user='%s', require_2fa=%t",
+		user.ID.String(), user.GetUserKey(), user.Require2FA)
 
 	// Check if user is locked
 	isLocked := user.IsLocked()
@@ -160,8 +160,8 @@ func (as *AuthService) CheckUserStatus(username, domain, machineGUID string) (*U
 		}
 	}
 
-	log.Printf("CheckUserStatus: user=%s@%s, methods_count=%d, primaryMethod=%s, showOTP=%t, seamless=%t, touchPolicy=%s",
-		user.Username, user.Domain, len(methods), primaryMethodType, showOTPField, seamlessAuth, touchPolicy)
+	log.Printf("CheckUserStatus: user=%s, methods_count=%d, primaryMethod=%s, showOTP=%t, seamless=%t, touchPolicy=%s",
+		user.GetUserKey(), len(methods), primaryMethodType, showOTPField, seamlessAuth, touchPolicy)
 
 	// Get offline settings from system config
 	offlineEnabled := database.GetSystemSettingBool("offline_cache_hours", true) // Offline cache is enabled if duration is set
