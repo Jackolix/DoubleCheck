@@ -27,16 +27,21 @@ struct AuthRequest {
     std::wstring otp_code;
     std::wstring method_type;
     std::wstring session_id;
+    // Ask the server for the method secret so this machine can verify
+    // codes while offline (only honoured when the tenant policy allows it).
+    bool request_offline_secret = false;
+    bool tpm_available = false;
 };
 
 // Authentication response structure
 struct AuthResponse {
     bool success = false;
     std::wstring message;
+    std::wstring error;            // machine-readable reason, e.g. INVALID_CODE, ACCOUNT_LOCKED
+    bool reached_server = false;   // the server answered (any HTTP status); offline fallback is only allowed when false
     bool requires_registration = false;
-    int cache_duration_hours = 0;
-    // For simplicity, we'll handle offline codes as strings for now
-    std::vector<std::wstring> offline_codes;
+    std::wstring offline_secret;   // base32 TOTP secret for offline sign-in (empty if not granted)
+    int offline_max_days = 0;      // 0 = no limit
 };
 
 // TOTP Registration request
@@ -143,6 +148,11 @@ struct UserStatusResponse {
     // Offline authentication settings
     bool offline_enabled = false;       // Whether offline cache is enabled
     bool local_secret_allowed = false;  // Whether local secret storage is allowed
+
+    // Enrollment and account state
+    bool require_setup = false;         // must enroll a second factor before the sign-in completes
+    bool can_enroll = false;            // enrolling at this workstation is allowed now
+    bool is_locked = false;             // locked out or disabled
 };
 
 // Seamless YubiKey authentication request
@@ -154,11 +164,13 @@ struct SeamlessAuthRequest {
 
 // Machine registration request
 struct MachineRegistrationRequest {
+    std::wstring enrollment_token;  // from the installer (ENROLLMENT_TOKEN); empty for automatic registration
     std::wstring machine_guid;
     std::wstring hostname;
     std::wstring ip_address;
     std::wstring os_version;
     std::wstring credential_provider_version;
+    bool tpm_available = false;
 };
 
 // Machine registration response
@@ -190,8 +202,6 @@ public:
 
     // Authentication methods
     bool ValidateOTP(const AuthRequest& request, AuthResponse& response);
-    bool FetchOfflineCache(const AuthRequest& request, AuthResponse& response);
-    bool GetTOTPSecretForLocalStorage(const std::string& username, const std::string& domain, const std::string& methodId, std::wstring& secretBase32);
     bool RegisterMachine(const MachineRegistrationRequest& request, MachineRegistrationResponse& response);
     bool SendHeartbeat(const std::wstring& machineGuid, const std::wstring& status);
     
@@ -266,4 +276,5 @@ private:
     DWORD timeoutMs_ = 30000; // 30 seconds
     bool initialized_ = false;
     bool useHttps_ = false;
+    DWORD lastStatusCode_ = 0; // HTTP status of the last request, 0 if the server was not reached
 };

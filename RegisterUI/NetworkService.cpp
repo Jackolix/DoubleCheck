@@ -91,7 +91,7 @@ bool NetworkService::CheckUserStatus(const UserStatusRequest& request, UserStatu
     std::string jsonData = CreateJsonFromUserStatusRequest(request);
     std::string responseData;
 
-    if (SendHttpRequest("/auth/user/status", jsonData, responseData)) {
+    if (SendHttpRequest("/client/users/status", jsonData, responseData)) {
         return ParseUserStatusResponse(responseData, response);
     }
 
@@ -114,7 +114,7 @@ bool NetworkService::RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRe
     std::string jsonData = CreateJsonFromTOTPRequest(request);
     std::string responseData;
 
-    if (SendHttpRequest("/auth/user/setup-totp", jsonData, responseData)) {
+    if (SendHttpRequest("/client/enroll/otp", jsonData, responseData)) {
         return ParseTOTPResponse(responseData, response);
     }
 
@@ -127,7 +127,7 @@ bool NetworkService::VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegi
     std::string jsonData = CreateJsonFromTOTPVerifyRequest(request);
     std::string responseData;
 
-    if (SendHttpRequest("/auth/user/verify-totp-setup", jsonData, responseData)) {
+    if (SendHttpRequest("/client/enroll/verify", jsonData, responseData)) {
         return ParseTOTPResponse(responseData, response);
     }
 
@@ -140,7 +140,7 @@ bool NetworkService::RegisterYubiKeyOATH(const YubiKeyOATHRegistrationRequest& r
     std::string jsonData = CreateJsonFromYubiKeyOATHRequest(request);
     std::string responseData;
 
-    if (SendHttpRequest("/auth/user/setup-yubikey-oath", jsonData, responseData)) {
+    if (SendHttpRequest("/client/enroll/otp", jsonData, responseData)) {
         return ParseTOTPResponse(responseData, response);
     }
 
@@ -153,7 +153,7 @@ bool NetworkService::VerifyYubiKeyOATH(const TOTPVerificationRequest& request, T
     std::string jsonData = CreateJsonFromTOTPVerifyRequest(request);
     std::string responseData;
 
-    if (SendHttpRequest("/auth/user/verify-totp-setup", jsonData, responseData)) {
+    if (SendHttpRequest("/client/enroll/verify", jsonData, responseData)) {
         return ParseTOTPResponse(responseData, response);
     }
 
@@ -166,7 +166,7 @@ bool NetworkService::SetupYubiKeyOTP(const YubiKeyOTPSetupRequest& request, Yubi
     std::string jsonData = CreateJsonFromYubiKeyOTPRequest(request);
     std::string responseData;
 
-    if (SendHttpRequest("/auth/user/setup-yubikey-otp", jsonData, responseData)) {
+    if (SendHttpRequest("/client/enroll/yubikey-otp", jsonData, responseData)) {
         return ParseYubiKeyOTPResponse(responseData, response);
     }
 
@@ -181,7 +181,7 @@ bool NetworkService::SendHttpRequest(const std::string& path, const std::string&
 
     std::string fullPath = serverPath_ + path;
     FileLogger::GetInstance().LogInfo("Sending POST to " + fullPath, "NetworkService");
-    FileLogger::GetInstance().LogInfo("Request body: " + jsonData, "NetworkService");
+    FileLogger::GetInstance().LogInfo("Request body: " + std::to_string(jsonData.size()) + " bytes", "NetworkService");
 
     // Convert path to wide string
     int wideLen = MultiByteToWideChar(CP_UTF8, 0, fullPath.c_str(), -1, nullptr, 0);
@@ -279,7 +279,7 @@ bool NetworkService::SendHttpRequest(const std::string& path, const std::string&
 
     } while (dwSize > 0);
 
-    FileLogger::GetInstance().LogInfo("Response received: " + response, "NetworkService");
+    FileLogger::GetInstance().LogInfo("Response received: " + std::to_string(response.size()) + " bytes", "NetworkService");
     WinHttpCloseHandle(hRequest);
     return true;
 }
@@ -300,24 +300,21 @@ std::string NetworkService::CreateJsonFromTOTPRequest(const TOTPRegistrationRequ
     json << "{"
          << "\"username\":\"" << EscapeJsonString(request.username) << "\","
          << "\"domain\":\"" << EscapeJsonString(request.domain) << "\","
-         << "\"device_name\":\"" << EscapeJsonString(request.device_name) << "\""
+         << "\"device_name\":\"" << EscapeJsonString(request.device_name) << "\","
+         << "\"method_type\":\"totp\""
          << "}";
     return json.str();
 }
 
 std::string NetworkService::CreateJsonFromTOTPVerifyRequest(const TOTPVerificationRequest& request) {
-    FileLogger::GetInstance().LogInfo("Creating verification JSON - otp_code length: " + std::to_string(request.otp_code.length()) + ", value: '" + request.otp_code + "'", "NetworkService");
-
     std::ostringstream json;
     json << "{"
-         << "\"setup_token\":\"" << EscapeJsonString(request.setup_token) << "\","
-         << "\"verification_code\":\"" << EscapeJsonString(request.otp_code) << "\","
+         << "\"username\":\"" << EscapeJsonString(request.username) << "\","
+         << "\"domain\":\"" << EscapeJsonString(request.domain) << "\","
+         << "\"otp_code\":\"" << EscapeJsonString(request.otp_code) << "\","
          << "\"method_id\":\"" << EscapeJsonString(request.method_id) << "\""
          << "}";
-
-    std::string result = json.str();
-    FileLogger::GetInstance().LogInfo("Verification JSON created: " + result, "NetworkService");
-    return result;
+    return json.str();
 }
 
 std::string NetworkService::CreateJsonFromYubiKeyOATHRequest(const YubiKeyOATHRegistrationRequest& request) {
@@ -326,9 +323,8 @@ std::string NetworkService::CreateJsonFromYubiKeyOATHRequest(const YubiKeyOATHRe
          << "\"username\":\"" << EscapeJsonString(request.username) << "\","
          << "\"domain\":\"" << EscapeJsonString(request.domain) << "\","
          << "\"device_name\":\"" << EscapeJsonString(request.device_name) << "\","
-         << "\"slot\":" << request.slot << ","
-         << "\"oath_type\":\"" << EscapeJsonString(request.oath_type) << "\","
-         << "\"touch_policy\":\"" << EscapeJsonString(request.touch_policy) << "\""
+         << "\"method_type\":\"" << (request.oath_type == "hotp" ? "yubikey_hotp" : "yubikey_totp") << "\","
+         << "\"touch_policy\":\"" << (request.touch_policy == "ALWAYS" ? "ALWAYS" : "NEVER") << "\""
          << "}";
     return json.str();
 }
@@ -373,6 +369,9 @@ bool NetworkService::ParseUserStatusResponse(const std::string& jsonResponse, Us
         } else if (jsonResponse.find("\"twofa_enabled\":false") != std::string::npos) {
             response.requires_2fa = false;
         }
+
+        response.require_setup = jsonResponse.find("\"require_setup\":true") != std::string::npos;
+        response.can_enroll = jsonResponse.find("\"can_enroll\":true") != std::string::npos;
 
         // Extract has_registered_method (backend sends "has_registered_method")
         if (jsonResponse.find("\"has_registered_method\":true") != std::string::npos) {

@@ -1,273 +1,402 @@
 //
-// LocalSecretManager.cpp - Implementation of local TOTP secret storage
+// LocalSecretManager.cpp - Offline sign-in secret storage (TPM, DPAPI fallback)
 //
 
 #include "LocalSecretManager.h"
 #include "ApplicationLogger.h"
-#include <sstream>
+
+#include <ncrypt.h>
+#include <sddl.h>
 #include <algorithm>
+#include <ctime>
 
 #pragma comment(lib, "crypt32.lib")
+#pragma comment(lib, "ncrypt.lib")
+#pragma comment(lib, "advapi32.lib")
 
-const std::wstring LocalSecretManager::REGISTRY_BASE_PATH = L"SOFTWARE\\DoubleCheck\\2FA\\LocalSecrets";
-
-LocalSecretManager::LocalSecretManager()
+namespace
 {
+    const wchar_t* kStorePath = L"SOFTWARE\\DoubleCheck\\2FA\\OfflineSecrets";
+    const wchar_t* kTpmKeyName = L"DoubleCheck Offline Sign-in";
+    // SYSTEM and Administrators only; protected from inheritance.
+    const wchar_t* kStoreSddl = L"D:P(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)";
+    const BYTE kMagic[4] = { 'D', 'C', 'S', '2' };
+    const int kStepSeconds = 30;
+
+    void Log(const std::wstring& msg, bool error = false)
+    {
+        if (error)
+            ApplicationLogger::GetInstance().LogError(msg, L"LocalSecretManager");
+        else
+            ApplicationLogger::GetInstance().LogInfo(msg, L"LocalSecretManager");
+    }
+
+    std::wstring Widen(const std::string& s)
+    {
+        if (s.empty()) return L"";
+        int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+        std::wstring w(n, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
+        return w;
+    }
+
+    void PutInt64(std::vector<BYTE>& out, int64_t v)
+    {
+        for (int i = 0; i < 8; ++i) out.push_back(static_cast<BYTE>((static_cast<uint64_t>(v) >> (8 * i)) & 0xFF));
+    }
+
+    int64_t GetInt64(const BYTE* p)
+    {
+        uint64_t v = 0;
+        for (int i = 7; i >= 0; --i) v = (v << 8) | p[i];
+        return static_cast<int64_t>(v);
+    }
+
+    void Wipe(std::string& s)
+    {
+        SecureZeroMemory(&s[0], s.size());
+        s.clear();
+    }
 }
 
-LocalSecretManager::~LocalSecretManager()
+LocalSecretManager::LocalSecretManager() {}
+LocalSecretManager::~LocalSecretManager() {}
+
+std::string LocalSecretManager::UserKey(const std::string& username, const std::string& domain)
 {
+    std::string key = domain.empty() ? username : domain + "\\" + username;
+    std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(::tolower(c)); });
+    return key;
 }
 
-bool LocalSecretManager::StoreSecret(const std::string& username, const std::string& base32Secret)
-{
-    ApplicationLogger::GetInstance().LogInfo(L"========== STORING LOCAL SECRET START ==========", L"LocalSecretManager");
-    ApplicationLogger::GetInstance().LogInfo(L"Username: " + std::wstring(username.begin(), username.end()), L"LocalSecretManager");
+// ------------------------------------------------------------------ store
 
-    // Validate the secret by trying to generate a code
-    std::string testCode = _totpGenerator.GenerateCode(base32Secret);
-    if (testCode.empty())
+HKEY LocalSecretManager::OpenStore(bool write)
+{
+    HKEY hKey = nullptr;
+    if (!write)
+    {
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kStorePath, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+            return nullptr;
+        return hKey;
+    }
+
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(kStoreSddl, SDDL_REVISION_1, &sd, nullptr))
+    {
+        _lastError = "Cannot build the registry security descriptor";
+        return nullptr;
+    }
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), sd, FALSE };
+    DWORD disposition = 0;
+    LONG result = RegCreateKeyExW(HKEY_LOCAL_MACHINE, kStorePath, 0, nullptr, REG_OPTION_NON_VOLATILE,
+        KEY_READ | KEY_WRITE | WRITE_DAC, &sa, &hKey, &disposition);
+    if (result == ERROR_SUCCESS && disposition == REG_OPENED_EXISTING_KEY)
+    {
+        // Tighten keys created by older versions.
+        RegSetKeySecurity(hKey, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, sd);
+    }
+    LocalFree(sd);
+    if (result != ERROR_SUCCESS)
+    {
+        _lastError = "Cannot open the offline secret store (error " + std::to_string(result) + ")";
+        return nullptr;
+    }
+    return hKey;
+}
+
+bool LocalSecretManager::WriteRecord(const std::string& userKey, const Record& record)
+{
+    std::vector<BYTE> data(kMagic, kMagic + 4);
+    data.push_back(record.tpm ? 1 : 0);
+    PutInt64(data, record.maxDays);
+    PutInt64(data, record.validUntil);
+    PutInt64(data, record.lastStep);
+    data.insert(data.end(), record.sealed.begin(), record.sealed.end());
+
+    HKEY hKey = OpenStore(true);
+    if (!hKey) return false;
+    std::wstring name = Widen(userKey);
+    LONG result = RegSetValueExW(hKey, name.c_str(), 0, REG_BINARY, data.data(), static_cast<DWORD>(data.size()));
+    RegCloseKey(hKey);
+    if (result != ERROR_SUCCESS)
+    {
+        _lastError = "Cannot write the offline secret (error " + std::to_string(result) + ")";
+        return false;
+    }
+    return true;
+}
+
+bool LocalSecretManager::ReadRecord(const std::string& userKey, Record& record)
+{
+    HKEY hKey = OpenStore(false);
+    if (!hKey) return false;
+    std::wstring name = Widen(userKey);
+    DWORD size = 0;
+    LONG result = RegQueryValueExW(hKey, name.c_str(), nullptr, nullptr, nullptr, &size);
+    std::vector<BYTE> data(size);
+    if (result == ERROR_SUCCESS && size > 0)
+        result = RegQueryValueExW(hKey, name.c_str(), nullptr, nullptr, data.data(), &size);
+    RegCloseKey(hKey);
+
+    const size_t header = 4 + 1 + 8 * 3;
+    if (result != ERROR_SUCCESS || data.size() <= header || memcmp(data.data(), kMagic, 4) != 0)
+        return false;
+    record.tpm = data[4] == 1;
+    record.maxDays = static_cast<int>(GetInt64(&data[5]));
+    record.validUntil = GetInt64(&data[13]);
+    record.lastStep = GetInt64(&data[21]);
+    record.sealed.assign(data.begin() + header, data.end());
+    return true;
+}
+
+// ------------------------------------------------------------- public API
+
+bool LocalSecretManager::StoreSecret(const std::string& userKey, const std::string& base32Secret, int maxDays)
+{
+    if (_totpGenerator.GenerateCode(base32Secret).empty())
     {
         _lastError = "Invalid TOTP secret: " + _totpGenerator.GetLastError();
-        ApplicationLogger::GetInstance().LogError(L"Invalid TOTP secret - cannot store", L"LocalSecretManager");
         return false;
     }
 
-    ApplicationLogger::GetInstance().LogInfo(L"TOTP secret validated - test code generated successfully", L"LocalSecretManager");
-
-    // Encrypt the secret with DPAPI
-    std::vector<BYTE> encryptedData;
-    if (!EncryptWithDPAPI(base32Secret, encryptedData))
-    {
-        _lastError = "Failed to encrypt secret with DPAPI";
-        ApplicationLogger::GetInstance().LogError(L"DPAPI encryption failed", L"LocalSecretManager");
+    Record record;
+    if (!Seal(base32Secret, record.sealed, record.tpm))
         return false;
-    }
+    record.maxDays = maxDays;
+    record.validUntil = maxDays > 0 ? static_cast<int64_t>(time(nullptr)) + int64_t(maxDays) * 86400 : 0;
 
-    ApplicationLogger::GetInstance().LogInfo(L"Secret encrypted successfully - " + std::to_wstring(encryptedData.size()) + L" bytes", L"LocalSecretManager");
+    Record previous;
+    if (ReadRecord(userKey, previous))
+        record.lastStep = previous.lastStep; // keep replay protection across refreshes
 
-    // Store in registry
-    if (!WriteEncryptedSecret(username, encryptedData))
-    {
-        _lastError = "Failed to write encrypted secret to registry";
-        ApplicationLogger::GetInstance().LogError(L"Registry write failed", L"LocalSecretManager");
+    if (!WriteRecord(userKey, record))
         return false;
-    }
-
-    ApplicationLogger::GetInstance().LogInfo(L"========== LOCAL SECRET STORED SUCCESSFULLY ==========", L"LocalSecretManager");
+    Log(L"Stored offline secret for " + Widen(userKey) + (record.tpm ? L" (TPM)" : L" (DPAPI)"));
     return true;
 }
 
-bool LocalSecretManager::HasSecret(const std::string& username)
+bool LocalSecretManager::HasSecret(const std::string& userKey)
 {
-    std::vector<BYTE> dummy;
-    return ReadEncryptedSecret(username, dummy);
+    Record record;
+    if (!ReadRecord(userKey, record))
+        return false;
+    return record.validUntil == 0 || record.validUntil > static_cast<int64_t>(time(nullptr));
 }
 
-bool LocalSecretManager::ValidateWithLocalSecret(const std::string& username, const std::string& code)
+void LocalSecretManager::Touch(const std::string& userKey)
 {
-    ApplicationLogger::GetInstance().LogInfo(L"========== LOCAL SECRET VALIDATION START ==========", L"LocalSecretManager");
-    ApplicationLogger::GetInstance().LogInfo(L"Username: " + std::wstring(username.begin(), username.end()), L"LocalSecretManager");
-
-    // Read encrypted secret
-    std::vector<BYTE> encryptedData;
-    if (!ReadEncryptedSecret(username, encryptedData))
-    {
-        _lastError = "No local secret found for user";
-        ApplicationLogger::GetInstance().LogWarning(L"No local secret found for user", L"LocalSecretManager");
-        return false;
-    }
-
-    ApplicationLogger::GetInstance().LogInfo(L"Encrypted secret retrieved - " + std::to_wstring(encryptedData.size()) + L" bytes", L"LocalSecretManager");
-
-    // Decrypt with DPAPI
-    std::string base32Secret;
-    if (!DecryptWithDPAPI(encryptedData, base32Secret))
-    {
-        _lastError = "Failed to decrypt secret";
-        ApplicationLogger::GetInstance().LogError(L"DPAPI decryption failed", L"LocalSecretManager");
-        return false;
-    }
-
-    ApplicationLogger::GetInstance().LogInfo(L"Secret decrypted successfully", L"LocalSecretManager");
-
-    // Validate code using TOTP generator
-    bool isValid = _totpGenerator.ValidateCode(base32Secret, code, 1); // Allow 1 time window tolerance
-
-    if (isValid)
-    {
-        ApplicationLogger::GetInstance().LogInfo(L"========== LOCAL SECRET VALIDATION SUCCESS ==========", L"LocalSecretManager");
-    }
-    else
-    {
-        ApplicationLogger::GetInstance().LogWarning(L"========== LOCAL SECRET VALIDATION FAILED ==========", L"LocalSecretManager");
-        _lastError = "Code validation failed: " + _totpGenerator.GetLastError();
-    }
-
-    return isValid;
+    Record record;
+    if (!ReadRecord(userKey, record) || record.maxDays <= 0)
+        return;
+    record.validUntil = static_cast<int64_t>(time(nullptr)) + int64_t(record.maxDays) * 86400;
+    WriteRecord(userKey, record);
 }
 
-bool LocalSecretManager::RemoveSecret(const std::string& username)
+bool LocalSecretManager::ValidateWithLocalSecret(const std::string& userKey, const std::string& code)
 {
-    ApplicationLogger::GetInstance().LogInfo(L"Removing local secret for user: " + std::wstring(username.begin(), username.end()), L"LocalSecretManager");
-
-    if (!DeleteEncryptedSecret(username))
+    Record record;
+    if (!ReadRecord(userKey, record))
     {
-        _lastError = "Failed to delete secret from registry";
+        _lastError = "No offline secret for this user";
+        return false;
+    }
+    int64_t now = static_cast<int64_t>(time(nullptr));
+    if (record.validUntil != 0 && record.validUntil <= now)
+    {
+        _lastError = "Offline sign-in expired; connect to the network to sign in";
+        RemoveSecret(userKey);
         return false;
     }
 
-    ApplicationLogger::GetInstance().LogInfo(L"Local secret removed successfully", L"LocalSecretManager");
+    std::string secret;
+    if (!Unseal(record, secret))
+        return false;
+
+    int64_t current = now / kStepSeconds;
+    bool ok = false;
+    for (int64_t step = current - 1; step <= current + 1; ++step)
+    {
+        if (step <= record.lastStep)
+            continue; // already used
+        std::string expected = _totpGenerator.GenerateCode(secret, static_cast<time_t>(step * kStepSeconds));
+        if (!expected.empty() && expected == code)
+        {
+            record.lastStep = step;
+            ok = true;
+            break;
+        }
+    }
+    Wipe(secret);
+
+    if (!ok)
+    {
+        _lastError = "The code is not valid";
+        return false;
+    }
+    WriteRecord(userKey, record);
     return true;
 }
 
-bool LocalSecretManager::EncryptWithDPAPI(const std::string& data, std::vector<BYTE>& encrypted)
+bool LocalSecretManager::RemoveSecret(const std::string& userKey)
 {
-    DATA_BLOB DataIn;
-    DATA_BLOB DataOut;
-
-    DataIn.pbData = (BYTE*)data.data();
-    DataIn.cbData = static_cast<DWORD>(data.size());
-
-    // Encrypt using DPAPI (LocalMachine scope for system-wide access)
-    if (!CryptProtectData(&DataIn, L"2FA Local Secret", NULL, NULL, NULL,
-        CRYPTPROTECT_LOCAL_MACHINE, &DataOut))
-    {
-        DWORD error = ::GetLastError();
-        ApplicationLogger::GetInstance().LogError(L"CryptProtectData failed with error: " + std::to_wstring(error), L"LocalSecretManager");
-        return false;
-    }
-
-    // Copy to output vector
-    encrypted.assign(DataOut.pbData, DataOut.pbData + DataOut.cbData);
-
-    // Free DPAPI allocated memory
-    LocalFree(DataOut.pbData);
-
-    return true;
-}
-
-bool LocalSecretManager::DecryptWithDPAPI(const std::vector<BYTE>& encrypted, std::string& data)
-{
-    DATA_BLOB DataIn;
-    DATA_BLOB DataOut;
-
-    DataIn.pbData = (BYTE*)encrypted.data();
-    DataIn.cbData = static_cast<DWORD>(encrypted.size());
-
-    // Decrypt using DPAPI
-    if (!CryptUnprotectData(&DataIn, NULL, NULL, NULL, NULL,
-        CRYPTPROTECT_LOCAL_MACHINE, &DataOut))
-    {
-        DWORD error = ::GetLastError();
-        ApplicationLogger::GetInstance().LogError(L"CryptUnprotectData failed with error: " + std::to_wstring(error), L"LocalSecretManager");
-        return false;
-    }
-
-    // Copy to output string
-    data.assign((char*)DataOut.pbData, DataOut.cbData);
-
-    // Free DPAPI allocated memory
-    LocalFree(DataOut.pbData);
-
-    return true;
-}
-
-bool LocalSecretManager::WriteEncryptedSecret(const std::string& username, const std::vector<BYTE>& encryptedData)
-{
-    std::wstring sanitized = std::wstring(SanitizeUsername(username).begin(), SanitizeUsername(username).end());
-    std::wstring regPath = REGISTRY_BASE_PATH;
-
-    HKEY hKey;
-    LONG result = RegCreateKeyExW(HKEY_LOCAL_MACHINE, regPath.c_str(), 0, NULL,
-        REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &hKey, NULL);
-
-    if (result != ERROR_SUCCESS)
-    {
-        ApplicationLogger::GetInstance().LogError(L"Failed to create registry key: " + std::to_wstring(result), L"LocalSecretManager");
-        return false;
-    }
-
-    result = RegSetValueExW(hKey, sanitized.c_str(), 0, REG_BINARY,
-        encryptedData.data(), static_cast<DWORD>(encryptedData.size()));
-
+    HKEY hKey = OpenStore(true);
+    if (!hKey) return false;
+    std::wstring name = Widen(userKey);
+    LONG result = RegDeleteValueW(hKey, name.c_str());
     RegCloseKey(hKey);
-
-    if (result != ERROR_SUCCESS)
+    if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND)
     {
-        ApplicationLogger::GetInstance().LogError(L"Failed to write registry value: " + std::to_wstring(result), L"LocalSecretManager");
+        _lastError = "Cannot delete the offline secret (error " + std::to_string(result) + ")";
         return false;
     }
-
     return true;
 }
 
-bool LocalSecretManager::ReadEncryptedSecret(const std::string& username, std::vector<BYTE>& encryptedData)
+// ---------------------------------------------------------------- sealing
+
+bool LocalSecretManager::IsTpmAvailable()
 {
-    std::wstring sanitized = std::wstring(SanitizeUsername(username).begin(), SanitizeUsername(username).end());
-    std::wstring regPath = REGISTRY_BASE_PATH;
+    NCRYPT_PROV_HANDLE provider = 0;
+    if (NCryptOpenStorageProvider(&provider, MS_PLATFORM_CRYPTO_PROVIDER, 0) != ERROR_SUCCESS)
+        return false;
+    NCryptFreeObject(provider);
+    return true;
+}
 
-    HKEY hKey;
-    LONG result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, regPath.c_str(), 0, KEY_READ, &hKey);
-
-    if (result != ERROR_SUCCESS)
+bool LocalSecretManager::Seal(const std::string& secret, std::vector<BYTE>& sealed, bool& usedTpm)
+{
+    usedTpm = false;
+    if (IsTpmAvailable())
     {
-        return false; // Key doesn't exist
+        if (SealWithTpm(secret, sealed))
+        {
+            usedTpm = true;
+            return true;
+        }
+        Log(L"TPM sealing failed, using DPAPI", true);
     }
+    return SealWithDpapi(secret, sealed);
+}
 
-    DWORD dataSize = 0;
-    result = RegQueryValueExW(hKey, sanitized.c_str(), NULL, NULL, NULL, &dataSize);
+bool LocalSecretManager::Unseal(const Record& record, std::string& secret)
+{
+    return record.tpm ? UnsealWithTpm(record.sealed, secret) : UnsealWithDpapi(record.sealed, secret);
+}
 
-    if (result != ERROR_SUCCESS || dataSize == 0)
+static bool OpenTpmKey(NCRYPT_PROV_HANDLE& provider, NCRYPT_KEY_HANDLE& key, bool create)
+{
+    provider = 0;
+    key = 0;
+    if (NCryptOpenStorageProvider(&provider, MS_PLATFORM_CRYPTO_PROVIDER, 0) != ERROR_SUCCESS)
+        return false;
+    if (NCryptOpenKey(provider, &key, kTpmKeyName, 0, NCRYPT_MACHINE_KEY_FLAG) == ERROR_SUCCESS)
+        return true;
+    if (!create)
     {
-        RegCloseKey(hKey);
+        NCryptFreeObject(provider);
         return false;
     }
-
-    encryptedData.resize(dataSize);
-    result = RegQueryValueExW(hKey, sanitized.c_str(), NULL, NULL, encryptedData.data(), &dataSize);
-
-    RegCloseKey(hKey);
-
-    return (result == ERROR_SUCCESS);
-}
-
-bool LocalSecretManager::DeleteEncryptedSecret(const std::string& username)
-{
-    std::wstring sanitized = std::wstring(SanitizeUsername(username).begin(), SanitizeUsername(username).end());
-    std::wstring regPath = REGISTRY_BASE_PATH;
-
-    HKEY hKey;
-    LONG result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, regPath.c_str(), 0, KEY_WRITE, &hKey);
-
-    if (result != ERROR_SUCCESS)
+    // A non-exportable RSA key that lives in the TPM.
+    if (NCryptCreatePersistedKey(provider, &key, NCRYPT_RSA_ALGORITHM, kTpmKeyName, 0, NCRYPT_MACHINE_KEY_FLAG) != ERROR_SUCCESS)
     {
+        NCryptFreeObject(provider);
         return false;
     }
-
-    result = RegDeleteValueW(hKey, sanitized.c_str());
-    RegCloseKey(hKey);
-
-    return (result == ERROR_SUCCESS);
-}
-
-std::string LocalSecretManager::SanitizeUsername(const std::string& username)
-{
-    std::string sanitized = username;
-    // Remove domain prefix if present (e.g., "DOMAIN\user" -> "user")
-    size_t backslashPos = sanitized.find('\\');
-    if (backslashPos != std::string::npos)
+    DWORD length = 2048;
+    NCryptSetProperty(key, NCRYPT_LENGTH_PROPERTY, reinterpret_cast<PBYTE>(&length), sizeof(length), 0);
+    DWORD usage = NCRYPT_ALLOW_DECRYPT_FLAG;
+    NCryptSetProperty(key, NCRYPT_KEY_USAGE_PROPERTY, reinterpret_cast<PBYTE>(&usage), sizeof(usage), 0);
+    if (NCryptFinalizeKey(key, 0) != ERROR_SUCCESS)
     {
-        sanitized = sanitized.substr(backslashPos + 1);
+        NCryptFreeObject(key);
+        NCryptFreeObject(provider);
+        key = 0;
+        return false;
     }
-
-    // Convert to lowercase for consistency
-    std::transform(sanitized.begin(), sanitized.end(), sanitized.begin(), ::tolower);
-
-    return sanitized;
+    return true;
 }
 
-std::wstring LocalSecretManager::GetRegistryPath()
+bool LocalSecretManager::SealWithTpm(const std::string& secret, std::vector<BYTE>& sealed)
 {
-    return REGISTRY_BASE_PATH;
+    NCRYPT_PROV_HANDLE provider;
+    NCRYPT_KEY_HANDLE key;
+    if (!OpenTpmKey(provider, key, true))
+    {
+        _lastError = "Cannot open the TPM key";
+        return false;
+    }
+    BCRYPT_OAEP_PADDING_INFO padding = { BCRYPT_SHA1_ALGORITHM, nullptr, 0 };
+    DWORD size = 0;
+    SECURITY_STATUS status = NCryptEncrypt(key, (PBYTE)secret.data(), (DWORD)secret.size(), &padding, nullptr, 0, &size, NCRYPT_PAD_OAEP_FLAG);
+    if (status == ERROR_SUCCESS)
+    {
+        sealed.resize(size);
+        status = NCryptEncrypt(key, (PBYTE)secret.data(), (DWORD)secret.size(), &padding, sealed.data(), size, &size, NCRYPT_PAD_OAEP_FLAG);
+        sealed.resize(size);
+    }
+    NCryptFreeObject(key);
+    NCryptFreeObject(provider);
+    if (status != ERROR_SUCCESS)
+    {
+        _lastError = "TPM encryption failed";
+        return false;
+    }
+    return true;
+}
+
+bool LocalSecretManager::UnsealWithTpm(const std::vector<BYTE>& sealed, std::string& secret)
+{
+    NCRYPT_PROV_HANDLE provider;
+    NCRYPT_KEY_HANDLE key;
+    if (!OpenTpmKey(provider, key, false))
+    {
+        _lastError = "The TPM key for offline sign-in is missing";
+        return false;
+    }
+    BCRYPT_OAEP_PADDING_INFO padding = { BCRYPT_SHA1_ALGORITHM, nullptr, 0 };
+    std::vector<BYTE> plain(sealed.size());
+    DWORD size = 0;
+    SECURITY_STATUS status = NCryptDecrypt(key, (PBYTE)sealed.data(), (DWORD)sealed.size(), &padding, plain.data(),
+        (DWORD)plain.size(), &size, NCRYPT_PAD_OAEP_FLAG);
+    NCryptFreeObject(key);
+    NCryptFreeObject(provider);
+    if (status != ERROR_SUCCESS)
+    {
+        _lastError = "TPM decryption failed";
+        return false;
+    }
+    secret.assign(reinterpret_cast<char*>(plain.data()), size);
+    SecureZeroMemory(plain.data(), plain.size());
+    return true;
+}
+
+bool LocalSecretManager::SealWithDpapi(const std::string& secret, std::vector<BYTE>& sealed)
+{
+    DATA_BLOB in = { static_cast<DWORD>(secret.size()), (BYTE*)secret.data() };
+    DATA_BLOB out = {};
+    if (!CryptProtectData(&in, L"DoubleCheck offline sign-in", nullptr, nullptr, nullptr,
+        CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_UI_FORBIDDEN, &out))
+    {
+        _lastError = "DPAPI encryption failed";
+        return false;
+    }
+    sealed.assign(out.pbData, out.pbData + out.cbData);
+    LocalFree(out.pbData);
+    return true;
+}
+
+bool LocalSecretManager::UnsealWithDpapi(const std::vector<BYTE>& sealed, std::string& secret)
+{
+    DATA_BLOB in = { static_cast<DWORD>(sealed.size()), (BYTE*)sealed.data() };
+    DATA_BLOB out = {};
+    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
+    {
+        _lastError = "DPAPI decryption failed";
+        return false;
+    }
+    secret.assign(reinterpret_cast<char*>(out.pbData), out.cbData);
+    SecureZeroMemory(out.pbData, out.cbData);
+    LocalFree(out.pbData);
+    return true;
 }

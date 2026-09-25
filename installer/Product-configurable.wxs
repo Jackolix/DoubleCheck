@@ -1,121 +1,124 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  DoubleCheck Windows client: credential provider + RegisterUI.
+
+  msiexec /i DoubleCheck.msi /qn SERVER_ENDPOINT="https://2fa.example.com/api/v1" ENROLLMENT_TOKEN="dce_..."
+
+  SERVER_ENDPOINT   DoubleCheck server API, ending in /api/v1
+  ENROLLMENT_TOKEN  registers the machine on first start (created in the console under Enrollment tokens);
+                    removed from the registry after registration
+-->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="DoubleCheck 2FA Credential Provider"
+  <Package Name="DoubleCheck"
            Language="1033"
-           Version="1.0.0.0"
+           Version="2.0.0.0"
            Manufacturer="DoubleCheck"
            UpgradeCode="12345678-1234-1234-1234-123456789012">
-    
-    <SummaryInformation Description="2FA Credential Provider for Windows" />
+
+    <SummaryInformation Description="DoubleCheck second-factor sign-in for Windows" />
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
-    
+
     <MediaTemplate EmbedCab="yes" />
-    
-    <!-- MSI Properties - can be set during installation -->
+
+    <!-- MSI properties, set on the command line -->
     <Property Id="SERVER_ENDPOINT" Value="http://localhost:8080/api/v1" Secure="yes" />
+    <Property Id="ENROLLMENT_TOKEN" Secure="yes" Hidden="yes" />
     <Property Id="TWOFA_ENABLED" Value="1" Secure="yes" />
-    <Property Id="ENFORCEMENT_MODE" Value="all_users" Secure="yes" />
     <Property Id="REQUIRE_FOR_RDP" Value="1" Secure="yes" />
     <Property Id="LOGGING_LEVEL" Value="info" Secure="yes" />
     <Property Id="SEND_LOGS_TO_SERVER" Value="0" Secure="yes" />
-    <Property Id="MAX_FAILED_ATTEMPTS" Value="3" Secure="yes" />
-    <Property Id="LOCKOUT_DURATION_MINUTES" Value="30" Secure="yes" />
 
-    <!-- Features -->
-    <Feature Id="ProductFeature" Title="2FA Credential Provider" Level="1">
+    <Feature Id="ProductFeature" Title="DoubleCheck" Level="1">
       <ComponentGroupRef Id="ProductComponents" />
       <ComponentGroupRef Id="RegistryComponents" />
     </Feature>
-    
-    <!-- Installation directory structure -->
+
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="2FA Credential Provider">
-      </Directory>
+      <Directory Id="INSTALLFOLDER" Name="DoubleCheck" />
     </StandardDirectory>
-    
+
     <StandardDirectory Id="System64Folder" />
-    
+
     <StandardDirectory Id="CommonAppDataFolder">
-      <Directory Id="LogsFolder" Name="2FA">
-        <Directory Id="LogsSubFolder" Name="logs">
-        </Directory>
+      <Directory Id="DataFolder" Name="DoubleCheck">
+        <Directory Id="LogsFolder" Name="logs" />
       </Directory>
     </StandardDirectory>
 
-    <!-- Component Groups -->
     <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
-      
-      <!-- Credential Provider DLL - must go to System32 -->
+      <!-- Credential provider DLL (System32) -->
       <Component Id="CredentialProviderDLL" Directory="System64Folder" Guid="B1234567-1234-1234-1234-123456789012">
-        <File Id="CredentialProvider.dll"
-              Source="..\windows-credential-provider\x64\Release\CredentialProvider.dll" />
+        <File Id="CredentialProvider.dll" Source="..\windows-credential-provider\x64\Release\CredentialProvider.dll" />
       </Component>
-      
-      <!-- Configuration files and documentation -->
+
       <Component Id="DocumentationFiles" Guid="B2234567-1234-1234-1234-123456789012">
         <File Id="README.md" Source="..\README.md" KeyPath="yes" />
       </Component>
 
-      <!-- RegisterUI Application -->
+      <!-- RegisterUI runs at every sign-in (see WinlogonUserinit) and enrolls users without a second factor -->
       <Component Id="RegisterUIApp" Guid="B6234567-1234-1234-1234-123456789012">
-        <File Id="RegisterUI.exe"
-              Source="..\RegisterUI\x64\Release\RegisterUI.exe"
-              KeyPath="yes" />
+        <File Id="RegisterUI.exe" Source="..\RegisterUI\x64\Release\RegisterUI.exe" KeyPath="yes" />
       </Component>
-
     </ComponentGroup>
-    
-    <!-- Registry Components -->
+
     <ComponentGroup Id="RegistryComponents" Directory="INSTALLFOLDER">
-      
-      <!-- Credential Provider Registration -->
       <Component Id="CredentialProviderRegistry" Guid="B3234567-1234-1234-1234-123456789012">
-        <!-- Register the credential provider -->
         <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}">
-          <RegistryValue Type="string" Value="Enterprise 2FA Credential Provider" />
+          <RegistryValue Type="string" Value="DoubleCheck" />
         </RegistryKey>
-        
-        <!-- Point to the DLL -->
         <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\CLSID\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}">
-          <RegistryValue Type="string" Value="Enterprise 2FA Credential Provider" />
+          <RegistryValue Type="string" Value="DoubleCheck" />
         </RegistryKey>
-        
-        <!-- DLL path and threading model -->
         <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\CLSID\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}\InprocServer32">
           <RegistryValue Type="string" Value="[System64Folder]CredentialProvider.dll" />
           <RegistryValue Name="ThreadingModel" Type="string" Value="Apartment" />
         </RegistryKey>
       </Component>
-      
-      <!-- 2FA Configuration Registry - Uses Properties -->
-      <Component Id="TwoFAConfiguration" Guid="B4234567-1234-1234-1234-123456789012">
+
+      <!-- Client configuration. Policy (enforcement, lockout, offline sign-in) comes from the server. -->
+      <Component Id="ClientConfiguration" Guid="B4234567-1234-1234-1234-123456789012">
         <RegistryKey Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA">
           <RegistryValue Name="ServerEndpoint" Type="string" Value="[SERVER_ENDPOINT]" />
           <RegistryValue Name="TwoFAEnabled" Type="integer" Value="[TWOFA_ENABLED]" />
-          <RegistryValue Name="TwoFAEnforcementMode" Type="string" Value="[ENFORCEMENT_MODE]" />
           <RegistryValue Name="TwoFARequireForRdp" Type="integer" Value="[REQUIRE_FOR_RDP]" />
           <RegistryValue Name="LoggingLevel" Type="string" Value="[LOGGING_LEVEL]" />
-          <RegistryValue Name="LoggingLocalFile" Type="string" Value="[CommonAppDataFolder]2FA\logs\credprov.log" />
+          <RegistryValue Name="LoggingLocalFile" Type="string" Value="[CommonAppDataFolder]DoubleCheck\logs\credprov.log" />
           <RegistryValue Name="LoggingSendToServer" Type="integer" Value="[SEND_LOGS_TO_SERVER]" />
-          <RegistryValue Name="SecurityMaxFailedAttempts" Type="integer" Value="[MAX_FAILED_ATTEMPTS]" />
-          <RegistryValue Name="SecurityLockoutDurationMinutes" Type="integer" Value="[LOCKOUT_DURATION_MINUTES]" />
         </RegistryKey>
       </Component>
-      
-      <!-- Create logs directory -->
-      <Component Id="LogsDirectory" Directory="LogsSubFolder" Guid="B5234567-1234-1234-1234-123456789012">
+
+      <!-- Only written when a token is given; the client deletes it after registering. -->
+      <Component Id="EnrollmentToken" Guid="B8234567-1234-1234-1234-123456789012" Condition="ENROLLMENT_TOKEN">
+        <RegistryKey Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA">
+          <RegistryValue Name="EnrollmentToken" Type="string" Value="[ENROLLMENT_TOKEN]" KeyPath="yes" />
+        </RegistryKey>
+      </Component>
+
+      <Component Id="LogsDirectory" Directory="LogsFolder" Guid="B5234567-1234-1234-1234-123456789012">
         <CreateFolder />
       </Component>
 
-      <!-- Winlogon Userinit Override -->
+      <!-- Start RegisterUI instead of userinit.exe; RegisterUI starts userinit.exe itself. -->
       <Component Id="WinlogonUserinit" Guid="B7234567-1234-1234-1234-123456789012">
         <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon">
-          <RegistryValue Name="Userinit" Type="string" Value="[INSTALLFOLDER]RegisterUI.exe" />
+          <RegistryValue Name="Userinit" Type="string" Value="[INSTALLFOLDER]RegisterUI.exe," />
         </RegistryKey>
       </Component>
-
     </ComponentGroup>
-    
+
+    <!--
+      Uninstalling removes the Userinit value written above. Windows cannot start
+      a desktop without it, so put the standard value back.
+    -->
+    <CustomAction Id="RestoreUserinit"
+                  Directory="System64Folder"
+                  ExeCommand="&quot;[System64Folder]reg.exe&quot; add &quot;HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon&quot; /v Userinit /t REG_SZ /d &quot;[System64Folder]userinit.exe,&quot; /f"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="RestoreUserinit" After="RemoveRegistryValues" Condition="REMOVE~=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
   </Package>
 </Wix>

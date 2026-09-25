@@ -1,102 +1,31 @@
-# RegisterUI - Two-Factor Authentication Setup
+# RegisterUI
 
-A modern Windows application for configuring two-factor authentication (2FA) during system initialization. Built with ImGui and DirectX 11, this component provides an intuitive setup wizard for TOTP authenticator apps and YubiKey hardware security keys.
+The enrollment app of the DoubleCheck Windows client. The installer registers
+it as Winlogon `Userinit`, so it runs in the user's session after every
+sign-in, before the desktop:
 
-## Features
+- User has a second factor, is exempt, or none is required: start
+  `userinit.exe` immediately.
+- User needs one and may enroll here: show the enrollment screens
+  (authenticator app with QR code, YubiKey OATH, or YubiKey Yubico OTP), then
+  start `userinit.exe`.
+- User needs one but may not enroll: sign out.
 
-- **Interactive Setup Wizard**: Step-by-step 2FA configuration
-- **TOTP Support**: Compatible with Google Authenticator, Microsoft Authenticator, Authy, etc.
-- **YubiKey Integration**: Hardware security key setup with OATH/OTP support
-- **Modern UI**: Clean, responsive interface built with Dear ImGui
-- **System Integration**: Seamless integration with Windows credential provider
-- **Skip Option**: Allows users to defer 2FA setup
+Built with Dear ImGui on Direct3D 11 (`external/imgui` is a git submodule):
 
-## Architecture
-
-The application follows a clean, modular architecture:
-
-```
-RegisterUI/
-├── AppTypes.h              # UI state definitions and data structures
-├── Application.h/.cpp      # Main application lifecycle management
-├── WindowManager.h/.cpp    # Window creation and message handling
-├── RenderSystem.h/.cpp     # DirectX 11 and ImGui rendering
-├── UIManager.h/.cpp        # UI screens and user interactions
-└── RegisterUI_New.cpp      # Application entry point
+```powershell
+git submodule update --init
+msbuild RegisterUI.sln /p:Configuration=Release /p:Platform=x64
 ```
 
-### Core Components
+| File | Role |
+|---|---|
+| `Application.cpp` | Start-up decision (see above) and main loop |
+| `UIManager.cpp` | Enrollment screens |
+| `NetworkService.cpp` | Client API calls (`/client/users/status`, `/client/enroll/*`) |
+| `YubiKeyOATH.cpp`, `YubiKeyOTP.cpp` | Programming YubiKeys over PC/SC |
+| `ConfigService.cpp` | Reads `HKLM\SOFTWARE\DoubleCheck\2FA` |
 
-- **Application**: Orchestrates all subsystems and manages application lifecycle
-- **WindowManager**: Handles Win32 window creation, message processing, and cleanup
-- **RenderSystem**: Manages DirectX 11 device, ImGui context, and rendering pipeline
-- **UIManager**: Contains all UI screens, state management, and user interaction logic
+Log: `C:\ProgramData\DoubleCheck\logs\registerui.log`.
 
-## UI Flow
-
-1. **Welcome Screen**: Introduction and current user information
-2. **Method Selection**: Choose between TOTP authenticator or YubiKey
-3. **Setup Process**:
-   - **TOTP**: QR code generation and verification
-   - **YubiKey**: Device detection, programming, and testing
-4. **Completion**: Summary and system handoff
-
-## Build Requirements
-
-- **Visual Studio 2022** with C++17 support
-- **Windows SDK 10.0** or later
-- **DirectX 11** runtime libraries
-
-### Dependencies
-
-- **Dear ImGui**: Immediate mode GUI framework
-- **DirectX 11**: Graphics rendering
-- **Windows API**: System integration
-
-## Building
-
-1. Open `RegisterUI.sln` in Visual Studio
-2. Select Release/x64 configuration
-3. Build solution (Ctrl+Shift+B)
-
-The built executable will be located in `x64/Release/RegisterUI.exe`
-
-## Integration
-
-RegisterUI is designed to be launched during Windows system initialization:
-
-1. **Credential Provider**: Called by the custom credential provider after authentication
-2. **System Events**: Notifies shell readiness via `ShellDesktopSwitchEvent`
-3. **Desktop Launch**: Starts `userinit.exe` to continue normal Windows startup
-
-## Configuration
-
-The application automatically detects:
-- Current Windows username and domain
-- Available system fonts (Segoe UI, Calibri, Arial)
-- YubiKey devices (when connected)
-
-## Security Considerations
-
-- **TOTP Secrets**: Generated using cryptographically secure random methods
-- **QR Codes**: Created with proper TOTP URI format for authenticator compatibility
-- **YubiKey Programming**: Supports multiple slots with OATH-TOTP/HOTP
-- **No Persistence**: Secrets are only stored temporarily during setup
-
-## Development Notes
-
-- **Modern C++**: Uses RAII, smart pointers, and exception safety
-- **Error Handling**: Robust error checking and graceful degradation
-- **Resource Management**: Automatic cleanup of DirectX and ImGui resources
-- **Thread Safety**: Single-threaded design optimized for UI responsiveness
-
-## Future Enhancements
-
-- **FIDO2/WebAuthn**: Support for modern passwordless authentication
-- **Biometric Integration**: Windows Hello fingerprint/face recognition
-- **Multiple Devices**: Support for backup authentication methods
-- **Enterprise Policies**: Group Policy configuration support
-
-## License
-
-Part of the Custom Credential Provider project. See main repository for licensing information.
+More: [Windows client internals](../docs/architecture/windows-client.md).

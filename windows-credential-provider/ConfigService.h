@@ -50,6 +50,7 @@ struct TwoFAConfig {
         std::wstring guid = L"";
         std::wstring hostname = L"";
         std::wstring client_secret = L"";
+        std::wstring enrollment_token = L""; // set by the installer, removed after registration
     } machine;
 };
 
@@ -82,6 +83,11 @@ public:
     
     // Set machine identification data
     bool SetClientSecret(const std::wstring& clientSecret);
+
+    // Enrollment token from the installer (ENROLLMENT_TOKEN). Removed once the
+    // machine is registered so it does not stay readable on the machine.
+    std::wstring GetEnrollmentToken() const;
+    void ClearEnrollmentToken();
     void UpdateServerConfig(const std::wstring& enforcement, int cacheHours, int maxAttempts, int lockoutMinutes);
     
     // Network configuration methods

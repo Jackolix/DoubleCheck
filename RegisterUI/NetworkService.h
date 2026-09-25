@@ -113,6 +113,9 @@ struct UserStatusResponse {
     bool show_otp_field = true;
     bool seamless_auth = false;
     std::string primary_method_type;
+
+    bool require_setup = false; // must enroll before continuing
+    bool can_enroll = false;    // enrolling here is allowed (the server creates unknown accounts)
 };
 
 class NetworkService {

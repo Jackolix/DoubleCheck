@@ -110,21 +110,26 @@ bool Application::Initialize(HINSTANCE hInstance) {
 
         UserStatusResponse statusResponse;
         if (networkService.CheckUserStatus(statusRequest, statusResponse)) {
-            if (statusResponse.success && statusResponse.has_registered_method) {
-                logger.LogInfo("User already has 2FA methods registered. Exiting without UI.", "Application");
-                // User already has 2FA set up, no need to show RegisterUI
+            if (statusResponse.success && (statusResponse.has_registered_method || !statusResponse.require_setup)) {
+                // Enrolled, exempt, or no second factor required: nothing to do.
+                logger.LogInfo("No enrollment needed. Exiting without UI.", "Application");
                 NotifyShellReady();
                 launchexplorer();
                 logger.Flush();
                 return false;
-            } else if (statusResponse.success && !statusResponse.user_exists) { //TODO in the future allow for self enrollment if user does not exist - managed by admin
-                logger.LogInfo("User does not exist. Exiting without UI.", "Application");
-                NotifyShellReady();
-                launchexplorer();
+            } else if (statusResponse.success && !statusResponse.can_enroll) {
+                // A second factor is required but may not be enrolled here. The credential
+                // provider normally refuses this sign-in already; never hand out a desktop.
+                logger.LogWarning("Second factor required but enrollment not allowed - signing out", "Application");
                 logger.Flush();
+                MessageBoxW(nullptr,
+                    L"A second factor is required for this account. Contact your administrator to set one up.",
+                    L"DoubleCheck", MB_OK | MB_ICONWARNING | MB_SYSTEMMODAL);
+                ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED);
                 return false;
-            } else if (statusResponse.success && !statusResponse.has_registered_method) {
-                logger.LogInfo("User has no 2FA methods - showing RegisterUI for setup", "Application");
+            } else if (statusResponse.success) {
+                // Unknown accounts are created by the server when they enroll.
+                logger.LogInfo("User needs a second factor - showing RegisterUI for setup", "Application");
             } else {
                 logger.LogWarning("User status check succeeded but response invalid - showing UI anyway", "Application");
             }
