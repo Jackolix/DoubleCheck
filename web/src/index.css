@@ -1,0 +1,183 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/atkinson-hyperlegible-next";
+@import "@fontsource-variable/atkinson-hyperlegible-mono";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * DoubleCheck palette
+ *   pine   #12403C  brand, primary actions
+ *   brass  #D9A62E  the "second key": coverage bar, active navigation
+ *   canvas #F3F5F4  page background   ink #16211F  text   line #DCE2DF
+ *   ok #1E7F4F  fail #C23B32  locked #B7791F
+ */
+:root {
+  --radius: 0.5rem;
+
+  --background: #f3f5f4;
+  --foreground: #16211f;
+  --card: #ffffff;
+  --card-foreground: #16211f;
+  --popover: #ffffff;
+  --popover-foreground: #16211f;
+  --primary: #12403c;
+  --primary-foreground: #f3f5f4;
+  --secondary: #e6ebe9;
+  --secondary-foreground: #16211f;
+  --muted: #e9eeec;
+  --muted-foreground: #5b6763;
+  --accent: #e3ebe8;
+  --accent-foreground: #12403c;
+  --destructive: #c23b32;
+  --border: #dce2df;
+  --input: #cfd7d3;
+  --ring: #12403c;
+
+  --brass: #d9a62e;
+  --brass-soft: #f4e6c2;
+  --ok: #1e7f4f;
+  --ok-soft: #dcefe5;
+  --fail: #c23b32;
+  --fail-soft: #f6dedb;
+  --locked: #b7791f;
+  --locked-soft: #f5e8d2;
+
+  --sidebar: #12403c;
+  --sidebar-foreground: #d6e3df;
+  --sidebar-muted: #8fb0a9;
+  --sidebar-accent: #1b4f4a;
+  --sidebar-border: #215853;
+
+  --chart-1: #1e7f4f;
+  --chart-2: #c23b32;
+}
+
+.dark {
+  --background: #0f1614;
+  --foreground: #e3ebe8;
+  --card: #151f1c;
+  --card-foreground: #e3ebe8;
+  --popover: #172320;
+  --popover-foreground: #e3ebe8;
+  --primary: #8fd0c4;
+  --primary-foreground: #0f1614;
+  --secondary: #1d2a26;
+  --secondary-foreground: #e3ebe8;
+  --muted: #1b2724;
+  --muted-foreground: #95a4a0;
+  --accent: #1f2e2a;
+  --accent-foreground: #cfe7e1;
+  --destructive: #e0675d;
+  --border: #25332f;
+  --input: #2e3e3a;
+  --ring: #8fd0c4;
+
+  --brass: #e2b54a;
+  --brass-soft: #3a2f16;
+  --ok: #4cb883;
+  --ok-soft: #173327;
+  --fail: #e0675d;
+  --fail-soft: #3a1c1a;
+  --locked: #d9a24a;
+  --locked-soft: #372a15;
+
+  --sidebar: #0b2624;
+  --sidebar-foreground: #c9dcd7;
+  --sidebar-muted: #7a9993;
+  --sidebar-accent: #123633;
+  --sidebar-border: #173b38;
+
+  --chart-1: #4cb883;
+  --chart-2: #e0675d;
+}
+
+@theme inline {
+  --font-sans: "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono Variable", ui-monospace, "Cascadia Mono", monospace;
+
+  --radius-sm: calc(var(--radius) - 3px);
+  --radius-md: calc(var(--radius) - 1px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-brass: var(--brass);
+  --color-brass-soft: var(--brass-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-fail: var(--fail);
+  --color-fail-soft: var(--fail-soft);
+  --color-locked: var(--locked);
+  --color-locked-soft: var(--locked-soft);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+
+  /* Type scale for a dense tool: 13 / 14 / 16 / 20 / 28 */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.3125rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.75rem;
+  --text-2xl: 1.75rem;
+  --text-2xl--line-height: 2.125rem;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    font-feature-settings: "tnum" 1;
+  }
+  body {
+    @apply bg-background text-foreground font-sans text-sm antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply text-foreground;
+    letter-spacing: -0.01em;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Chart labels are SVG text; give them the interface font. */
+.recharts-text {
+  font-family: var(--font-sans);
+}
