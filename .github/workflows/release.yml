@@ -1,0 +1,99 @@
+name: Release
+
+# Pushes to main publish ghcr.io/<owner>/doublecheck:main.
+# Tags vX.Y.Z publish :X.Y.Z, :X.Y and :latest, and attach the server binaries
+# and the Windows client MSI to the GitHub release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/doublecheck
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=sha,format=short
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  binaries:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+      - name: Build web console
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Build server binaries
+        working-directory: server
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          for target in windows/amd64 linux/amd64 linux/arm64; do
+            os=${target%/*}; arch=${target#*/}; ext=""; [ "$os" = windows ] && ext=".exe"
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X github.com/Jackolix/DoubleCheck/server/internal/app.Version=$VERSION" \
+              -o ../dist/doublecheck-$VERSION-$os-$arch$ext ./cmd/doublecheck
+          done
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+
+  msi:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build client
+        run: |
+          msbuild windows-credential-provider\CredentialProvider.sln /p:Configuration=Release /p:Platform=x64 /m /verbosity:minimal
+          msbuild RegisterUI\RegisterUI.sln /p:Configuration=Release /p:Platform=x64 /m /verbosity:minimal
+      - name: Build MSI
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          dotnet tool install --global wix
+          cd installer
+          (Get-Content Product-configurable.wxs -Raw) -replace 'Version="2\.0\.0\.0"', "Version=`"$version`"" | Set-Content Product-configurable.wxs
+          wix build Product-configurable.wxs -arch x64 -o DoubleCheck-$version.msi
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: installer/DoubleCheck-*.msi

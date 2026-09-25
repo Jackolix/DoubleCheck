@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+server/internal/web/dist/*
+!server/internal/web/dist/.gitkeep
+go-backend
+frontend
+.git
+**/x64
+**/.vs
+docs
+*.md
+!web/**/*.md

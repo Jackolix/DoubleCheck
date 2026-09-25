@@ -1,0 +1,22 @@
+# DoubleCheck, single tenant, SQLite. The simplest way to run it.
+#
+#   docker compose -f deploy/docker-compose.yml up -d
+#   docker compose -f deploy/docker-compose.yml logs doublecheck   # shows the setup token
+#
+# Put a reverse proxy with TLS in front (or set DOUBLECHECK_TLS_CERT/KEY).
+# Back up the volume: it holds the database and the master key.
+services:
+  doublecheck:
+    image: ghcr.io/jackolix/doublecheck:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - doublecheck-data:/data
+    environment:
+      DOUBLECHECK_PUBLIC_URL: "https://2fa.example.com"
+      # Uncomment when a reverse proxy on the same host forwards the client address:
+      # DOUBLECHECK_TRUSTED_PROXIES: "172.16.0.0/12"
+
+volumes:
+  doublecheck-data:

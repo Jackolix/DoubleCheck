@@ -1,0 +1,23 @@
+# TLS termination and load balancing for docker-compose.cloud.yml.
+#
+# Tenant consoles live at <slug>.{$DOMAIN}. Caddy obtains a certificate per
+# tenant host on first use ("on_demand"); the ask endpoint below only
+# allows hosts of existing tenants. For a single wildcard certificate use a
+# Caddy build with your DNS provider's module instead.
+{
+	on_demand_tls {
+		ask http://doublecheck:8080/tls-allowed
+	}
+}
+
+{$DOMAIN}, *.{$DOMAIN} {
+	tls {
+		on_demand
+	}
+	reverse_proxy {
+		dynamic a doublecheck 8080
+		lb_policy round_robin
+		health_uri /readyz
+		header_up X-Forwarded-Host {host}
+	}
+}

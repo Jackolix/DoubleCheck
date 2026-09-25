@@ -1,0 +1,59 @@
+# DoubleCheck as a multi-tenant cloud service: several stateless replicas
+# behind Caddy, one PostgreSQL. Tenants are reached at <slug>.$DOMAIN, the
+# platform console at $DOMAIN.
+#
+#   export DOMAIN=2fa.example.com
+#   export DB_PASSWORD=$(openssl rand -base64 24)
+#   export DOUBLECHECK_MASTER_KEY=$(docker run --rm ghcr.io/jackolix/doublecheck keygen)
+#   docker compose -f deploy/docker-compose.cloud.yml up -d --scale doublecheck=3
+#
+# Keep DOUBLECHECK_MASTER_KEY in a secret store: without it the tenant data
+# keys, and with them all second-factor secrets, cannot be decrypted.
+services:
+  doublecheck:
+    image: ghcr.io/jackolix/doublecheck:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DOUBLECHECK_MODE: multi
+      DOUBLECHECK_DATABASE_URL: "postgres://doublecheck:${DB_PASSWORD:?set DB_PASSWORD}@postgres:5432/doublecheck?sslmode=disable"
+      DOUBLECHECK_MASTER_KEY: "${DOUBLECHECK_MASTER_KEY:?generate one with: doublecheck keygen}"
+      DOUBLECHECK_BASE_DOMAIN: "${DOMAIN:?set DOMAIN}"
+      DOUBLECHECK_PUBLIC_URL: "https://${DOMAIN}"
+      DOUBLECHECK_TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+      DOUBLECHECK_LOG_FORMAT: json
+    deploy:
+      replicas: 2
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: "${DOMAIN}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: doublecheck
+      POSTGRES_USER: doublecheck
+      POSTGRES_PASSWORD: "${DB_PASSWORD}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U doublecheck -d doublecheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  caddy-data:
+  postgres-data:
