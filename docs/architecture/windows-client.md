@@ -68,7 +68,7 @@ Visual Studio 2022 with the *Desktop development with C++* workload:
 git submodule update --init   # Dear ImGui for RegisterUI
 msbuild windows-credential-provider\CredentialProvider.sln /p:Configuration=Release /p:Platform=x64
 msbuild RegisterUI\RegisterUI.sln /p:Configuration=Release /p:Platform=x64
-dotnet tool install --global wix
+dotnet tool install --global wix --version 6.0.2
 wix build installer\Product-configurable.wxs -arch x64 -o DoubleCheck.msi
 ```
 

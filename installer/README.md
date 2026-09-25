@@ -5,7 +5,7 @@ their registry settings.
 
 ```powershell
 # after building both Visual Studio solutions in Release|x64
-dotnet tool install --global wix
+dotnet tool install --global wix --version 6.0.2
 wix build Product-configurable.wxs -arch x64 -o DoubleCheck.msi
 ```
 

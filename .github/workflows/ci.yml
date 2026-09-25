@@ -78,7 +78,7 @@ jobs:
         run: msbuild RegisterUI\RegisterUI.sln /p:Configuration=Release /p:Platform=x64 /m /verbosity:minimal
       - name: Build MSI
         run: |
-          dotnet tool install --global wix
+          dotnet tool install --global wix --version 6.0.2  # WiX 7 requires accepting the OSMF EULA
           cd installer
           wix build Product-configurable.wxs -arch x64 -o DoubleCheck.msi
       - uses: actions/upload-artifact@v4

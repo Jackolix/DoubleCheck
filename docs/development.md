@@ -6,7 +6,7 @@
 |---|---|
 | Server | Go 1.25+ |
 | Web console | Node.js 24+ |
-| Windows client | Visual Studio 2022 (C++ desktop workload), WiX (`dotnet tool install --global wix`) |
+| Windows client | Visual Studio 2022 (C++ desktop workload), WiX 6 (`dotnet tool install --global wix --version 6.0.2`; WiX 7 requires accepting the OSMF EULA) |
 | PostgreSQL tests | Docker (or any PostgreSQL 14+) |
 
 ## Run the server and console
