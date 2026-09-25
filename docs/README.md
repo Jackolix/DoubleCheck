@@ -1,0 +1,36 @@
+# DoubleCheck documentation
+
+## Start here
+
+- [Getting started](getting-started.md): install the server, create the first administrator, protect the first machine.
+
+## Deployment
+
+- [Windows Server](deployment/windows-server.md): the server as a Windows service with SQLite.
+- [Docker](deployment/docker.md): single tenant with SQLite or PostgreSQL.
+- [Cloud (multi-tenant)](deployment/cloud.md): several replicas, PostgreSQL, one tenant per customer.
+- [Windows client](deployment/windows-client.md): the MSI, enrollment tokens, Group Policy, Intune, SCCM.
+
+## Guides
+
+- [Administration](guides/administration.md): users, lockouts, enrollment codes, roles, console sign-in.
+- [Second factors](guides/second-factors.md): authenticator apps, YubiKey OATH and Yubico OTP.
+- [Offline sign-in](guides/offline-sign-in.md): how laptops sign in without the server, and what that trusts.
+- [Directory sync](guides/directory-sync.md): Active Directory and Entra ID.
+
+## Architecture
+
+- [Overview](architecture/overview.md): components and the main flows.
+- [Security model](architecture/security.md): what is protected how, and known limits.
+- [Windows client internals](architecture/windows-client.md): credential provider, RegisterUI, registry.
+- Decisions: [ADR 0001: server architecture](adr/0001-server-architecture.md).
+
+## Reference
+
+- [Configuration](reference/configuration.md): all `DOUBLECHECK_*` settings.
+- [Command line](reference/cli.md): `doublecheck serve`, `service`, `admin`, `tenant`, `keygen`.
+- [API](reference/api.md): the REST API and the client protocol.
+
+## Contributing
+
+- [Development](development.md): build, test and run everything locally.

@@ -1,162 +1,86 @@
-# 2FA Credential Provider
+# DoubleCheck
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
-[![Windows](https://img.shields.io/badge/Platform-Windows%2011-blue.svg)](https://www.microsoft.com/windows)
-[![Go](https://img.shields.io/badge/Go-1.21+-00ADD8.svg)](https://golang.org/)
-[![React](https://img.shields.io/badge/React-18+-61DAFB.svg)](https://reactjs.org/)
+Second-factor sign-in for Windows. After the Windows password, users confirm
+their sign-in with a code from an authenticator app or a YubiKey, at the
+console, over RDP and on laptops that are offline.
 
-Adds two-factor authentication to Windows login screens using TOTP authenticator apps (Google Authenticator, Authy, Microsoft Authenticator, etc.).
+- **Windows client:** a credential provider on the sign-in screen, and
+  RegisterUI, which enrolls users at their first sign-in. Installed with an MSI
+  through Group Policy, Intune or SCCM.
+- **Server:** one binary that serves the API and the web console. It runs as a
+  Windows service, in one Docker container, or as a multi-tenant cloud service.
 
-## Features
+| | Windows Server | Docker | Cloud (multi-tenant) |
+|---|---|---|---|
+| Install | `doublecheck.exe service install` | `docker compose up -d` | N replicas behind a load balancer |
+| Database | SQLite (built in) or PostgreSQL | SQLite volume or PostgreSQL | PostgreSQL |
+| Tenants | one | one | many, at `<tenant>.your-domain` |
 
-- Adds 2FA directly to Windows login screen
-- Works with any TOTP authenticator app
-- Web admin interface for user management
-- User synchronization from Entra ID (Azure AD) or Active Directory
-- Deploy via Group Policy, SCCM, or Intune
-- Offline support with cached codes (72 hours)
-- Works with RDP, console, and local logins
-- Full audit logging of authentication events
+## Quick start (Docker)
 
-## Quick Start
-
-### Server Setup
 ```bash
-git clone https://github.com/your-org/custom-credential-provider.git
-cd custom-credential-provider
-cp .env.example .env
-# Edit .env with your settings
-docker-compose -f docker-compose.self-host.yml up -d
+docker run -d --name doublecheck -p 8080:8080 -v doublecheck-data:/data ghcr.io/jackolix/doublecheck
+docker logs doublecheck   # prints the one-time setup token
 ```
 
-### Windows Installation
-```powershell
-# Build MSI installer
-cd installer
-wix build Product-configurable.wxs -arch x64
+Open `http://localhost:8080`, enter the setup token and create the first
+administrator. Then:
 
-# Install on Windows machines
-msiexec /i Enterprise2FACredentialProvider.msi /quiet ^
-  SERVER_ENDPOINT="https://your-server.com/api/v1"
+1. Under **Enrollment tokens**, create a token.
+2. Install the client on a Windows machine with that token:
+   ```powershell
+   msiexec /i DoubleCheck.msi /qn SERVER_ENDPOINT="https://2fa.example.com/api/v1" ENROLLMENT_TOKEN="dce_..."
+   ```
+3. Sign in to that machine. DoubleCheck asks you to enroll an authenticator
+   app or YubiKey, and asks for a code at every later sign-in.
+
+For Windows Server and the cloud setup, see [Getting started](docs/getting-started.md).
+
+## How a sign-in works
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant CP as Credential provider
+    participant S as DoubleCheck server
+    U->>CP: Password
+    CP->>CP: Windows checks the password
+    CP->>S: What does this user need? (machine credential)
+    S-->>CP: Authenticator app / YubiKey / enroll first
+    U->>CP: 6-digit code (or YubiKey touch)
+    CP->>S: Verify code
+    S-->>CP: Accepted (+ offline secret if allowed)
+    CP->>U: Windows desktop
 ```
 
-### Setup Process
-1. Visit the admin interface at `https://your-server.com`
-2. Add users manually or sync from Entra ID/Active Directory
-3. Users scan QR codes with their authenticator apps
-4. Login with password + 6-digit TOTP code
+When the server cannot be reached, laptops that are allowed offline sign-in
+check the code against a secret sealed by their TPM. See
+[Offline sign-in](docs/guides/offline-sign-in.md).
 
-## How It Works
+## Repository
 
-1. User enters Windows username and password
-2. After password validation, 2FA screen appears
-3. User inputs 6-digit code from authenticator app
-4. System validates code with server
-5. Login completes normally
-
-If the server is down, cached codes work for up to 72 hours.
-
-## Architecture
-
-### Components
-
-| Component | Technology | Purpose |
-|-----------|------------|---------|
-| **Windows Client** | C++ | Credential provider DLL for Windows login |
-| **RegisterUI** | C++ & ImGui | 2FA setup wizard |
-| **Backend API** | Go | REST API for authentication, user management, and directory sync |
-| **Admin Frontend** | React | Web administration interface |
-| **Database** | PostgreSQL | User and audit data storage |
-| **Cache** | Redis | Offline code caching |
-
-### Flow
-```
-Windows Login → Credential Provider → 2FA Prompt → Backend API
-                      ↓
-               RegisterUI Setup → TOTP Setup → Desktop
-```
-
-## Deployment
-
-### Server
-```bash
-docker-compose -f docker-compose.self-host.yml up -d
-```
-
-### Windows Client
-
-| Method | Use Case |
-|--------|----------|
-| **Group Policy** | Domain environments |
-| **SCCM** | Large-scale management |
-| **Intune** | Cloud-managed devices |
-| **Manual** | Testing/small deployments |
-
-```powershell
-msiexec /i 2FACredentialProvider.msi /quiet SERVER_ENDPOINT="https://your-server.com/api/v1"
-```
-
-### Registration
-
-| Mode | Security | Description |
-|------|----------|-------------|
-| **Automatic** | Low | Machines self-register (testing only) |
-| **Deploy Token** | Medium | Single token for bulk deployment |
-| **Manual Token** | High | Individual tokens per machine |
-
-## Security
-
-- All communication uses HTTPS/TLS
-- TOTP secrets encrypted in database
-- Client secrets protected by Windows DPAPI
-- Offline codes are hashed and time-limited
-- Account lockout after failed attempts
-- Complete audit logging of all authentication events
-
-## Repository Structure
-
-```
-custom-credential-provider/
-├── go-backend/                     # Go REST API server
-├── frontend/                       # React admin interface
-├── windows-credential-provider/    # Windows C++ credential provider DLL
-├── RegisterUI/                     # 2FA setup wizard (C++ & ImGui)
-├── installer/                      # WiX MSI installer package
-├── docs/                          # Documentation
-├── config/                        # Configuration files
-├── docker-compose*.yml            # Docker deployment files
-└── README.md                      # This file
-```
+| Path | Contents |
+|---|---|
+| [`server/`](server) | Go server: API, background jobs, embedded web console |
+| [`web/`](web) | Web console (React, Tailwind, shadcn/ui) |
+| [`api/openapi.yaml`](api/openapi.yaml) | The API contract; server and web client are generated from it |
+| [`windows-credential-provider/`](windows-credential-provider) | Credential provider DLL (C++) |
+| [`RegisterUI/`](RegisterUI) | Enrollment app that runs at sign-in (C++, Dear ImGui) |
+| [`installer/`](installer) | WiX MSI for the Windows client |
+| [`deploy/`](deploy) | Docker Compose files for single-tenant and cloud setups |
+| [`docs/`](docs) | Documentation |
 
 ## Documentation
 
-- **[API Documentation](docs/API_DESIGN.md)** - REST API reference
-- **[Implementation Details](docs/IMPLEMENTATION_SUMMARY.md)** - Technical overview
-- **[Registration Flow](docs/CLIENT_REGISTRATION_FLOW.md)** - Machine registration process
-- **[Flow Diagrams](docs/FLOW_DIAGRAMS.md)** - Authentication flow visuals
-- **[MSI Installer](installer/README.md)** - Windows client installation
-- **[RegisterUI](RegisterUI/README.md)** - 2FA setup wizard
+- [Getting started](docs/getting-started.md)
+- Deployment: [Windows Server](docs/deployment/windows-server.md), [Docker](docs/deployment/docker.md),
+  [Cloud (multi-tenant)](docs/deployment/cloud.md), [Windows client](docs/deployment/windows-client.md)
+- Guides: [Administration](docs/guides/administration.md), [Second factors](docs/guides/second-factors.md),
+  [Offline sign-in](docs/guides/offline-sign-in.md), [Directory sync](docs/guides/directory-sync.md)
+- [Architecture](docs/architecture/overview.md), [Security model](docs/architecture/security.md)
+- Reference: [Configuration](docs/reference/configuration.md), [Command line](docs/reference/cli.md), [API](docs/reference/api.md)
+- [Development](docs/development.md)
 
-## Requirements
+## License
 
-- **Server**: Docker & Docker Compose
-- **Database**: PostgreSQL 15+
-- **Client**: Windows 11 with admin rights
-- **Network**: HTTPS connectivity between clients and server
-
-## Getting Started
-
-1. Deploy server with Docker Compose
-2. Build and deploy MSI to Windows machines
-3. Configure users through web admin interface or sync from Entra ID/AD
-4. Test login with password + TOTP code
-
-## Troubleshooting
-
-```bash
-# Check server logs
-docker-compose logs -f app
-
-# Test server connectivity
-curl http://localhost/health
-```
+GPL-3.0. See [LICENSE](LICENSE).

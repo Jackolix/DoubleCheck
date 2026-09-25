@@ -1,0 +1,61 @@
+# API
+
+The complete, authoritative description is [`api/openapi.yaml`](../../api/openapi.yaml).
+The server's handler interfaces and the web console's client are generated
+from it, and every request is validated against it.
+
+Base URL: `https://<server>/api/v1`
+
+## Authentication
+
+| Scheme | Used by | How |
+|---|---|---|
+| `adminSession` | Tenant administrators (console) | Cookie `dc_session`; write requests also send `X-Requested-With: doublecheck` |
+| `platformSession` | Platform administrators (multi mode) | Same cookie |
+| `machineToken` | Windows client | `Authorization: Bearer dcm_<machine id>_<secret>` |
+
+## Errors
+
+Console and platform endpoints use HTTP status codes with a JSON body:
+
+```json
+{ "error": { "code": "not_found", "message": "user not found" } }
+```
+
+Client endpoints answer business outcomes with HTTP 200 and
+`"success": false` plus an `error` code (for example `INVALID_CODE`,
+`ACCOUNT_LOCKED`, `ENROLLMENT_CODE_REQUIRED`), because the client reads the
+body regardless of status. Authentication failures are HTTP 401.
+
+## Client protocol
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /client/register` | Register the machine with an enrollment token; returns `client_secret` once |
+| `POST /client/heartbeat` | Report host name, version, TPM; returns the current policy |
+| `POST /client/config` | The current policy |
+| `POST /client/users/status` | What the sign-in screen should ask this user for |
+| `POST /client/auth/verify` | Check a code; optionally returns the offline secret |
+| `POST /client/enroll/otp` | Start enrolling an authenticator app or YubiKey OATH credential |
+| `POST /client/enroll/yubikey-otp` | Start enrolling a YubiKey in Yubico OTP mode |
+| `POST /client/enroll/verify` | Activate the pending factor with a first code |
+| `POST /client/logs` | Upload client log lines |
+
+## Console endpoints
+
+Grouped by tag in the OpenAPI file: `auth`, `users`, `machines`, `enrollment`,
+`audit`, `settings`, `directory`, `admins`, `platform`, `system`.
+
+Browse them with any OpenAPI viewer, for example:
+
+```bash
+npx @redocly/cli preview-docs api/openapi.yaml
+```
+
+## Other endpoints
+
+| Path | Purpose |
+|---|---|
+| `GET /healthz` | Liveness |
+| `GET /readyz` | Readiness (database reachable) |
+| `GET /tls-allowed?domain=` | For on-demand TLS in reverse proxies: 200 for the base domain and tenant hosts |
