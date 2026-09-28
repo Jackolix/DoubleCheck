@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/subtle"
+	"fmt"
 	"strings"
 	"time"
 
@@ -62,10 +63,22 @@ func (a *App) DeleteMachine(ctx context.Context, actor Actor, id string) error {
 	if err != nil {
 		return notFound(err, "machine")
 	}
+	locals, err := a.Store.CountLocalUsers(ctx, actor.TenantID, id)
+	if err != nil {
+		return err
+	}
+	// Deleting the machine also deletes its local accounts (ON DELETE CASCADE).
 	if err := a.Store.DeleteMachine(ctx, actor.TenantID, id); err != nil {
 		return notFound(err, "machine")
 	}
-	a.audit(ctx, actor, Event{Type: "machine.deleted", Outcome: OutcomeInfo, Message: "Removed machine " + m.Hostname,
+	msg := "Removed machine " + m.Hostname
+	switch {
+	case locals == 1:
+		msg += " and its local account"
+	case locals > 1:
+		msg += fmt.Sprintf(" and its %d local accounts", locals)
+	}
+	a.audit(ctx, actor, Event{Type: "machine.deleted", Outcome: OutcomeInfo, Message: msg,
 		MachineID: m.ID, MachineName: m.Hostname})
 	return nil
 }

@@ -179,7 +179,7 @@ export function MachineDetailPage() {
                 if (
                   await ask({
                     title: `Remove ${m.hostname}?`,
-                    body: "Its credential stops working at once. Users cannot sign in there with a second factor until the client registers again with an enrollment token.",
+                    body: "Its credential stops working at once. Users cannot sign in there with a second factor until the client registers again with an enrollment token. The machine's local accounts and their second factors are removed too.",
                     action: "Remove machine",
                     destructive: true,
                   })

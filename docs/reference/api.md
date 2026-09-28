@@ -24,7 +24,7 @@ Console and platform endpoints use HTTP status codes with a JSON body:
 
 Client endpoints answer business outcomes with HTTP 200 and
 `"success": false` plus an `error` code (for example `INVALID_CODE`,
-`ACCOUNT_LOCKED`, `ENROLLMENT_CODE_REQUIRED`), because the client reads the
+`ACCOUNT_LOCKED`, `ENROLLMENT_CODE_REQUIRED`, `ACCOUNT_AMBIGUOUS`), because the client reads the
 body regardless of status. Authentication failures are HTTP 401.
 
 ## Client protocol
@@ -40,6 +40,10 @@ body regardless of status. Authentication failures are HTTP 401.
 | `POST /client/enroll/yubikey-otp` | Start enrolling a YubiKey in Yubico OTP mode |
 | `POST /client/enroll/verify` | Activate the pending factor with a first code |
 | `POST /client/logs` | Upload client log lines |
+
+Requests about a user carry the Windows account: `username`, `domain`,
+`account_type` (`domain`, `entra` or `local`) and `sid`. The server finds the
+user by SID; see [ADR 0002](../adr/0002-account-identity-and-policy-scope.md).
 
 ## Console endpoints
 

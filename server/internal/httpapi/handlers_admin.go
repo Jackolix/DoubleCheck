@@ -66,7 +66,8 @@ func (h *Handler) GetUser(ctx context.Context, req api.GetUserRequestObject) (ap
 		return nil, err
 	}
 	u := toUser(d.User)
-	out := api.UserDetail{Id: u.Id, Username: u.Username, Domain: u.Domain, DisplayName: u.DisplayName, Email: u.Email,
+	out := api.UserDetail{Id: u.Id, Username: u.Username, Domain: u.Domain, AccountType: u.AccountType,
+		MachineId: u.MachineId, Sid: u.Sid, EntraSid: u.EntraSid, DisplayName: u.DisplayName, Email: u.Email,
 		Source: u.Source, Enabled: u.Enabled, MfaExempt: u.MfaExempt, Enrolled: u.Enrolled, MethodCount: u.MethodCount,
 		FailedAttempts: u.FailedAttempts, LockedUntil: u.LockedUntil, LastLoginAt: u.LastLoginAt, CreatedAt: u.CreatedAt,
 		UpdatedAt: u.UpdatedAt, Methods: []api.Method{}, OfflineGrants: []api.OfflineGrant{}}

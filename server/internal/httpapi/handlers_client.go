@@ -38,6 +38,15 @@ func (h *Handler) ClientRegister(ctx context.Context, req api.ClientRegisterRequ
 		ClientSecret: &reg.Credential, ServerConfig: &cfg}, nil
 }
 
+// account reads the Windows account fields of a client request.
+func account(username string, domain *string, typ *api.AccountType, sid *string) app.Account {
+	acc := app.Account{Username: username, Domain: deref(domain), SID: deref(sid)}
+	if typ != nil {
+		acc.Type = string(*typ)
+	}
+	return acc
+}
+
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if v != "" {
@@ -63,7 +72,11 @@ func (h *Handler) ClientConfig(ctx context.Context, _ api.ClientConfigRequestObj
 }
 
 func (h *Handler) ClientUserStatus(ctx context.Context, req api.ClientUserStatusRequestObject) (api.ClientUserStatusResponseObject, error) {
-	st, err := h.app.UserStatus(ctx, machineFrom(ctx), req.Body.Username, deref(req.Body.Domain))
+	b := req.Body
+	st, err := h.app.UserStatus(ctx, machineFrom(ctx), account(b.Username, b.Domain, b.AccountType, b.Sid))
+	if code, msg, ok := clientFailure(err); ok {
+		return api.ClientUserStatus200JSONResponse{Success: false, Error: &code, Message: &msg}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +114,7 @@ func (h *Handler) ClientUserStatus(ctx context.Context, req api.ClientUserStatus
 
 func (h *Handler) ClientVerify(ctx context.Context, req api.ClientVerifyRequestObject) (api.ClientVerifyResponseObject, error) {
 	b := req.Body
-	res, err := h.app.Verify(ctx, machineFrom(ctx), app.VerifyInput{Username: b.Username, Domain: deref(b.Domain),
+	res, err := h.app.Verify(ctx, machineFrom(ctx), app.VerifyInput{Account: account(b.Username, b.Domain, b.AccountType, b.Sid),
 		Code: b.OtpCode, MethodID: deref(b.MethodId), MethodType: deref(b.MethodType), SessionID: deref(b.SessionId),
 		RequestOfflineSecret: deref(b.RequestOfflineSecret), TPMAvailable: deref(b.TpmAvailable)}, info(ctx).IP)
 	if err != nil {
@@ -131,7 +144,7 @@ func (h *Handler) ClientVerify(ctx context.Context, req api.ClientVerifyRequestO
 
 func (h *Handler) ClientEnrollOtp(ctx context.Context, req api.ClientEnrollOtpRequestObject) (api.ClientEnrollOtpResponseObject, error) {
 	b := req.Body
-	in := app.EnrollInput{Username: b.Username, Domain: deref(b.Domain), DeviceName: b.DeviceName,
+	in := app.EnrollInput{Account: account(b.Username, b.Domain, b.AccountType, b.Sid), DeviceName: b.DeviceName,
 		MethodType: deref(b.MethodType), EnrollmentCode: deref(b.EnrollmentCode)}
 	if b.TouchPolicy != nil {
 		in.TouchPolicy = strings.ToUpper(string(*b.TouchPolicy))
@@ -154,7 +167,7 @@ func (h *Handler) ClientEnrollOtp(ctx context.Context, req api.ClientEnrollOtpRe
 
 func (h *Handler) ClientEnrollYubikeyOtp(ctx context.Context, req api.ClientEnrollYubikeyOtpRequestObject) (api.ClientEnrollYubikeyOtpResponseObject, error) {
 	b := req.Body
-	p, err := h.app.EnrollYubico(ctx, machineFrom(ctx), app.EnrollInput{Username: b.Username, Domain: deref(b.Domain),
+	p, err := h.app.EnrollYubico(ctx, machineFrom(ctx), app.EnrollInput{Account: account(b.Username, b.Domain, b.AccountType, b.Sid),
 		DeviceName: b.DeviceName, Slot: deref(b.Slot), EnrollmentCode: deref(b.EnrollmentCode)}, info(ctx).IP)
 	if code, msg, ok := clientFailure(err); ok {
 		return api.ClientEnrollYubikeyOtp200JSONResponse{Success: false, Error: &code, Message: &msg}, nil
@@ -168,7 +181,8 @@ func (h *Handler) ClientEnrollYubikeyOtp(ctx context.Context, req api.ClientEnro
 
 func (h *Handler) ClientEnrollVerify(ctx context.Context, req api.ClientEnrollVerifyRequestObject) (api.ClientEnrollVerifyResponseObject, error) {
 	b := req.Body
-	err := h.app.EnrollVerify(ctx, machineFrom(ctx), b.Username, deref(b.Domain), b.MethodId, b.OtpCode, info(ctx).IP)
+	err := h.app.EnrollVerify(ctx, machineFrom(ctx), account(b.Username, b.Domain, b.AccountType, b.Sid), b.MethodId,
+		b.OtpCode, info(ctx).IP)
 	if code, msg, ok := clientFailure(err); ok {
 		return api.ClientEnrollVerify200JSONResponse{Success: false, Error: &code, Message: &msg}, nil
 	}

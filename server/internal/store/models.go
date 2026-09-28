@@ -1,6 +1,9 @@
 package store
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Tenant kinds.
 const (
@@ -74,13 +77,24 @@ const (
 	SourceEntra       = "entra"
 )
 
+// Account types: how Windows identifies the account.
+const (
+	AccountDomain = "domain" // Active Directory; one user on every machine
+	AccountEntra  = "entra"  // Microsoft Entra ID; one user on every machine
+	AccountLocal  = "local"  // exists on one machine only; one user per machine
+)
+
 type User struct {
 	ID                      string     `db:"id"`
 	TenantID                string     `db:"tenant_id"`
 	Username                string     `db:"username"`
-	Domain                  string     `db:"domain"`
+	Domain                  string     `db:"domain"` // for local accounts: the machine's name
 	UsernameNorm            string     `db:"username_norm"`
 	DomainNorm              string     `db:"domain_norm"`
+	AccountType             string     `db:"account_type"`
+	MachineID               *string    `db:"machine_id"` // local accounts only
+	SID                     string     `db:"sid"`        // Windows SID of the account; "" until known
+	EntraSID                string     `db:"entra_sid"`  // SID of the Entra ID account (S-1-12-1-...); "" until known
 	DisplayName             string     `db:"display_name"`
 	Email                   string     `db:"email"`
 	Source                  string     `db:"source"`
@@ -103,12 +117,23 @@ type UserWithCounts struct {
 	MethodCount   int `db:"method_count"`
 }
 
-// Key returns DOMAIN\username (or just username for local accounts).
+// Key returns DOMAIN\username (MACHINE\username for local accounts).
 func (u *User) Key() string {
 	if u.Domain == "" {
 		return u.Username
 	}
 	return u.Domain + `\` + u.Username
+}
+
+// IsEntraSID reports whether sid belongs to an Entra ID account.
+func IsEntraSID(sid string) bool { return strings.HasPrefix(strings.ToUpper(sid), "S-1-12-1-") }
+
+// SIDLike returns the user's SID of the same kind as sid (Entra ID or Windows).
+func (u *User) SIDLike(sid string) string {
+	if IsEntraSID(sid) {
+		return u.EntraSID
+	}
+	return u.SID
 }
 
 // IsLocked reports whether the user is locked out at time now.

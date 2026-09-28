@@ -16,10 +16,17 @@ const (
 	EnforceDisabled     = "disabled"
 )
 
+// Policies for local Windows accounts.
+const (
+	LocalIncluded     = "included"      // same rules as domain and Entra ID accounts
+	LocalPasswordOnly = "password_only" // never asked for a second factor
+)
+
 // Settings is a tenant's policy. It is stored as JSON in tenants.settings;
 // missing fields take their defaults, so new settings need no migration.
 type Settings struct {
 	Enforcement            string          `json:"enforcement"`
+	LocalAccounts          string          `json:"local_accounts"`
 	SelfEnrollment         bool            `json:"self_enrollment"`
 	AutoCreateUsers        bool            `json:"auto_create_users"`
 	AllowedMethods         []string        `json:"allowed_methods"`
@@ -43,6 +50,7 @@ var AllMethodTypes = []string{store.MethodTOTP, store.MethodYubiKeyTOTP, store.M
 func DefaultSettings() Settings {
 	return Settings{
 		Enforcement:            EnforceAllUsers,
+		LocalAccounts:          LocalIncluded,
 		SelfEnrollment:         true,
 		AutoCreateUsers:        true,
 		AllowedMethods:         slices.Clone(AllMethodTypes),
@@ -71,6 +79,11 @@ func (s *Settings) Validate(mode config.Mode) error {
 	case EnforceAllUsers, EnforceEnrolledOnly, EnforceDisabled:
 	default:
 		return Invalid("unknown enforcement mode %q", s.Enforcement)
+	}
+	switch s.LocalAccounts {
+	case LocalIncluded, LocalPasswordOnly:
+	default:
+		return Invalid("unknown local account policy %q", s.LocalAccounts)
 	}
 	if len(s.AllowedMethods) == 0 {
 		return Invalid("allow at least one method type")

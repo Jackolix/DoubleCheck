@@ -31,7 +31,8 @@ your domain controllers).
   normal domain user is enough.
 - Results are paged, so domains with more than 1,000 users sync completely.
 - Accounts disabled in AD (`userAccountControl` bit 2) are disabled in DoubleCheck.
-- Users are matched by `objectGUID`, so renames are followed.
+- Users are matched by `objectGUID`, so renames are followed. The account's
+  SID (`objectSid`) is stored too; see [Existing users](#existing-users).
 
 ## Entra ID
 
@@ -55,6 +56,13 @@ How Entra users map to Windows accounts:
 Set **Windows domain** to force one domain for everyone, for example when your
 machines sign in with a different NetBIOS name.
 
+Sync also stores both SIDs an Entra user can sign in with: the on-premises SID
+(`onPremisesSecurityIdentifier`) for hybrid-joined and domain-joined machines,
+and the Entra ID SID (`S-1-12-1-…`, derived from the object ID) for
+Entra-joined machines. So a hybrid user is one DoubleCheck user whichever kind
+of machine they sign in on, even though Windows shows `CORP\jdoe` on one and
+`AzureAD\jdoe@contoso.com` on the other.
+
 ## Schedule
 
 With **Sync automatically** on, the sync runs every *N* minutes (at least 15)
@@ -63,8 +71,15 @@ with several replicas, each tenant's sync still runs only once at a time.
 
 ## Existing users
 
-If a user with the same `DOMAIN\username` already exists (added by hand or at
-first sign-in), sync takes it over and keeps its second factors.
+Sync finds existing users by the directory's object ID, then by SID, then by
+`DOMAIN\username`. It takes a user over (keeping its second factors) when:
+
+- it has the same SID (it signed in before, possibly under an older name), or
+- it has the same name and no SID yet (added by hand).
+
+A user with the same name but a **different** SID belongs to another account,
+for example a former employee whose name was given to someone new. Sync leaves
+it alone and creates a new user; the old one keeps its name until you delete it.
 
 ## Troubleshooting
 

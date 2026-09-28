@@ -36,19 +36,17 @@ void UIManager::SetD3DDevice(ID3D11Device* device, ID3D11DeviceContext* context)
 }
 
 bool UIManager::Initialize() {
-    FileLogger::GetInstance().LogInfo("UIManager initializing for user: " + GetCurrentUsername(), "UIManager");
-
     // Initialize current user information
-    m_appState.username = GetCurrentUsername();
-    m_appState.domain = GetCurrentDomain();
+    m_appState.account = CurrentAccount();
+    FileLogger::GetInstance().LogInfo("UIManager initializing for user: " + m_appState.account.Display() +
+        " (" + m_appState.account.type + ")", "UIManager");
 
     // Initialize network service and check user status
     NetworkService& networkService = NetworkService::GetInstance();
     if (networkService.Initialize()) {
         UserStatusRequest request;
         request.machine_guid = networkService.GetMachineGuid();
-        request.username = m_appState.username;
-        request.domain = m_appState.domain;
+        request.account = m_appState.account;
 
         UserStatusResponse response;
         if (networkService.CheckUserStatus(request, response)) {
@@ -313,9 +311,9 @@ void UIManager::RenderWelcomeScreen()
     if (m_fontMedium) ImGui::PushFont(m_fontMedium);
     ImGui::Text("Current User:");
     if (m_fontMedium) ImGui::PopFont();
-    ImGui::BulletText("Username: %s", m_appState.username.c_str());
-    if (!m_appState.domain.empty()) {
-        ImGui::BulletText("Domain: %s", m_appState.domain.c_str());
+    ImGui::BulletText("Username: %s", m_appState.account.username.c_str());
+    if (!m_appState.account.domain.empty()) {
+        ImGui::BulletText("Domain: %s", m_appState.account.domain.c_str());
     }
 
     ImGui::Spacing();
@@ -646,8 +644,7 @@ void UIManager::RenderTOTPSetupScreen()
 
         // Call real backend to generate TOTP registration
         TOTPRegistrationRequest request;
-        request.username = m_appState.username;
-        request.domain = m_appState.domain;
+        request.account = m_appState.account;
         request.device_name = "RegisterUI App";
 
         TOTPRegistrationResponse response;
@@ -714,9 +711,9 @@ void UIManager::RenderTOTPSetupScreen()
         ImGui::Text("Manual Setup Information:");
         ImGui::Spacing();
         ImGui::Text("Account: %s%s%s",
-                   m_appState.username.c_str(),
-                   m_appState.domain.empty() ? "" : "@",
-                   m_appState.domain.c_str());
+                   m_appState.account.username.c_str(),
+                   m_appState.account.domain.empty() ? "" : "@",
+                   m_appState.account.domain.c_str());
         ImGui::Text("Service: Two-Factor Authentication");
         ImGui::Spacing();
         ImGui::Text("Secret Key:");
@@ -746,8 +743,7 @@ void UIManager::RenderTOTPSetupScreen()
             if (strlen(verificationCode) == 6) {
                 // Call real backend to verify TOTP code
                 TOTPVerificationRequest request;
-                request.username = m_appState.username;
-                request.domain = m_appState.domain;
+                request.account = m_appState.account;
                 request.otp_code = std::string(verificationCode);
                 request.setup_token = m_appState.setupToken;
                 request.method_id = m_appState.methodId;
@@ -1051,8 +1047,7 @@ void UIManager::RenderYubiKeySetupScreen()
 
                 // Step 1: Call backend to get the secret
                 YubiKeyOATHRegistrationRequest request;
-                request.username = m_appState.username;
-                request.domain = m_appState.domain;
+                request.account = m_appState.account;
                 request.device_name = m_appState.deviceName.empty() ? "YubiKey" : m_appState.deviceName;
                 request.slot = 1; // Always use slot 1
                 request.oath_type = "totp"; // Always use TOTP (time-based)
@@ -1101,7 +1096,7 @@ void UIManager::RenderYubiKeySetupScreen()
 
                             // Build credential (always TOTP)
                             YubiKeyOATH::OATHCredential credential;
-                            credential.name = m_appState.username + (m_appState.domain.empty() ? "" : "@" + m_appState.domain);
+                            credential.name = m_appState.account.OathCredentialName();
                             credential.secret = secretBytes;
                             credential.type = YubiKeyOATH::OATH_TYPE_TOTP;
                             credential.algorithm = YubiKeyOATH::OATH_ALG_SHA1;
@@ -1192,7 +1187,7 @@ void UIManager::RenderYubiKeySetupScreen()
 
                 // Keep trying to generate code until successful (handles touch requirement)
                 if (verificationStarted && yubikeyInitialized && !codeGenerated) {
-                    std::string credentialName = m_appState.username + (m_appState.domain.empty() ? "" : "@" + m_appState.domain);
+                    std::string credentialName = m_appState.account.OathCredentialName();
 
                     // For touch-required credentials, wait a moment before first attempt
                     // This allows UI to render the touch prompt BEFORE YubiKey starts blinking
@@ -1335,8 +1330,7 @@ void UIManager::RenderYubiKeySetupScreen()
                 if (strlen(testCode) > 0) {
                     // Call real backend to verify YubiKey OATH
                     TOTPVerificationRequest request;
-                    request.username = m_appState.username;
-                    request.domain = m_appState.domain;
+                    request.account = m_appState.account;
                     request.otp_code = testCode;
                     request.setup_token = m_appState.setupToken;
                     request.method_id = m_appState.methodId;
@@ -1436,9 +1430,9 @@ void UIManager::RenderSetupCompleteScreen()
     ImGui::Spacing();
     ImGui::Text("Setup Summary:");
     ImGui::BulletText("Account: %s%s%s",
-                     m_appState.username.c_str(),
-                     m_appState.domain.empty() ? "" : "@",
-                     m_appState.domain.c_str());
+                     m_appState.account.username.c_str(),
+                     m_appState.account.domain.empty() ? "" : "@",
+                     m_appState.account.domain.c_str());
     ImGui::BulletText("2FA Method: %s", m_appState.selectedMethod.c_str());
 
     if (m_appState.selectedMethod == "YubiKey") {
@@ -1490,16 +1484,6 @@ std::string UIManager::CreateQRCodeData(const std::string& secret, const std::st
     std::string uri = "otpauth://totp/" + account + "?secret=" + secret + "&issuer=" + issuer;
 
     return uri;
-}
-
-std::string UIManager::GetCurrentUsername()
-{
-    char buffer[UNLEN + 1];
-    DWORD size = sizeof(buffer);
-    if (GetUserNameA(buffer, &size)) {
-        return std::string(buffer);
-    }
-    return "Unknown User";
 }
 
 // Load QR Code PNG from base64 data into DirectX11 texture
@@ -1672,19 +1656,4 @@ bool UIManager::LoadQRCodeTexture(const std::string& base64PngData) {
     FileLogger::GetInstance().LogInfo("QR code texture loaded successfully: " +
         std::to_string(width) + "x" + std::to_string(height), "UIManager");
     return true;
-}
-
-std::string UIManager::GetCurrentDomain()
-{
-    // Try to get domain information
-    char computerName[MAX_COMPUTERNAME_LENGTH + 1];
-    DWORD computerNameSize = sizeof(computerName);
-
-    if (GetComputerNameA(computerName, &computerNameSize)) {
-        // For simplicity, we'll check if this is a domain-joined machine
-        // In a real implementation, you'd use NetWkstaGetInfo or similar
-        // For now, return empty string for local accounts
-        return "";
-    }
-    return "";
 }

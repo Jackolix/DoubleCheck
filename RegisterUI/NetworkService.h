@@ -7,13 +7,14 @@
 #include <memory>
 #include <vector>
 
+#include "CurrentAccount.h"
+
 #pragma comment(lib, "winhttp.lib")
 
 // Authentication request structure
 struct AuthRequest {
     std::string machine_guid;
-    std::string username;
-    std::string domain;
+    AccountRef account;
     std::string otp_code;
     std::string method_type;
     std::string session_id;
@@ -30,8 +31,7 @@ struct AuthResponse {
 
 // TOTP Registration request
 struct TOTPRegistrationRequest {
-    std::string username;
-    std::string domain;
+    AccountRef account;
     std::string device_name;
 };
 
@@ -48,8 +48,7 @@ struct TOTPRegistrationResponse {
 
 // TOTP Verification request
 struct TOTPVerificationRequest {
-    std::string username;
-    std::string domain;
+    AccountRef account;
     std::string otp_code;
     std::string setup_token;
     std::string method_id;
@@ -57,8 +56,7 @@ struct TOTPVerificationRequest {
 
 // YubiKey OATH Registration request
 struct YubiKeyOATHRegistrationRequest {
-    std::string username;
-    std::string domain;
+    AccountRef account;
     std::string device_name;
     int slot = 1;
     std::string oath_type = "hotp";
@@ -67,8 +65,7 @@ struct YubiKeyOATHRegistrationRequest {
 
 // YubiKey OTP registration request (different from OATH)
 struct YubiKeyOTPSetupRequest {
-    std::string username;
-    std::string domain;
+    AccountRef account;
     std::string device_name;
     int slot = 1;
     std::string method_type = "otp";
@@ -91,8 +88,7 @@ struct YubiKeyOTPSetupResponse {
 // User status request
 struct UserStatusRequest {
     std::string machine_guid;
-    std::string username;
-    std::string domain;
+    AccountRef account;
 };
 
 // User status response
@@ -161,6 +157,7 @@ private:
 
     std::string UrlEncode(const std::string& value);
     std::string EscapeJsonString(const std::string& str);
+    std::string AccountJson(const AccountRef& account);
     void LogNetworkRequest(const std::string& method, const std::string& path, const std::string& status);
 
     // Member variables

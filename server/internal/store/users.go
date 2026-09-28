@@ -11,13 +11,16 @@ func NormalizeName(s string) string { return strings.ToLower(strings.TrimSpace(s
 
 func (q *Q) CreateUser(ctx context.Context, u *User) error {
 	u.UsernameNorm, u.DomainNorm = NormalizeName(u.Username), NormalizeName(u.Domain)
-	_, err := q.exec(ctx, `INSERT INTO users (id, tenant_id, username, domain, username_norm, domain_norm, display_name,
-			email, source, external_id, enabled, mfa_exempt, failed_attempts, locked_until, enrollment_code_hash,
-			enrollment_code_expires_at, last_login_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, u.TenantID, u.Username, u.Domain, u.UsernameNorm, u.DomainNorm, u.DisplayName, u.Email, u.Source,
-		u.ExternalID, u.Enabled, u.MFAExempt, u.FailedAttempts, u.LockedUntil, u.EnrollmentCodeHash,
-		u.EnrollmentCodeExpiresAt, u.LastLoginAt, u.CreatedAt, u.UpdatedAt)
+	if u.AccountType == "" {
+		u.AccountType = AccountDomain
+	}
+	_, err := q.exec(ctx, `INSERT INTO users (id, tenant_id, username, domain, username_norm, domain_norm, account_type,
+			machine_id, sid, entra_sid, display_name, email, source, external_id, enabled, mfa_exempt, failed_attempts,
+			locked_until, enrollment_code_hash, enrollment_code_expires_at, last_login_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.TenantID, u.Username, u.Domain, u.UsernameNorm, u.DomainNorm, u.AccountType, u.MachineID, u.SID,
+		u.EntraSID, u.DisplayName, u.Email, u.Source, u.ExternalID, u.Enabled, u.MFAExempt, u.FailedAttempts, u.LockedUntil,
+		u.EnrollmentCodeHash, u.EnrollmentCodeExpiresAt, u.LastLoginAt, u.CreatedAt, u.UpdatedAt)
 	return err
 }
 
@@ -26,12 +29,44 @@ func (q *Q) GetUser(ctx context.Context, tenantID, id string) (*User, error) {
 	return &u, q.get(ctx, &u, `SELECT * FROM users WHERE tenant_id = ? AND id = ?`, tenantID, id)
 }
 
-// FindUser looks a Windows account up case-insensitively. An empty domain
-// matches local accounts only.
-func (q *Q) FindUser(ctx context.Context, tenantID, username, domain string) (*User, error) {
-	var u User
-	return &u, q.get(ctx, &u, `SELECT * FROM users WHERE tenant_id = ? AND username_norm = ? AND domain_norm = ?`,
+// FindUsersByName returns the domain and Entra ID users with this name,
+// compared case-insensitively, oldest first. Several users can share a name
+// when they belong to different accounts (different SIDs). Never returns local
+// accounts; see FindLocalUser.
+func (q *Q) FindUsersByName(ctx context.Context, tenantID, username, domain string) ([]User, error) {
+	var us []User
+	err := q.sel(ctx, &us, `SELECT * FROM users
+		WHERE tenant_id = ? AND username_norm = ? AND domain_norm = ? AND machine_id IS NULL ORDER BY created_at, id`,
 		tenantID, NormalizeName(username), NormalizeName(domain))
+	return us, err
+}
+
+// FindUserBySID returns the domain or Entra ID user with this SID (a Windows
+// SID, or the SID of an Entra ID account).
+func (q *Q) FindUserBySID(ctx context.Context, tenantID, sid string) (*User, error) {
+	var u User
+	if IsEntraSID(sid) {
+		return &u, q.get(ctx, &u, `SELECT * FROM users WHERE tenant_id = ? AND entra_sid = ?`, tenantID, sid)
+	}
+	return &u, q.get(ctx, &u, `SELECT * FROM users WHERE tenant_id = ? AND sid = ? AND machine_id IS NULL`, tenantID, sid)
+}
+
+// BindSID records the SID of a user that has none of that kind yet. It
+// reports false when the user already has one (another sign-in was faster).
+func (q *Q) BindSID(ctx context.Context, tenantID, id, sid string, now time.Time) (bool, error) {
+	query := `UPDATE users SET sid = ?, updated_at = ? WHERE tenant_id = ? AND id = ? AND sid = '' AND machine_id IS NULL`
+	if IsEntraSID(sid) {
+		query = `UPDATE users SET entra_sid = ?, updated_at = ? WHERE tenant_id = ? AND id = ? AND entra_sid = '' AND machine_id IS NULL`
+	}
+	n, err := q.exec(ctx, query, sid, now, tenantID, id)
+	return n == 1, err
+}
+
+// FindLocalUser looks a local account of a machine up by its SID.
+func (q *Q) FindLocalUser(ctx context.Context, tenantID, machineID, sid string) (*User, error) {
+	var u User
+	return &u, q.get(ctx, &u, `SELECT * FROM users WHERE tenant_id = ? AND machine_id = ? AND sid = ?`,
+		tenantID, machineID, sid)
 }
 
 func (q *Q) FindUserByExternalID(ctx context.Context, tenantID, source, externalID string) (*User, error) {
@@ -103,11 +138,12 @@ func (q *Q) ListUsersBySource(ctx context.Context, tenantID, source string) ([]U
 func (q *Q) UpdateUser(ctx context.Context, u *User) error {
 	u.UsernameNorm, u.DomainNorm = NormalizeName(u.Username), NormalizeName(u.Domain)
 	return q.execOne(ctx, `UPDATE users SET username = ?, domain = ?, username_norm = ?, domain_norm = ?,
-			display_name = ?, email = ?, source = ?, external_id = ?, enabled = ?, mfa_exempt = ?,
+			account_type = ?, sid = ?, entra_sid = ?, display_name = ?, email = ?, source = ?, external_id = ?, enabled = ?, mfa_exempt = ?,
 			failed_attempts = ?, locked_until = ?, enrollment_code_hash = ?, enrollment_code_expires_at = ?,
 			last_login_at = ?, updated_at = ?
 		WHERE tenant_id = ? AND id = ?`,
-		u.Username, u.Domain, u.UsernameNorm, u.DomainNorm, u.DisplayName, u.Email, u.Source, u.ExternalID,
+		u.Username, u.Domain, u.UsernameNorm, u.DomainNorm, u.AccountType, u.SID, u.EntraSID, u.DisplayName, u.Email,
+		u.Source, u.ExternalID,
 		u.Enabled, u.MFAExempt, u.FailedAttempts, u.LockedUntil, u.EnrollmentCodeHash, u.EnrollmentCodeExpiresAt,
 		u.LastLoginAt, u.UpdatedAt, u.TenantID, u.ID)
 }
@@ -139,6 +175,13 @@ func (q *Q) RecordSuccessfulLogin(ctx context.Context, tenantID, id string, now 
 	_, err := q.exec(ctx, `UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login_at = ?, updated_at = ?
 		WHERE tenant_id = ? AND id = ?`, now, now, tenantID, id)
 	return err
+}
+
+// CountLocalUsers counts the local accounts of a machine (deleted with it).
+func (q *Q) CountLocalUsers(ctx context.Context, tenantID, machineID string) (int, error) {
+	var n int
+	err := q.get(ctx, &n, `SELECT COUNT(*) FROM users WHERE tenant_id = ? AND machine_id = ?`, tenantID, machineID)
+	return n, err
 }
 
 func (q *Q) DeleteUser(ctx context.Context, tenantID, id string) error {

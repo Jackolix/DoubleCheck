@@ -33,6 +33,12 @@ func (a *App) CreateUser(ctx context.Context, actor Actor, in UserInput) (*store
 	u := &store.User{ID: newID(), TenantID: actor.TenantID, Username: in.Username, Domain: strings.ToUpper(in.Domain),
 		DisplayName: strings.TrimSpace(in.DisplayName), Email: strings.TrimSpace(in.Email), Source: store.SourceManual,
 		Enabled: true, MFAExempt: in.MFAExempt, CreatedAt: now, UpdatedAt: now}
+	// The database keeps names unique only among users without a SID.
+	if same, err := a.Store.FindUsersByName(ctx, actor.TenantID, u.Username, u.Domain); err != nil {
+		return nil, err
+	} else if len(same) > 0 {
+		return nil, Conflict("user %s already exists", u.Key())
+	}
 	if err := a.Store.CreateUser(ctx, u); err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			return nil, Conflict("user %s already exists", u.Key())
