@@ -66,6 +66,7 @@ private:
     void _ReleaseEnumeratedCredentials();
     void _CreateEnumeratedCredentials();
     HRESULT _EnumerateCredentials();
+    HRESULT _EnumerateUserCredentials();
     bool _CheckServerConnectivity();
     std::wstring _GetWindowsVersion();
     std::wstring _GetHostname();
@@ -77,4 +78,10 @@ private:
     CREDENTIAL_PROVIDER_USAGE_SCENARIO      _cpus;
     ICredentialProviderUserArray* _pCredProviderUserArray;
     bool                                    _fServerConnected;       // Server connectivity status
+
+    // Credential from a Remote Desktop client (SetSerialization)
+    RemoteLogon                             _remoteLogon;
+    bool                                    _fHasRemoteLogon;
+    bool                                    _fAutoLogonRemote;       // sign in with it once, without a click
+    DWORD                                   _dwRemoteCredential;     // its index in _credentials
 };

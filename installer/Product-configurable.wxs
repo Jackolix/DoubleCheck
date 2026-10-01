@@ -4,9 +4,12 @@
 
   msiexec /i DoubleCheck.msi /qn SERVER_ENDPOINT="https://2fa.example.com/api/v1" ENROLLMENT_TOKEN="dce_..."
 
-  SERVER_ENDPOINT   DoubleCheck server API, ending in /api/v1
-  ENROLLMENT_TOKEN  registers the machine on first start (created in the console under Enrollment tokens);
-                    removed from the registry after registration
+  SERVER_ENDPOINT        DoubleCheck server API, ending in /api/v1
+  ENROLLMENT_TOKEN       registers the machine on first start (created in the console under Enrollment tokens);
+                         removed from the registry after registration
+  HIDE_OTHER_PROVIDERS   1 (default): at sign-in and unlock only DoubleCheck, smart cards and FIDO2 keys are
+                         offered; 0 leaves the Windows password tile under "Sign-in options" (bypasses DoubleCheck)
+  SAFE_MODE_BREAK_GLASS  1 (default): all sign-in options in Safe Mode; 0 protects Safe Mode too
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="DoubleCheck"
@@ -26,6 +29,8 @@
     <Property Id="ENROLLMENT_TOKEN" Secure="yes" Hidden="yes" />
     <Property Id="TWOFA_ENABLED" Value="1" Secure="yes" />
     <Property Id="REQUIRE_FOR_RDP" Value="1" Secure="yes" />
+    <Property Id="HIDE_OTHER_PROVIDERS" Value="1" Secure="yes" />
+    <Property Id="SAFE_MODE_BREAK_GLASS" Value="1" Secure="yes" />
     <Property Id="LOGGING_LEVEL" Value="info" Secure="yes" />
     <Property Id="SEND_LOGS_TO_SERVER" Value="0" Secure="yes" />
 
@@ -76,12 +81,33 @@
         </RegistryKey>
       </Component>
 
+      <!--
+        Credential provider filter (same DLL): hides the Windows password tile and
+        other sign-in options that would skip DoubleCheck, and hands Remote Desktop
+        credentials to DoubleCheck. Settings: HideOtherProviders, AllowedProviders,
+        SafeModeBreakGlass below. The keys are deleted on uninstall.
+      -->
+      <Component Id="CredentialProviderFilterRegistry" Guid="B9234567-1234-1234-1234-123456789012">
+        <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Provider Filters\{ee577068-fb7d-4be2-9f2e-2153b13f415c}" ForceDeleteOnUninstall="yes">
+          <RegistryValue Type="string" Value="DoubleCheck" KeyPath="yes" />
+        </RegistryKey>
+        <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\CLSID\{ee577068-fb7d-4be2-9f2e-2153b13f415c}" ForceDeleteOnUninstall="yes">
+          <RegistryValue Type="string" Value="DoubleCheck filter" />
+          <RegistryKey Key="InprocServer32">
+            <RegistryValue Type="string" Value="[System64Folder]CredentialProvider.dll" />
+            <RegistryValue Name="ThreadingModel" Type="string" Value="Apartment" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+
       <!-- Client configuration. Policy (enforcement, lockout, offline sign-in) comes from the server. -->
       <Component Id="ClientConfiguration" Guid="B4234567-1234-1234-1234-123456789012">
         <RegistryKey Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA">
           <RegistryValue Name="ServerEndpoint" Type="string" Value="[SERVER_ENDPOINT]" />
           <RegistryValue Name="TwoFAEnabled" Type="integer" Value="[TWOFA_ENABLED]" />
           <RegistryValue Name="TwoFARequireForRdp" Type="integer" Value="[REQUIRE_FOR_RDP]" />
+          <RegistryValue Name="HideOtherProviders" Type="integer" Value="[HIDE_OTHER_PROVIDERS]" />
+          <RegistryValue Name="SafeModeBreakGlass" Type="integer" Value="[SAFE_MODE_BREAK_GLASS]" />
           <RegistryValue Name="LoggingLevel" Type="string" Value="[LOGGING_LEVEL]" />
           <RegistryValue Name="LoggingLocalFile" Type="string" Value="[CommonAppDataFolder]DoubleCheck\logs\credprov.log" />
           <RegistryValue Name="LoggingSendToServer" Type="integer" Value="[SEND_LOGS_TO_SERVER]" />

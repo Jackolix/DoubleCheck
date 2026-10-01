@@ -7,12 +7,16 @@ static long g_cRef = 0;   // global dll reference count
 HINSTANCE g_hinst = NULL; // global dll hinstance
 
 extern HRESULT Custom_CreateInstance(__in REFIID riid, __deref_out void** ppv);
+extern HRESULT CustomFilter_CreateInstance(__in REFIID riid, __deref_out void** ppv);
 EXTERN_C GUID CLSID_Custom;
+EXTERN_C GUID CLSID_CustomFilter;
+
+typedef HRESULT (*PFNCREATEINSTANCE)(__in REFIID riid, __deref_out void** ppv);
 
 class CClassFactory : public IClassFactory
 {
 public:
-    CClassFactory() : _cRef(1)
+    CClassFactory(PFNCREATEINSTANCE pfnCreate) : _cRef(1), _pfnCreate(pfnCreate)
     {
     }
 
@@ -46,7 +50,7 @@ public:
         HRESULT hr;
         if (!pUnkOuter)
         {
-            hr = Custom_CreateInstance(riid, ppv);
+            hr = _pfnCreate(riid, ppv);
         }
         else
         {
@@ -74,6 +78,7 @@ private:
     {
     }
     long _cRef;
+    PFNCREATEINSTANCE _pfnCreate;
 };
 
 HRESULT CClassFactory_CreateInstance(__in REFCLSID rclsid, __in REFIID riid, __deref_out void **ppv)
@@ -82,9 +87,19 @@ HRESULT CClassFactory_CreateInstance(__in REFCLSID rclsid, __in REFIID riid, __d
 
     HRESULT hr;
 
+    PFNCREATEINSTANCE pfnCreate = NULL;
     if (CLSID_Custom == rclsid)
     {
-        CClassFactory* pcf = new CClassFactory();
+        pfnCreate = Custom_CreateInstance;
+    }
+    else if (CLSID_CustomFilter == rclsid)
+    {
+        pfnCreate = CustomFilter_CreateInstance;
+    }
+
+    if (pfnCreate)
+    {
+        CClassFactory* pcf = new CClassFactory(pfnCreate);
         if (pcf)
         {
             hr = pcf->QueryInterface(riid, ppv);
@@ -139,109 +154,113 @@ STDAPI_(BOOL) DllMain(__in HINSTANCE hinstDll, __in DWORD dwReason, __in void *)
     return TRUE;
 }
 
-STDAPI DllRegisterServer()
+static const WCHAR c_szProvidersKey[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers";
+static const WCHAR c_szFiltersKey[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Provider Filters";
+
+static HRESULT _SetStringValue(HKEY hKey, PCWSTR pszName, PCWSTR pszValue)
 {
-    HRESULT hr = E_FAIL;
-    HKEY hKey = NULL;
-    WCHAR szModule[MAX_PATH];
-    
-    if (GetModuleFileName(g_hinst, szModule, ARRAYSIZE(szModule)))
-    {
-        // Register CLSID
-        WCHAR szCLSID[39];
-        StringFromGUID2(CLSID_Custom, szCLSID, ARRAYSIZE(szCLSID));
-        
-        WCHAR szSubkey[MAX_PATH];
-        swprintf_s(szSubkey, ARRAYSIZE(szSubkey), L"CLSID\\%s", szCLSID);
-        
-        LONG result = RegCreateKeyEx(HKEY_CLASSES_ROOT, szSubkey, 0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL);
-        if (result == ERROR_SUCCESS)
-        {
-            const WCHAR* pszProviderName = L"CredentialProvider";
-            RegSetValueEx(hKey, NULL, 0, REG_SZ, (const BYTE*)pszProviderName, (DWORD)((wcslen(pszProviderName) + 1) * sizeof(WCHAR)));
-            RegCloseKey(hKey);
-            hKey = NULL;
+    LONG result = RegSetValueEx(hKey, pszName, 0, REG_SZ, (const BYTE*)pszValue, (DWORD)((wcslen(pszValue) + 1) * sizeof(WCHAR)));
+    return HRESULT_FROM_WIN32(result);
+}
 
-            // Register InprocServer32
-            swprintf_s(szSubkey, ARRAYSIZE(szSubkey), L"CLSID\\%s\\InprocServer32", szCLSID);
-            result = RegCreateKeyEx(HKEY_CLASSES_ROOT, szSubkey, 0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL);
-            if (result == ERROR_SUCCESS)
-            {
-                RegSetValueEx(hKey, NULL, 0, REG_SZ, (const BYTE*)szModule, (DWORD)((wcslen(szModule) + 1) * sizeof(WCHAR)));
-                const WCHAR* pszThreadingModel = L"Apartment";
-                RegSetValueEx(hKey, L"ThreadingModel", 0, REG_SZ, (const BYTE*)pszThreadingModel, (DWORD)((wcslen(pszThreadingModel) + 1) * sizeof(WCHAR)));
-                RegCloseKey(hKey);
-                hKey = NULL;
-
-                // Register Credential Provider
-                swprintf_s(szSubkey, ARRAYSIZE(szSubkey), L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\%s", szCLSID);
-                result = RegCreateKeyEx(HKEY_LOCAL_MACHINE, szSubkey, 0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL);
-                if (result == ERROR_SUCCESS)
-                {
-                    RegSetValueEx(hKey, NULL, 0, REG_SZ, (const BYTE*)pszProviderName, (DWORD)((wcslen(pszProviderName) + 1) * sizeof(WCHAR)));
-                    RegCloseKey(hKey);
-                    hKey = NULL;
-                    hr = S_OK;
-                }
-                else
-                {
-                    hr = HRESULT_FROM_WIN32(result);
-                }
-            }
-            else
-            {
-                hr = HRESULT_FROM_WIN32(result);
-            }
-        }
-        else
-        {
-            hr = HRESULT_FROM_WIN32(result);
-        }
-    }
-    else
+static HRESULT _CreateKeyWithDefault(HKEY hRoot, PCWSTR pszSubkey, PCWSTR pszDefault, HKEY* phKey)
+{
+    *phKey = NULL;
+    LONG result = RegCreateKeyEx(hRoot, pszSubkey, 0, NULL, 0, KEY_WRITE, NULL, phKey, NULL);
+    if (result != ERROR_SUCCESS)
     {
-        hr = HRESULT_FROM_WIN32(GetLastError());
+        return HRESULT_FROM_WIN32(result);
     }
-    
+    return _SetStringValue(*phKey, NULL, pszDefault);
+}
+
+// Registers a COM class of this DLL and lists it under pszListKey
+// (Credential Providers or Credential Provider Filters).
+static HRESULT _RegisterClass(REFCLSID rclsid, PCWSTR pszName, PCWSTR pszListKey, PCWSTR pszModule)
+{
+    WCHAR szCLSID[39];
+    StringFromGUID2(rclsid, szCLSID, ARRAYSIZE(szCLSID));
+
+    WCHAR szSubkey[MAX_PATH];
+    HKEY hKey;
+    swprintf_s(szSubkey, ARRAYSIZE(szSubkey), L"CLSID\\%s", szCLSID);
+    HRESULT hr = _CreateKeyWithDefault(HKEY_CLASSES_ROOT, szSubkey, pszName, &hKey);
     if (hKey)
     {
         RegCloseKey(hKey);
     }
-    
+
+    if (SUCCEEDED(hr))
+    {
+        swprintf_s(szSubkey, ARRAYSIZE(szSubkey), L"CLSID\\%s\\InprocServer32", szCLSID);
+        hr = _CreateKeyWithDefault(HKEY_CLASSES_ROOT, szSubkey, pszModule, &hKey);
+        if (SUCCEEDED(hr))
+        {
+            hr = _SetStringValue(hKey, L"ThreadingModel", L"Apartment");
+        }
+        if (hKey)
+        {
+            RegCloseKey(hKey);
+        }
+    }
+
+    if (SUCCEEDED(hr))
+    {
+        swprintf_s(szSubkey, ARRAYSIZE(szSubkey), L"%s\\%s", pszListKey, szCLSID);
+        hr = _CreateKeyWithDefault(HKEY_LOCAL_MACHINE, szSubkey, pszName, &hKey);
+        if (hKey)
+        {
+            RegCloseKey(hKey);
+        }
+    }
+    return hr;
+}
+
+static HRESULT _UnregisterClass(REFCLSID rclsid, PCWSTR pszListKey)
+{
+    HRESULT hr = S_OK;
+    WCHAR szCLSID[39];
+    StringFromGUID2(rclsid, szCLSID, ARRAYSIZE(szCLSID));
+
+    WCHAR szSubkeys[3][MAX_PATH];
+    swprintf_s(szSubkeys[0], MAX_PATH, L"%s\\%s", pszListKey, szCLSID);
+    swprintf_s(szSubkeys[1], MAX_PATH, L"CLSID\\%s\\InprocServer32", szCLSID);
+    swprintf_s(szSubkeys[2], MAX_PATH, L"CLSID\\%s", szCLSID);
+    HKEY rghRoots[3] = { HKEY_LOCAL_MACHINE, HKEY_CLASSES_ROOT, HKEY_CLASSES_ROOT };
+
+    for (int i = 0; i < 3; i++)
+    {
+        LONG result = RegDeleteKeyW(rghRoots[i], szSubkeys[i]);
+        if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND)
+        {
+            hr = HRESULT_FROM_WIN32(result);
+        }
+    }
+    return hr;
+}
+
+STDAPI DllRegisterServer()
+{
+    WCHAR szModule[MAX_PATH];
+    if (!GetModuleFileName(g_hinst, szModule, ARRAYSIZE(szModule)))
+    {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+
+    HRESULT hr = _RegisterClass(CLSID_Custom, L"CredentialProvider", c_szProvidersKey, szModule);
+    if (SUCCEEDED(hr))
+    {
+        // The filter hides the other sign-in options; register it only with the provider in place.
+        hr = _RegisterClass(CLSID_CustomFilter, L"CredentialProviderFilter", c_szFiltersKey, szModule);
+    }
     return hr;
 }
 
 STDAPI DllUnregisterServer()
 {
-    HRESULT hr = S_OK;
-    WCHAR szCLSID[39];
-    StringFromGUID2(CLSID_Custom, szCLSID, ARRAYSIZE(szCLSID));
-    
-    WCHAR szSubkey[MAX_PATH];
-    
-    // Unregister Credential Provider
-    swprintf_s(szSubkey, ARRAYSIZE(szSubkey), L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\%s", szCLSID);
-    LONG result = RegDeleteKeyW(HKEY_LOCAL_MACHINE, szSubkey);
-    if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND)
-    {
-        hr = HRESULT_FROM_WIN32(result);
-    }
-    
-    // Unregister CLSID
-    swprintf_s(szSubkey, ARRAYSIZE(szSubkey), L"CLSID\\%s\\InprocServer32", szCLSID);
-    result = RegDeleteKeyW(HKEY_CLASSES_ROOT, szSubkey);
-    if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND)
-    {
-        hr = HRESULT_FROM_WIN32(result);
-    }
-    
-    swprintf_s(szSubkey, ARRAYSIZE(szSubkey), L"CLSID\\%s", szCLSID);
-    result = RegDeleteKeyW(HKEY_CLASSES_ROOT, szSubkey);
-    if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND)
-    {
-        hr = HRESULT_FROM_WIN32(result);
-    }
-    
-    return hr;
+    // Filter first, so it is never registered without the provider.
+    HRESULT hrFilter = _UnregisterClass(CLSID_CustomFilter, c_szFiltersKey);
+    HRESULT hrProvider = _UnregisterClass(CLSID_Custom, c_szProvidersKey);
+    return FAILED(hrFilter) ? hrFilter : hrProvider;
 }
 

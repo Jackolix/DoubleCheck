@@ -15,8 +15,13 @@
 
 CustomProvider::CustomProvider() :
     _cRef(1),
+    _fRecreateEnumeratedCredentials(false),
+    _cpus(CPUS_INVALID),
     _pCredProviderUserArray(nullptr),
-    _fServerConnected(false)
+    _fServerConnected(false),
+    _fHasRemoteLogon(false),
+    _fAutoLogonRemote(false),
+    _dwRemoteCredential(CREDENTIAL_PROVIDER_NO_DEFAULT)
 {
     DllAddRef();
     ApplicationLogger::GetInstance().LogDebug(L"CustomProvider instance created", L"CustomProvider");
@@ -25,6 +30,7 @@ CustomProvider::CustomProvider() :
 CustomProvider::~CustomProvider()
 {
     _ReleaseEnumeratedCredentials();
+    _remoteLogon.Clear();
 
     if (_pCredProviderUserArray != nullptr)
     {
@@ -82,10 +88,32 @@ HRESULT CustomProvider::SetUsageScenario(
     return hr;
 }
 
+// LogonUI passes the credential a Remote Desktop client sent, once
+// CustomFilter::UpdateRemoteCredential has addressed it to this provider.
 HRESULT CustomProvider::SetSerialization(
-    _In_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION const* /*pcpcs*/)
+    _In_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION const* pcpcs)
 {
-    return E_NOTIMPL;
+    if (pcpcs == nullptr ||
+        (_cpus != CPUS_LOGON && _cpus != CPUS_UNLOCK_WORKSTATION) ||
+        !IsEqualCLSID(pcpcs->clsidCredentialProvider, CLSID_Custom))
+    {
+        return E_NOTIMPL;
+    }
+
+    _remoteLogon.Clear();
+    HRESULT hr = KerbInteractiveUnlockLogonReadPacked(*pcpcs, _remoteLogon.domain, _remoteLogon.username, _remoteLogon.password);
+    if (FAILED(hr))
+    {
+        _remoteLogon.Clear();
+        return hr;
+    }
+
+    ApplicationLogger::GetInstance().LogInfo(L"Remote Desktop credential received for " +
+        (_remoteLogon.domain.empty() ? _remoteLogon.username : _remoteLogon.domain + L"\\" + _remoteLogon.username), L"CustomProvider");
+    _fHasRemoteLogon = true;
+    _fAutoLogonRemote = !_remoteLogon.password.empty();
+    _fRecreateEnumeratedCredentials = true;
+    return S_OK;
 }
 
 HRESULT CustomProvider::Advise(
@@ -143,8 +171,17 @@ HRESULT CustomProvider::GetCredentialCount(
         _CreateEnumeratedCredentials();
     }
 
-    // Return the number of credentials we created (one per user)
+    // Return the number of credentials we created (one per user, plus "Other user")
     *pdwCount = static_cast<DWORD>(_credentials.size());
+
+    // A Remote Desktop client sent the password: select that tile and submit
+    // it once, so the user is only asked for the second factor.
+    if (_dwRemoteCredential < *pdwCount)
+    {
+        *pdwDefault = _dwRemoteCredential;
+        *pbAutoLogonWithDefault = _fAutoLogonRemote ? TRUE : FALSE;
+        _fAutoLogonRemote = false;
+    }
 
     return S_OK;
 }
@@ -201,10 +238,49 @@ void CustomProvider::_ReleaseEnumeratedCredentials()
         }
     }
     _credentials.clear();
+    _dwRemoteCredential = CREDENTIAL_PROVIDER_NO_DEFAULT;
 }
 
 // Modified to enumerate ALL users
 HRESULT CustomProvider::_EnumerateCredentials()
+{
+    HRESULT hr = _EnumerateUserCredentials();
+
+    // "Other user": LogonUI asks for it (domain-joined machines, "Don't
+    // display last signed-in"), nobody is listed, or a Remote Desktop client
+    // named the account. While CustomFilter hides the Windows password tile,
+    // these users have no other way to sign in.
+    CREDENTIAL_PROVIDER_ACCOUNT_OPTIONS cpao = CPAO_NONE;
+    if (_pCredProviderUserArray == nullptr || FAILED(_pCredProviderUserArray->GetAccountOptions(&cpao)))
+    {
+        cpao = CPAO_NONE;
+    }
+    if (_fHasRemoteLogon || _credentials.empty() || (cpao & (CPAO_EMPTY_LOCAL | CPAO_EMPTY_CONNECTED)) != 0)
+    {
+        CustomCredential* pCredential = new(std::nothrow) CustomCredential();
+        if (pCredential != nullptr)
+        {
+            HRESULT hrOther = pCredential->InitializeOtherUser(_cpus, s_rgCredProvFieldDescriptors, s_rgFieldStatePairs,
+                _fHasRemoteLogon ? &_remoteLogon : nullptr);
+            if (SUCCEEDED(hrOther))
+            {
+                if (_fHasRemoteLogon)
+                {
+                    _dwRemoteCredential = static_cast<DWORD>(_credentials.size());
+                }
+                _credentials.push_back(pCredential);
+                hr = S_OK;
+            }
+            else
+            {
+                pCredential->Release();
+            }
+        }
+    }
+    return hr;
+}
+
+HRESULT CustomProvider::_EnumerateUserCredentials()
 {
     HRESULT hr = E_UNEXPECTED;
     if (_pCredProviderUserArray != nullptr)

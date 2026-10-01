@@ -49,7 +49,10 @@ user is with you.
 Keep at least one local administrator account per machine (or one domain
 account) that is **exempt** from the second factor, with a long password kept
 in a safe. Use it when the server is down and a machine has no offline secret,
-and test it regularly.
+and test it regularly. The Windows password tile is hidden on protected
+machines, so the exempt account signs in on the DoubleCheck tile too; if that
+tile itself does not work, see
+[Recovery](../deployment/windows-client.md#recovery).
 
 ## Machines
 

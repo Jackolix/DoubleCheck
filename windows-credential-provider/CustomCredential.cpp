@@ -42,6 +42,8 @@ CustomCredential::CustomCredential() :
     _pszUserSid(nullptr),
     _pszQualifiedUserName(nullptr),
     _fIsLocalUser(false),
+    _fOtherUser(false),
+    _fUserNameFromField(false),
     _fPasswordValidated(false),
     _fOtpStep(false),
     _fRegistrationShown(false),
@@ -87,6 +89,7 @@ CustomCredential::~CustomCredential()
         size_t lenPassword = wcslen(_rgFieldStrings[SFI_PASSWORD]);
         SecureZeroMemory(_rgFieldStrings[SFI_PASSWORD], lenPassword * sizeof(*_rgFieldStrings[SFI_PASSWORD]));
     }
+    SecureZeroMemory(&_remotePassword[0], _remotePassword.size() * sizeof(wchar_t));
 
     // Clean up QR code bitmap if it exists
     if (_hQRCodeBitmap)
@@ -176,7 +179,18 @@ HRESULT CustomCredential::SetSelected(_Out_ BOOL* pbAutoLogon)
     *pbAutoLogon = FALSE;
 
     // Pre-fetch user status to populate _smartLoginFlow before Connect() is called
-    // This is necessary because Connect() needs to know the touch_policy
+    // This is necessary because Connect() needs to know the touch_policy.
+    // The "Other user" tile does not know the user yet; Connect() fetches it then.
+    if (_pszQualifiedUserName)
+    {
+        PrefetchUserStatus();
+    }
+
+    return S_OK;
+}
+
+void CustomCredential::PrefetchUserStatus()
+{
     std::wstring username, domain;
     ExtractUsernameAndDomain(username, domain);
 
@@ -200,8 +214,6 @@ HRESULT CustomCredential::SetSelected(_Out_ BOOL* pbAutoLogon)
             OutputDebugStringW(L"[2FA-DEBUG] Failed to pre-fetch user status\n");
         }
     }
-
-    return S_OK;
 }
 
 HRESULT CustomCredential::SetDeselected()
@@ -369,6 +381,11 @@ HRESULT CustomCredential::GetSubmitButtonValue(DWORD dwFieldID, _Out_ DWORD* pdw
         {
             *pdwAdjacentTo = SFI_OTP_CODE;
         }
+        else if (_rgFieldStatePairs[SFI_PASSWORD].cpfs == CPFS_HIDDEN)
+        {
+            // Remote Desktop tile: the client already sent the password
+            *pdwAdjacentTo = SFI_USERNAME;
+        }
         else
         {
             *pdwAdjacentTo = SFI_PASSWORD;
@@ -465,6 +482,11 @@ HRESULT CustomCredential::GetUserSid(_Outptr_result_nullonfailure_ PWSTR* ppszSi
     if (_pszUserSid != nullptr)
     {
         hr = SHStrDupW(_pszUserSid, ppszSid);
+    }
+    else if (_fOtherUser)
+    {
+        // S_FALSE with no SID puts the credential on the "Other user" tile.
+        hr = S_FALSE;
     }
 
     return hr;
@@ -641,6 +663,12 @@ HRESULT CustomCredential::SwitchToOtpStep()
         _pCredProvCredentialEvents->SetFieldString(CREDENTIAL_INTERFACE_CAST, SFI_OTP_CODE, L"");
         _pCredProvCredentialEvents->SetFieldInteractiveState(CREDENTIAL_INTERFACE_CAST, SFI_OTP_CODE, CPFIS_FOCUSED);
 
+        // "Other user" tile: the code is for this account now
+        if (_fUserNameFromField)
+        {
+            _pCredProvCredentialEvents->SetFieldInteractiveState(CREDENTIAL_INTERFACE_CAST, SFI_USERNAME, CPFIS_READONLY);
+        }
+
         _pCredProvCredentialEvents->EndFieldUpdates();
 
         _fOtpStep = true;
@@ -685,6 +713,11 @@ HRESULT CustomCredential::SwitchToSmartOtpStep()
         if (SFI_SETUP_INSTRUCTION < SFI_NUM_FIELDS) {
             _pCredProvCredentialEvents->SetFieldString(CREDENTIAL_INTERFACE_CAST, SFI_SETUP_INSTRUCTION, instructionText.c_str());
             _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_SETUP_INSTRUCTION, CPFS_DISPLAY_IN_SELECTED_TILE);
+        }
+
+        // "Other user" tile: the code is for this account now
+        if (_fUserNameFromField) {
+            _pCredProvCredentialEvents->SetFieldInteractiveState(CREDENTIAL_INTERFACE_CAST, SFI_USERNAME, CPFIS_READONLY);
         }
 
         _pCredProvCredentialEvents->EndFieldUpdates();
@@ -840,36 +873,11 @@ HRESULT CustomCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
 {
     OutputDebugStringW(L"[2FA-DEBUG] Initialize called\n");
 
-    HRESULT hr = S_OK;
-    _cpus = cpus;
-    _fPasswordValidated = false;
-    _fOtpStep = false;
-    _fRegistrationShown = false;
-
     GUID guidProvider;
     pcpUser->GetProviderID(&guidProvider);
     _fIsLocalUser = (guidProvider == Identity_LocalUserProvider);
 
-    // Copy the field descriptors for each field
-    for (DWORD i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(_rgCredProvFieldDescriptors); i++)
-    {
-        _rgFieldStatePairs[i] = rgfsp[i];
-        hr = FieldDescriptorCopy(rgcpfd[i], &_rgCredProvFieldDescriptors[i]);
-    }
-
-    // Initialize the String value of all the fields
-    if (SUCCEEDED(hr))
-    {
-        hr = SHStrDupW(L"", &_rgFieldStrings[SFI_PASSWORD]);
-    }
-    if (SUCCEEDED(hr))
-    {
-        hr = SHStrDupW(L"", &_rgFieldStrings[SFI_OTP_CODE]);
-    }
-    if (SUCCEEDED(hr))
-    {
-        hr = SHStrDupW(L"Submit", &_rgFieldStrings[SFI_SUBMIT_BUTTON]);
-    }
+    HRESULT hr = InitializeFields(cpus, rgcpfd, rgfsp);
 
     if (SUCCEEDED(hr))
     {
@@ -888,6 +896,170 @@ HRESULT CustomCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
 
     OutputDebugStringW(L"[2FA-DEBUG] Initialize completed\n");
     return hr;
+}
+
+// "Other user" tile. LogonUI shows it where it lists no user to pick
+// (domain-joined machines, "Don't display last signed-in"), and a Remote
+// Desktop connection uses it. Without it these users could not sign in at all
+// while CustomFilter hides the other credential providers.
+HRESULT CustomCredential::InitializeOtherUser(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
+    _In_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR const* rgcpfd,
+    _In_ FIELD_STATE_PAIR const* rgfsp,
+    _In_opt_ const RemoteLogon* pRemoteLogon)
+{
+    OutputDebugStringW(L"[2FA-DEBUG] InitializeOtherUser called\n");
+
+    HRESULT hr = InitializeFields(cpus, rgcpfd, rgfsp);
+    _fOtherUser = true;
+    _rgFieldStatePairs[SFI_USERNAME] = { CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_FOCUSED };
+    _rgFieldStatePairs[SFI_PASSWORD].cpfis = CPFIS_NONE;
+
+    if (SUCCEEDED(hr) && pRemoteLogon)
+    {
+        // The Remote Desktop client chose the account. With its password the
+        // tile signs in right away and only asks for the second factor.
+        _logonDomain = pRemoteLogon->domain;
+        _logonUsername = pRemoteLogon->username;
+        _remotePassword = pRemoteLogon->password;
+
+        std::wstring qualified = _logonDomain.empty() ? _logonUsername : _logonDomain + L"\\" + _logonUsername;
+        CoTaskMemFree(_rgFieldStrings[SFI_USERNAME]);
+        _rgFieldStrings[SFI_USERNAME] = nullptr;
+        hr = SHStrDupW(qualified.c_str(), &_rgFieldStrings[SFI_USERNAME]);
+        if (SUCCEEDED(hr))
+        {
+            hr = SHStrDupW(qualified.c_str(), &_pszQualifiedUserName);
+        }
+
+        _rgFieldStatePairs[SFI_USERNAME].cpfis = CPFIS_READONLY;
+        if (_remotePassword.empty())
+        {
+            _rgFieldStatePairs[SFI_PASSWORD].cpfis = CPFIS_FOCUSED;
+        }
+        else
+        {
+            _rgFieldStatePairs[SFI_PASSWORD] = { CPFS_HIDDEN, CPFIS_NONE };
+        }
+    }
+    else
+    {
+        _fUserNameFromField = true;
+    }
+
+    return hr;
+}
+
+HRESULT CustomCredential::InitializeFields(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
+    _In_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR const* rgcpfd,
+    _In_ FIELD_STATE_PAIR const* rgfsp)
+{
+    HRESULT hr = S_OK;
+    _cpus = cpus;
+    _fPasswordValidated = false;
+    _fOtpStep = false;
+    _fRegistrationShown = false;
+
+    // Copy the field descriptors for each field
+    for (DWORD i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(_rgCredProvFieldDescriptors); i++)
+    {
+        _rgFieldStatePairs[i] = rgfsp[i];
+        hr = FieldDescriptorCopy(rgcpfd[i], &_rgCredProvFieldDescriptors[i]);
+    }
+
+    // Initialize the String value of all the fields
+    if (SUCCEEDED(hr))
+    {
+        hr = SHStrDupW(L"", &_rgFieldStrings[SFI_USERNAME]);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = SHStrDupW(L"", &_rgFieldStrings[SFI_PASSWORD]);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = SHStrDupW(L"", &_rgFieldStrings[SFI_OTP_CODE]);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = SHStrDupW(L"Submit", &_rgFieldStrings[SFI_SUBMIT_BUTTON]);
+    }
+
+    return hr;
+}
+
+// "Other user" tile: turns the typed user name into the account to sign in
+// with, as the Windows password tile does: DOMAIN\user, user@domain (UPN),
+// .\user or COMPUTER\user for a local account, and a bare name for the
+// machine's domain (the local machine in a workgroup).
+HRESULT CustomCredential::ResolveTypedUserName()
+{
+    std::wstring typed = _rgFieldStrings[SFI_USERNAME] ? _rgFieldStrings[SFI_USERNAME] : L"";
+    typed.erase(0, typed.find_first_not_of(L' '));
+    typed.erase(typed.find_last_not_of(L' ') + 1);
+    if (typed.empty())
+    {
+        return E_INVALIDARG;
+    }
+
+    WCHAR szComputer[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD cchComputer = ARRAYSIZE(szComputer);
+    std::wstring computer = GetComputerNameW(szComputer, &cchComputer) ? szComputer : L".";
+
+    std::wstring domain, username;
+    size_t pos = typed.find(L'\\');
+    if (pos != std::wstring::npos)
+    {
+        domain = typed.substr(0, pos);
+        username = typed.substr(pos + 1);
+        if (domain == L".")
+        {
+            domain = computer;
+        }
+    }
+    else if (typed.find(L'@') != std::wstring::npos)
+    {
+        // A UPN carries its domain. For domain accounts use DOMAIN\user, the
+        // name the server knows the user by.
+        username = typed;
+        WCHAR szSamName[256];
+        ULONG cchSamName = ARRAYSIZE(szSamName);
+        if (IsMachineInDomain() && TranslateNameW(typed.c_str(), NameUserPrincipal, NameSamCompatible, szSamName, &cchSamName))
+        {
+            std::wstring samName(szSamName);
+            size_t samPos = samName.find(L'\\');
+            if (samPos != std::wstring::npos)
+            {
+                domain = samName.substr(0, samPos);
+                username = samName.substr(samPos + 1);
+            }
+        }
+    }
+    else
+    {
+        username = typed;
+        domain = GetJoinedDomainNetbiosName();
+        if (domain.empty())
+        {
+            domain = computer;
+        }
+    }
+
+    if (username.empty())
+    {
+        return E_INVALIDARG;
+    }
+
+    _logonDomain = domain;
+    _logonUsername = username;
+    std::wstring qualified = domain.empty() ? username : domain + L"\\" + username;
+    CoTaskMemFree(_pszQualifiedUserName);
+    _pszQualifiedUserName = nullptr;
+    return SHStrDupW(qualified.c_str(), &_pszQualifiedUserName);
+}
+
+PCWSTR CustomCredential::GetPassword() const
+{
+    return _remotePassword.empty() ? _rgFieldStrings[SFI_PASSWORD] : _remotePassword.c_str();
 }
 
 // Verifies the one-time code: online first; offline (with the locally sealed
@@ -999,6 +1171,13 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
     *pcpsiOptionalStatusIcon = CPSI_NONE;
     ZeroMemory(pcpcs, sizeof(*pcpcs));
 
+    // "Other user" tile: the account is whatever was typed, until the password step is done
+    if (_fUserNameFromField && !_fPasswordValidated && FAILED(ResolveTypedUserName()))
+    {
+        *pcpsiOptionalStatusIcon = CPSI_ERROR;
+        return SHStrDupW(L"Enter your user name.", ppwszOptionalStatusText);
+    }
+
     // Check if 2FA is required for this user
     bool is2FARequired = Is2FARequiredForUser();
     std::wstring req2FAMsg = L"[2FA-DEBUG] 2FA Required: " + std::wstring(is2FARequired ? L"YES" : L"NO") + L"\n";
@@ -1012,7 +1191,7 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
         OutputDebugStringW(L"[2FA-DEBUG] 2FA disabled - using standard auth\n");
 
         // Validate password first
-        if (!ValidatePassword(_rgFieldStrings[SFI_PASSWORD]))
+        if (!ValidatePassword(GetPassword()))
         {
             // Invalid password
             *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
@@ -1039,7 +1218,7 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
             // Step 1: Validate password
             OutputDebugStringW(L"[2FA-DEBUG] Step 1: Validating password\n");
 
-            if (ValidatePassword(_rgFieldStrings[SFI_PASSWORD]))
+            if (ValidatePassword(GetPassword()))
             {
                 _fPasswordValidated = true;
                 OutputDebugStringW(L"[2FA-DEBUG] Password validation successful\n");
@@ -1289,17 +1468,29 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
 SerializeCredentials:
     OutputDebugStringW(L"[2FA-DEBUG] Proceeding with credential serialization\n");
 
-    if (_fIsLocalUser)
+    // Local users, and "Other user" tiles with their explicit domain and user name
+    if (_fIsLocalUser || !_logonUsername.empty())
     {
-        OutputDebugStringW(L"[2FA-DEBUG] Local user - using Kerberos authentication\n");
+        OutputDebugStringW(L"[2FA-DEBUG] Local user or Other user tile - using Kerberos authentication\n");
 
         PWSTR pwzProtectedPassword;
-        hr = ProtectIfNecessaryAndCopyPassword(_rgFieldStrings[SFI_PASSWORD], _cpus, &pwzProtectedPassword);
+        hr = ProtectIfNecessaryAndCopyPassword(GetPassword(), _cpus, &pwzProtectedPassword);
         if (SUCCEEDED(hr))
         {
-            PWSTR pszDomain;
-            PWSTR pszUsername;
-            hr = SplitDomainAndUsername(_pszQualifiedUserName, &pszDomain, &pszUsername);
+            PWSTR pszDomain = nullptr;
+            PWSTR pszUsername = nullptr;
+            if (_logonUsername.empty())
+            {
+                hr = SplitDomainAndUsername(_pszQualifiedUserName, &pszDomain, &pszUsername);
+            }
+            else
+            {
+                hr = SHStrDupW(_logonDomain.c_str(), &pszDomain);
+                if (SUCCEEDED(hr))
+                {
+                    hr = SHStrDupW(_logonUsername.c_str(), &pszUsername);
+                }
+            }
             if (SUCCEEDED(hr))
             {
                 KERB_INTERACTIVE_UNLOCK_LOGON kiul;
@@ -1323,9 +1514,9 @@ SerializeCredentials:
                         }
                     }
                 }
-                CoTaskMemFree(pszDomain);
-                CoTaskMemFree(pszUsername);
             }
+            CoTaskMemFree(pszDomain);
+            CoTaskMemFree(pszUsername);
             CoTaskMemFree(pwzProtectedPassword);
         }
     }
@@ -1894,6 +2085,12 @@ HRESULT CustomCredential::ConvertBase64ToBitmap(const std::string& base64Data, H
 HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
 {
     OutputDebugStringW(L"[2FA-DEBUG] Connect called\n");
+
+    // "Other user" tile: the account is known only now, SetSelected could not pre-fetch
+    if (_fUserNameFromField && !_fPasswordValidated && SUCCEEDED(ResolveTypedUserName()))
+    {
+        PrefetchUserStatus();
+    }
 
     // Only handle YubiKey authentication if touch is required
     if (_smartLoginFlow.touch_policy != L"ALWAYS")

@@ -4,6 +4,11 @@
 
 - **Stolen or guessed Windows passwords:** a sign-in also needs a code from a
   device the user holds.
+- **Choosing another sign-in option:** at sign-in and unlock, locally and over
+  Remote Desktop, the client hides the Windows password tile and every other
+  sign-in option that would skip the second factor. Remote Desktop
+  credentials (Network Level Authentication) go through DoubleCheck instead of
+  signing in directly. See [Sign-in options](#sign-in-options).
 - **Guessing codes:** per-user lockout after N wrong codes (shared by all
   machines), rate limits per machine and per IP address, and codes that are
   only valid for ±30 seconds.
@@ -53,7 +58,54 @@ copy a known TOTP seed onto another user's row.
 - The client falls back to offline checking only if the server cannot be
   reached at all; a rejection from the server is final.
 
+### Sign-in options
+
+Every credential provider on the sign-in screen is a separate way in. Windows'
+own password provider stays available under *Sign-in options* next to a
+third-party provider and signs in with the password alone. So the client
+installs a credential provider filter that, at sign-in and unlock, leaves only
+the options that need something besides the password:
+
+| Sign-in option | Second factor? | Default |
+|---|---|---|
+| DoubleCheck | Yes | Shown |
+| Smart card, including virtual smart cards and PIV keys | Yes: the card and its PIN, no password involved | Shown |
+| FIDO2 security key (Microsoft Entra accounts) | Yes: the key and its PIN or fingerprint | Shown |
+| Windows Hello PIN, face, fingerprint | Not in general: a PIN on a local account can be reset on the sign-in screen with the account password, and a convenience PIN only unlocks the stored password | Hidden |
+| Windows password, picture password, web sign-in, other third-party providers | No, or not DoubleCheck's | Hidden |
+
+With **Windows Hello for Business** (keys in the TPM, PIN reset protected by
+Microsoft Entra ID), Hello is a second factor of its own. You can allow its
+providers with `AllowedProviders` ([deployment](../deployment/windows-client.md#sign-in-options)).
+Those sign-ins then do not go through DoubleCheck: no DoubleCheck audit entry,
+lockout or enrollment. The same applies to smart cards and security keys.
+
+The filter does not touch changing a password (an expired password must stay
+changeable) or CredUI prompts. A Remote Desktop password credential is
+handed to DoubleCheck, which asks only for the second factor.
+
 ## Known limits
+
+- **Safe Mode is a break-glass path by default.** With `SafeModeBreakGlass`
+  = 1 the filter hides nothing in Safe Mode. Anyone at the console who knows a
+  password can start Safe Mode (for example *Shift* + *Restart* on the sign-in
+  screen) and sign in without the second factor. Set `SAFE_MODE_BREAK_GLASS=0`
+  where console access is a concern and use an exempt account for recovery.
+- **Local administrators can turn the protection off** (`TwoFAEnabled`,
+  `HideOtherProviders`, `AllowedProviders`, uninstall), as they can for any
+  local security software.
+- **Only the sign-in screen is covered.** Other Windows logons check the
+  password only: network sign-ins (file shares, WinRM/PowerShell remoting)
+  and logons from an existing session (`runas`, UAC credential prompts).
+  Restrict them with Windows policy. Remote Desktop
+  credentials that are not passwords (for example Remote Credential Guard)
+  are not passed to DoubleCheck. Their provider stays hidden unless it is in
+  `AllowedProviders`.
+- **Pre-logon access providers** (PLAP, such as VPN "start before logon") are
+  not filtered.
+- **`TwoFARequireForRdp` = 0** leaves the password tile available in Remote
+  Desktop sessions, so anyone who can reach the machine over RDP with a
+  password gets in.
 
 - **The machine credential is readable by local users.** RegisterUI runs in
   the user's session and uses the machine credential from

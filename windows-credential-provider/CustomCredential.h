@@ -18,6 +18,23 @@
 #include "dll.h"
 #include "resource.h"
 
+// User name and password a Remote Desktop client sent (see CustomFilter::UpdateRemoteCredential).
+// The password may be CredProtect-ed.
+struct RemoteLogon
+{
+    std::wstring domain;
+    std::wstring username;
+    std::wstring password;
+
+    void Clear()
+    {
+        SecureZeroMemory(&password[0], password.size() * sizeof(wchar_t));
+        domain.clear();
+        username.clear();
+        password.clear();
+    }
+};
+
 class CustomCredential : public ICredentialProviderCredential2,
                          public ICredentialProviderCredentialWithFieldOptions,
                          public IConnectableCredentialProviderCredential
@@ -114,6 +131,12 @@ public:
         _In_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR const* rgcpfd,
         _In_ FIELD_STATE_PAIR const* rgfsp,
         _In_ ICredentialProviderUser* pcpUser);
+    // "Other user" tile: the user types a user name. With pRemoteLogon, user
+    // name and password come from a Remote Desktop client instead.
+    HRESULT InitializeOtherUser(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
+        _In_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR const* rgcpfd,
+        _In_ FIELD_STATE_PAIR const* rgfsp,
+        _In_opt_ const RemoteLogon* pRemoteLogon);
     CustomCredential();
 
     // Friend functions
@@ -139,7 +162,21 @@ private:
 
     // Helper method to extract username and domain with proper domain detection
     void ExtractUsernameAndDomain(std::wstring& username, std::wstring& domain);
-    
+
+    // Field setup shared by Initialize and InitializeOtherUser
+    HRESULT InitializeFields(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
+        _In_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR const* rgcpfd,
+        _In_ FIELD_STATE_PAIR const* rgfsp);
+
+    // "Other user" tile: sets the account to sign in with from the user name field
+    HRESULT ResolveTypedUserName();
+
+    // Fetches the user's status from the server into _smartLoginFlow
+    void PrefetchUserStatus();
+
+    // The password typed on the tile, or the one the Remote Desktop client sent
+    PCWSTR GetPassword() const;
+
     // TOTP setup methods
     HRESULT InitiateTOTPSetup();
     HRESULT CompleteTOTPSetup(PCWSTR pwzTotpCode);
@@ -156,6 +193,14 @@ private:
     PWSTR                                   _pszQualifiedUserName;
     ICredentialProviderCredentialEvents2* _pCredProvCredentialEvents;
     bool                                    _fIsLocalUser;
+
+    // "Other user" tile (no SID). The account comes from the user name field
+    // (_fUserNameFromField) or from a Remote Desktop client (_remotePassword).
+    bool                                    _fOtherUser;
+    bool                                    _fUserNameFromField;
+    std::wstring                            _logonDomain;
+    std::wstring                            _logonUsername;
+    std::wstring                            _remotePassword;
 
     // Multi-factor authentication state
     bool                                    _fPasswordValidated;

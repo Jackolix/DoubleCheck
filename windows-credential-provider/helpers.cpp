@@ -544,6 +544,70 @@ void KerbInteractiveUnlockLogonUnpackInPlace(
 }
 
 //
+// In a packed KERB_INTERACTIVE_UNLOCK_LOGON each Buffer is an offset. The
+// string must lie behind the structure and inside the buffer.
+//
+static bool _PackedUnicodeStringIsValid(const UNICODE_STRING &us, DWORD cb)
+{
+    if (us.Length == 0)
+    {
+        return true;
+    }
+    ULONG_PTR offset = (ULONG_PTR)us.Buffer;
+    return (us.Length % sizeof(wchar_t)) == 0 &&
+        offset >= sizeof(KERB_INTERACTIVE_UNLOCK_LOGON) &&
+        offset <= cb &&
+        us.Length <= cb - offset;
+}
+
+bool IsPasswordSerialization(
+    _In_ const CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION &rcpcs
+    )
+{
+    if (rcpcs.rgbSerialization == nullptr || rcpcs.cbSerialization < sizeof(KERB_INTERACTIVE_UNLOCK_LOGON))
+    {
+        return false;
+    }
+
+    const KERB_INTERACTIVE_LOGON &kil = ((const KERB_INTERACTIVE_UNLOCK_LOGON*)rcpcs.rgbSerialization)->Logon;
+    return (kil.MessageType == KerbInteractiveLogon || kil.MessageType == KerbWorkstationUnlockLogon) &&
+        kil.UserName.Length > 0 &&
+        _PackedUnicodeStringIsValid(kil.LogonDomainName, rcpcs.cbSerialization) &&
+        _PackedUnicodeStringIsValid(kil.UserName, rcpcs.cbSerialization) &&
+        _PackedUnicodeStringIsValid(kil.Password, rcpcs.cbSerialization);
+}
+
+HRESULT KerbInteractiveUnlockLogonReadPacked(
+    _In_ const CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION &rcpcs,
+    _Out_ std::wstring &domain,
+    _Out_ std::wstring &username,
+    _Out_ std::wstring &password
+    )
+{
+    domain.clear();
+    username.clear();
+    password.clear();
+
+    if (!IsPasswordSerialization(rcpcs))
+    {
+        return E_INVALIDARG;
+    }
+
+    const KERB_INTERACTIVE_LOGON &kil = ((const KERB_INTERACTIVE_UNLOCK_LOGON*)rcpcs.rgbSerialization)->Logon;
+    auto read = [&rcpcs](const UNICODE_STRING &us, std::wstring &out)
+    {
+        if (us.Length > 0)
+        {
+            out.assign((PCWSTR)(rcpcs.rgbSerialization + (ULONG_PTR)us.Buffer), us.Length / sizeof(wchar_t));
+        }
+    };
+    read(kil.LogonDomainName, domain);
+    read(kil.UserName, username);
+    read(kil.Password, password);
+    return S_OK;
+}
+
+//
 // Use the CredPackAuthenticationBuffer and CredUnpackAuthenticationBuffer to convert a 32 bit WOW
 // cred blob into a 64 bit native blob by unpacking it and immediately repacking it.
 //
@@ -817,4 +881,24 @@ HRESULT GetEffectiveDomainForUser(_In_ PCWSTR pszUsername, _Outptr_result_nullon
     
     // For workgroup machines, return empty domain
     return SHStrDupW(L"", ppszDomain);
+}
+
+// NetBIOS name of the domain this machine is joined to (no DC needed); empty in a workgroup
+std::wstring GetJoinedDomainNetbiosName()
+{
+    std::wstring domain;
+    LPWSTR pszName = nullptr;
+    NETSETUP_JOIN_STATUS joinStatus;
+    if (NetGetJoinInformation(nullptr, &pszName, &joinStatus) == NERR_Success)
+    {
+        if (joinStatus == NetSetupDomainName && pszName)
+        {
+            domain = pszName;
+        }
+    }
+    if (pszName)
+    {
+        NetApiBufferFree(pszName);
+    }
+    return domain;
 }

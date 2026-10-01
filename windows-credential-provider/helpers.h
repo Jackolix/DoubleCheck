@@ -15,6 +15,7 @@
 
 #include <windows.h>
 #include <strsafe.h>
+#include <string>
 
 #pragma warning(push)
 #pragma warning(disable: 4995)
@@ -84,6 +85,20 @@ void KerbInteractiveUnlockLogonUnpackInPlace(
     DWORD cb
     );
 
+//true if the serialization is a packed KERB_INTERACTIVE_UNLOCK_LOGON with a user name,
+//for example the password credential a Remote Desktop client sends
+bool IsPasswordSerialization(
+    _In_ const CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION &rcpcs
+    );
+
+//copies domain, user name and password (possibly CredProtect-ed) out of a password serialization
+HRESULT KerbInteractiveUnlockLogonReadPacked(
+    _In_ const CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION &rcpcs,
+    _Out_ std::wstring &domain,
+    _Out_ std::wstring &username,
+    _Out_ std::wstring &password
+    );
+
 HRESULT DomainUsernameStringAlloc(
     _In_ PCWSTR pwszDomain,
     _In_ PCWSTR pwszUsername,
@@ -96,3 +111,4 @@ HRESULT SplitDomainAndUsername(_In_ PCWSTR pszQualifiedUserName, _Outptr_result_
 HRESULT GetMachineDomainName(_Outptr_result_nullonfailure_ PWSTR *ppszDomain);
 BOOL IsMachineInDomain();
 HRESULT GetEffectiveDomainForUser(_In_ PCWSTR pszUsername, _Outptr_result_nullonfailure_ PWSTR *ppszDomain);
+std::wstring GetJoinedDomainNetbiosName(); // empty in a workgroup

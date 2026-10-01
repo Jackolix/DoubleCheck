@@ -7,20 +7,22 @@
 #include "helpers.h"
 
 // The indexes of each of the fields in our credential provider's tiles.
-// Multi-factor: password, OTP field, TOTP setup, and submit button
+// Multi-factor: user name ("Other user" tile only), password, OTP field, TOTP setup, and submit button.
+// LogonUI shows the fields in this order.
 enum SAMPLE_FIELD_ID
 {
-    SFI_PASSWORD = 0,
-    SFI_OTP_CODE = 1,
-    SFI_SUBMIT_BUTTON = 2,
-    SFI_TILEIMAGE = 3,
-    SFI_FAILURE_TEXT = 4,
-    SFI_QR_CODE_IMAGE = 5,
-    SFI_SETUP_INSTRUCTION = 6,
-    SFI_TOTP_INPUT = 7,
-    SFI_SETUP_BUTTON = 8,
-    SFI_GENERATE_CODE_BUTTON = 9,
-    SFI_NUM_FIELDS = 10,
+    SFI_USERNAME = 0,
+    SFI_PASSWORD = 1,
+    SFI_OTP_CODE = 2,
+    SFI_SUBMIT_BUTTON = 3,
+    SFI_TILEIMAGE = 4,
+    SFI_FAILURE_TEXT = 5,
+    SFI_QR_CODE_IMAGE = 6,
+    SFI_SETUP_INSTRUCTION = 7,
+    SFI_TOTP_INPUT = 8,
+    SFI_SETUP_BUTTON = 9,
+    SFI_GENERATE_CODE_BUTTON = 10,
+    SFI_NUM_FIELDS = 11,
 };
 
 // The first value indicates when the tile is displayed (selected, not selected)
@@ -40,6 +42,7 @@ struct FIELD_STATE_PAIR
 // The Field interactive state indicates when
 static const FIELD_STATE_PAIR s_rgFieldStatePairs[] =
 {
+    { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_USERNAME - shown on the "Other user" tile
     { CPFS_DISPLAY_IN_SELECTED_TILE,   CPFIS_FOCUSED },    // SFI_PASSWORD - initially visible and focused
     { CPFS_HIDDEN,                     CPFIS_NONE    },    // SFI_OTP_CODE - initially hidden
     { CPFS_DISPLAY_IN_SELECTED_TILE,   CPFIS_NONE    },    // SFI_SUBMIT_BUTTON
@@ -55,6 +58,7 @@ static const FIELD_STATE_PAIR s_rgFieldStatePairs[] =
 // Field descriptors for unlock and logon.
 static const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR s_rgCredProvFieldDescriptors[] =
 {
+    { SFI_USERNAME,          CPFT_EDIT_TEXT,     const_cast<LPWSTR>(L"User name")                         },
     { SFI_PASSWORD,          CPFT_PASSWORD_TEXT, const_cast<LPWSTR>(L"Password")                          },
     { SFI_OTP_CODE,          CPFT_EDIT_TEXT,     const_cast<LPWSTR>(L"Verification Code")                },
     { SFI_SUBMIT_BUTTON,     CPFT_SUBMIT_BUTTON, const_cast<LPWSTR>(L"Submit")                           },
