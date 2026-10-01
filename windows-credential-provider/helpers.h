@@ -66,6 +66,12 @@ HRESULT RetrieveNegotiateAuthPackage(
     _Out_ ULONG *pulAuthPackage
     );
 
+//log a packed credential on with LSA, as Winlogon does for the sign-in, and off again
+NTSTATUS LogonPackedCredential(
+    _In_ const CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION &rcpcs,
+    _Out_ NTSTATUS *pSubStatus
+    );
+
 //encrypt a password (if necessary) and copy it; if not, just copy it
 HRESULT ProtectIfNecessaryAndCopyPassword(
     _In_ PCWSTR pwzPassword,

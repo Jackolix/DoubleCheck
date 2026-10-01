@@ -36,6 +36,23 @@ static std::string WideStringToString(const std::wstring& wstr) {
     return result;
 }
 
+// Windows' own message for an error code, e.g. "The user name or password is incorrect."
+static std::wstring WindowsErrorMessage(DWORD dwError) {
+    std::wstring message;
+    PWSTR pwzMessage = nullptr;
+    DWORD cch = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+        nullptr, dwError, 0, reinterpret_cast<PWSTR>(&pwzMessage), 0, nullptr);
+    if (pwzMessage) {
+        message.assign(pwzMessage, cch);
+        LocalFree(pwzMessage);
+    }
+    message.erase(message.find_last_not_of(L" \r\n") + 1);
+    if (message.empty()) {
+        message = L"Windows could not check the password (error " + std::to_wstring(dwError) + L").";
+    }
+    return message;
+}
+
 CustomCredential::CustomCredential() :
     _cRef(1),
     _pCredProvCredentialEvents(nullptr),
@@ -46,6 +63,8 @@ CustomCredential::CustomCredential() :
     _fUserNameFromField(false),
     _fPasswordValidated(false),
     _fOtpStep(false),
+    _fPasswordChecked(false),
+    _fPasswordAccepted(false),
     _fRegistrationShown(false),
     _fTotpSetupMode(false),
     _hQRCodeBitmap(nullptr),
@@ -222,12 +241,9 @@ HRESULT CustomCredential::SetDeselected()
 
     HRESULT hr = S_OK;
 
-    // Clear password field securely
-    if (_rgFieldStrings[SFI_PASSWORD])
-    {
-        size_t lenPassword = wcslen(_rgFieldStrings[SFI_PASSWORD]);
-        SecureZeroMemory(_rgFieldStrings[SFI_PASSWORD], lenPassword * sizeof(*_rgFieldStrings[SFI_PASSWORD]));
-    }
+    // Clear the password and code securely. Whoever selects the tile next
+    // starts with the password again, not in the middle of the second factor.
+    ResetToPasswordStep(false);
 
     // Reset smart login flow state
     _smartLoginFlow = UserStatusResponse();
@@ -408,6 +424,12 @@ HRESULT CustomCredential::SetStringValue(DWORD dwFieldID, _In_ PCWSTR pwz)
         (CPFT_EDIT_TEXT == _rgCredProvFieldDescriptors[dwFieldID].cpft ||
             CPFT_PASSWORD_TEXT == _rgCredProvFieldDescriptors[dwFieldID].cpft))
     {
+        // Another user name or password needs its own check (see CheckPassword)
+        if (dwFieldID == SFI_USERNAME || dwFieldID == SFI_PASSWORD)
+        {
+            _fPasswordChecked = false;
+        }
+
         PWSTR* ppwszStored = &_rgFieldStrings[dwFieldID];
         CoTaskMemFree(*ppwszStored);
         hr = SHStrDupW(pwz, ppwszStored);
@@ -460,16 +482,32 @@ HRESULT CustomCredential::CommandLinkClicked(DWORD dwFieldID)
     return hr;
 }
 
+//
+// ICredentialProviderCredential::ReportResult
+//
+// LogonUI reports what Windows (LSA) made of the credential GetSerialization
+// returned. After a failure the tile goes back to the password step: the
+// second factor was for a sign-in that did not happen, and the user has to be
+// able to enter the password again (a new one after "password expired").
+//
 HRESULT CustomCredential::ReportResult(NTSTATUS ntsStatus,
     NTSTATUS ntsSubstatus,
     _Outptr_result_maybenull_ PWSTR* ppwszOptionalStatusText,
     _Out_ CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
 {
-    UNREFERENCED_PARAMETER(ntsStatus);
-    UNREFERENCED_PARAMETER(ntsSubstatus);
-
+    // No text of our own: LogonUI shows Windows' message for the status.
     *ppwszOptionalStatusText = nullptr;
     *pcpsiOptionalStatusIcon = CPSI_NONE;
+
+    if (ntsStatus != STATUS_SUCCESS)
+    {
+        WCHAR szStatus[64];
+        swprintf_s(szStatus, L"0x%08X, substatus 0x%08X", static_cast<unsigned int>(ntsStatus), static_cast<unsigned int>(ntsSubstatus));
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false,
+            std::wstring(L"Windows refused the sign-in: status ") + szStatus);
+
+        ResetToPasswordStep(true);
+    }
 
     return S_OK;
 }
@@ -553,95 +591,232 @@ HRESULT CustomCredential::GetFieldOptions(DWORD dwFieldID,
     return S_OK;
 }
 
-// Helper function to validate password against Windows credentials
-BOOL CustomCredential::ValidatePassword(PCWSTR pwzPassword)
+// Step 1 of a sign-in: asks Windows whether the password is right, so that
+// nobody without it reaches the second factor (and its lockout on the server).
+// On refusal, error is the message for the user. Never logs the password.
+//
+// One interactive logon with LSA (LogonPackedCredential), with the password
+// logon that GetSerialization packs for local users and "Other user" tiles.
+// LSA decrypts a CredProtect-ed password from a Remote Desktop client itself.
+// Interactive like LogonUser(LOGON32_LOGON_INTERACTIVE), and not a network
+// logon (LOGON32_LOGON_NETWORK), because a network logon
+// - has no cached credentials: domain users could not sign in without a
+//   domain controller in reach,
+// - is refused to accounts under "Deny access to this computer from the
+//   network" (local accounts, with the Microsoft security baselines).
+// A wrong password counts once towards the account lockout threshold, as on
+// the Windows password tile: Winlogon gets the credential only after this
+// check passed, and nothing here tries a second logon type or name.
+//
+// LSA returns these only after the password matched. The password step is
+// done, and Windows answers them itself after the second factor:
+// - STATUS_PASSWORD_EXPIRED, STATUS_PASSWORD_MUST_CHANGE: Winlogon has to get
+//   the credential so that Windows shows its change-password screen.
+// - STATUS_LOGON_TYPE_NOT_GRANTED: no "Allow log on locally", which a Remote
+//   Desktop sign-in does not need.
+BOOL CustomCredential::ValidatePassword(PCWSTR pwzPassword, std::wstring& error)
 {
     OutputDebugStringW(L"[2FA-DEBUG] ValidatePassword called\n");
     ApplicationLogger::GetInstance().LogDebug(L"Password validation started", L"CustomCredential");
+    CredentialUtilityManager& attempts = CredentialUtilityManager::GetInstance();
+    const std::wstring who = _pszQualifiedUserName ? _pszQualifiedUserName : L"";
+    error.clear();
 
     if (!pwzPassword || wcslen(pwzPassword) == 0)
     {
         OutputDebugStringW(L"[2FA-DEBUG] Empty password provided\n");
         ApplicationLogger::GetInstance().LogWarning(L"Empty password provided", L"CustomCredential");
+        error = L"Enter your password.";
         return FALSE;
     }
 
-    // For actual password validation, we need domain and username
-    if (!_pszQualifiedUserName)
+    // The account as the sign-in will use it. "Other user" and Remote Desktop
+    // tiles have it in _logonDomain/_logonUsername (a UPN has no domain). The
+    // other tiles have DOMAIN\name: MACHINE\name, CORP\name, MicrosoftAccount\email.
+    std::wstring domain = _logonDomain;
+    std::wstring username = _logonUsername;
+    if (username.empty())
     {
-        OutputDebugStringW(L"[2FA-DEBUG] No qualified username available for password validation\n");
+        const size_t slash = who.find(L'\\');
+        domain = slash == std::wstring::npos ? L"" : who.substr(0, slash);
+        username = slash == std::wstring::npos ? who : who.substr(slash + 1);
+    }
+    if (username.empty())
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] No user name available for password validation\n");
+        attempts.LogAuthenticationAttempt(who, false, L"No account name to check the password with");
+        error = L"Windows did not say which account this is. Choose the account again.";
         return FALSE;
     }
 
-    // FOR DEBUGGING: Skip actual password validation and always return TRUE
-    // Comment out this section for production use
-    OutputDebugStringW(L"[2FA-DEBUG] BYPASSING PASSWORD VALIDATION FOR TESTING - ALWAYS RETURNING TRUE\n");
-    return TRUE;
+    // Pack the logon as for CPUS_LOGON, also at unlock: an unlock message
+    // belongs to the session that Winlogon unlocks.
+    CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION cpcs = {};
+    PWSTR pwzProtectedPassword = nullptr;
+    HRESULT hr = ProtectIfNecessaryAndCopyPassword(pwzPassword, CPUS_LOGON, &pwzProtectedPassword);
+    if (SUCCEEDED(hr))
+    {
+        KERB_INTERACTIVE_UNLOCK_LOGON kiul;
+        hr = KerbInteractiveUnlockLogonInit(&domain[0], &username[0], pwzProtectedPassword, CPUS_LOGON, &kiul);
+        if (SUCCEEDED(hr))
+        {
+            hr = KerbInteractiveUnlockLogonPack(kiul, &cpcs.rgbSerialization, &cpcs.cbSerialization);
+        }
+        if (SUCCEEDED(hr))
+        {
+            hr = RetrieveNegotiateAuthPackage(&cpcs.ulAuthenticationPackage);
+        }
+    }
 
-    /* UNCOMMENT FOR PRODUCTION PASSWORD VALIDATION:
-    PWSTR pszDomain = nullptr;
-    PWSTR pszUsername = nullptr;
+    NTSTATUS status = STATUS_UNSUCCESSFUL;
+    NTSTATUS subStatus = STATUS_SUCCESS;
+    if (SUCCEEDED(hr))
+    {
+        status = LogonPackedCredential(cpcs, &subStatus);
+        if (status == STATUS_ACCOUNT_RESTRICTION && subStatus != STATUS_SUCCESS)
+        {
+            status = subStatus; // the restriction itself, as LogonUser reports it
+        }
+    }
 
-    // Split the qualified username (domain\username)
-    HRESULT hr = SplitDomainAndUsername(_pszQualifiedUserName, &pszDomain, &pszUsername);
+    if (cpcs.rgbSerialization)
+    {
+        SecureZeroMemory(cpcs.rgbSerialization, cpcs.cbSerialization);
+        CoTaskMemFree(cpcs.rgbSerialization);
+    }
+    if (pwzProtectedPassword)
+    {
+        SecureZeroMemory(pwzProtectedPassword, wcslen(pwzProtectedPassword) * sizeof(*pwzProtectedPassword));
+        CoTaskMemFree(pwzProtectedPassword);
+    }
+
     if (FAILED(hr))
     {
-        OutputDebugStringW(L"[2FA-DEBUG] Failed to split domain and username\n");
+        WCHAR szError[64];
+        swprintf_s(szError, L"Windows could not check the password (error 0x%08X).", static_cast<unsigned int>(hr));
+        error = szError;
+        attempts.LogAuthenticationAttempt(who, false, std::wstring(L"Could not pack the credential for the password check: ") + szError);
         return FALSE;
     }
 
-    BOOL isValid = FALSE;
-    HANDLE hToken = nullptr;
+    WCHAR szStatus[32];
+    swprintf_s(szStatus, L" (status 0x%08X)", static_cast<unsigned int>(status));
 
-    // Use LogonUser to validate credentials without creating a full logon session
-    if (LogonUser(
-        pszUsername,
-        pszDomain,
-        pwzPassword,
-        LOGON32_LOGON_NETWORK,          // Network logon - doesn't affect interactive session
-        LOGON32_PROVIDER_DEFAULT,       // Use default provider
-        &hToken))
+    switch (status)
     {
-        isValid = TRUE;
-        CloseHandle(hToken);
-        OutputDebugStringW(L"[2FA-DEBUG] Password validation successful\n");
-        ApplicationLogger::GetInstance().LogInfo(L"Password validation successful", L"CustomCredential");
+    case STATUS_SUCCESS:
+        attempts.LogAuthenticationAttempt(who, true, L"Windows accepted the password");
+        return TRUE;
+
+    case STATUS_PASSWORD_EXPIRED:
+    case STATUS_PASSWORD_MUST_CHANGE:
+    case STATUS_LOGON_TYPE_NOT_GRANTED:
+        attempts.LogAuthenticationAttempt(who, true, L"Windows accepted the password; the sign-in itself will answer: " +
+            WindowsErrorMessage(LsaNtStatusToWinError(status)) + szStatus);
+        return TRUE;
+
+    default:
+        // Wrong password, account locked out or disabled, no domain controller
+        // and no cached credentials, ...: the sign-in would fail the same way.
+        error = WindowsErrorMessage(LsaNtStatusToWinError(status));
+        attempts.LogAuthenticationAttempt(who, false, L"Windows refused the password: " + error + szStatus);
+        return FALSE;
     }
-    else
-    {
-        // Check the error - if it's wrong password vs account locked, etc.
-        DWORD dwError = GetLastError();
+}
 
-        // Log different error types for debugging
-        std::wstring errorReason;
-        switch (dwError) {
-        case ERROR_LOGON_FAILURE:
-            errorReason = L"Invalid password";
-            break;
-        case ERROR_ACCOUNT_LOCKED_OUT:
-            errorReason = L"Account locked";
-            break;
-        case ERROR_PASSWORD_EXPIRED:
-            errorReason = L"Password expired";
-            break;
-        default:
-            errorReason = L"Logon failed with error " + std::to_wstring(dwError);
-            break;
+// Windows' verdict on the password of the current submit, asked once.
+// Connect() asks first (LogonUI calls it before GetSerialization() and shows
+// its status message), so that a YubiKey touch is only asked for with the
+// right password. GetSerialization() takes that verdict, or asks itself when
+// LogonUI did not call Connect(). Either way one submit is one logon attempt.
+// The verdict is dropped when Connect() starts the next submit, when the user
+// name or password field changes, and by ResetToPasswordStep().
+bool CustomCredential::CheckPassword()
+{
+    if (!_fPasswordChecked)
+    {
+        _fPasswordAccepted = ValidatePassword(GetPassword(), _passwordError) != FALSE;
+        _fPasswordChecked = true;
+    }
+    return _fPasswordAccepted;
+}
+
+// GetSerialization: Windows refused the password. Shows Windows' message and
+// asks for the password again.
+HRESULT CustomCredential::ReportPasswordRefused(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+                                                PWSTR* ppwszOptionalStatusText,
+                                                CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
+{
+    OutputDebugStringW(L"[2FA-DEBUG] Password validation failed\n");
+
+    *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+    *pcpsiOptionalStatusIcon = CPSI_ERROR;
+    HRESULT hr = SHStrDupW(_passwordError.c_str(), ppwszOptionalStatusText);
+
+    ResetToPasswordStep(true);
+    return hr;
+}
+
+// Back to the password step, as after Initialize(): empty password and code,
+// password field shown, and the next submit starts with the password check.
+//
+// fForgetRemotePassword: Windows refused the sign-in, so a password that a
+// Remote Desktop client sent is of no use any more. The tile shows its
+// password field instead. Deselecting the tile keeps that password.
+void CustomCredential::ResetToPasswordStep(bool fForgetRemotePassword)
+{
+    OutputDebugStringW(L"[2FA-DEBUG] ResetToPasswordStep called\n");
+
+    _fPasswordValidated = false;
+    _fOtpStep = false;
+    _fPasswordChecked = false;
+    _fPasswordAccepted = false;
+
+    for (DWORD dwFieldID : { SFI_PASSWORD, SFI_OTP_CODE })
+    {
+        if (_rgFieldStrings[dwFieldID])
+        {
+            SecureZeroMemory(_rgFieldStrings[dwFieldID], wcslen(_rgFieldStrings[dwFieldID]) * sizeof(*_rgFieldStrings[dwFieldID]));
+        }
+    }
+
+    // Remote Desktop tile: from now on like an "Other user" tile with a fixed user name
+    bool fPasswordFieldAdded = false;
+    if (fForgetRemotePassword && !_remotePassword.empty())
+    {
+        SecureZeroMemory(&_remotePassword[0], _remotePassword.size() * sizeof(wchar_t));
+        _remotePassword.clear();
+        _rgFieldStatePairs[SFI_PASSWORD] = { CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_FOCUSED };
+        fPasswordFieldAdded = true;
+    }
+
+    if (_pCredProvCredentialEvents)
+    {
+        _pCredProvCredentialEvents->BeginFieldUpdates();
+
+        // Undo SwitchToOtpStep / SwitchToSmartOtpStep
+        _pCredProvCredentialEvents->SetFieldString(CREDENTIAL_INTERFACE_CAST, SFI_OTP_CODE, L"");
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_OTP_CODE, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_SETUP_INSTRUCTION, CPFS_HIDDEN);
+        if (_fUserNameFromField)
+        {
+            _pCredProvCredentialEvents->SetFieldInteractiveState(CREDENTIAL_INTERFACE_CAST, SFI_USERNAME, CPFIS_NONE);
         }
 
-        std::wstring debugMsg = L"[2FA-DEBUG] Password validation failed: " + errorReason + L"\n";
-        OutputDebugStringW(debugMsg.c_str());
+        _pCredProvCredentialEvents->SetFieldString(CREDENTIAL_INTERFACE_CAST, SFI_PASSWORD, L"");
+        if (_remotePassword.empty())
+        {
+            _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_PASSWORD, CPFS_DISPLAY_IN_SELECTED_TILE);
+            _pCredProvCredentialEvents->SetFieldInteractiveState(CREDENTIAL_INTERFACE_CAST, SFI_PASSWORD, CPFIS_FOCUSED);
+            if (fPasswordFieldAdded)
+            {
+                // The submit button was next to the user name (see GetSubmitButtonValue)
+                _pCredProvCredentialEvents->SetFieldSubmitButton(CREDENTIAL_INTERFACE_CAST, SFI_SUBMIT_BUTTON, SFI_PASSWORD);
+            }
+        }
 
-        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, errorReason);
-        isValid = FALSE;
+        _pCredProvCredentialEvents->EndFieldUpdates();
     }
-
-    // Clean up
-    CoTaskMemFree(pszDomain);
-    CoTaskMemFree(pszUsername);
-
-    return isValid;
-    */
 }
 
 // Switch from password step to OTP step
@@ -957,6 +1132,8 @@ HRESULT CustomCredential::InitializeFields(CREDENTIAL_PROVIDER_USAGE_SCENARIO cp
     _cpus = cpus;
     _fPasswordValidated = false;
     _fOtpStep = false;
+    _fPasswordChecked = false;
+    _fPasswordAccepted = false;
     _fRegistrationShown = false;
 
     // Copy the field descriptors for each field
@@ -1191,14 +1368,9 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
         OutputDebugStringW(L"[2FA-DEBUG] 2FA disabled - using standard auth\n");
 
         // Validate password first
-        if (!ValidatePassword(GetPassword()))
+        if (!CheckPassword())
         {
-            // Invalid password
-            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-            hr = SHStrDupW(L"Invalid password", ppwszOptionalStatusText);
-            *pcpsiOptionalStatusIcon = CPSI_ERROR;
-            CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"Invalid password (2FA disabled)");
-            return hr;
+            return ReportPasswordRefused(pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
         }
 
         // Password is valid, complete authentication without OTP
@@ -1215,10 +1387,11 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
 
         if (!_fPasswordValidated)
         {
-            // Step 1: Validate password
+            // Step 1: Windows' verdict on the password. Connect() has usually
+            // asked already; nothing of the second factor happens without it.
             OutputDebugStringW(L"[2FA-DEBUG] Step 1: Validating password\n");
 
-            if (ValidatePassword(GetPassword()))
+            if (CheckPassword())
             {
                 _fPasswordValidated = true;
                 OutputDebugStringW(L"[2FA-DEBUG] Password validation successful\n");
@@ -1392,13 +1565,7 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
             }
             else
             {
-                // Invalid password
-                *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-                hr = SHStrDupW(L"Invalid password", ppwszOptionalStatusText);
-                *pcpsiOptionalStatusIcon = CPSI_ERROR;
-                CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"Invalid password");
-                OutputDebugStringW(L"[2FA-DEBUG] Password validation failed\n");
-                return hr;
+                return ReportPasswordRefused(pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
             }
         }
         else
@@ -2069,9 +2236,13 @@ HRESULT CustomCredential::ConvertBase64ToBitmap(const std::string& base64Data, H
 // Called by Windows LogonUI AFTER SetSelected() and BEFORE GetSerialization().
 // This is the officially supported location for long-running authentication operations.
 //
+// On a submit in the password step, Connect() first has Windows check the
+// password (CheckPassword). Without the right password it does nothing else,
+// and GetSerialization() reports the refusal.
+//
 // Flow for YubiKey with touch_policy="ALWAYS":
 //   1. SetSelected() pre-fetches user status (including touch_policy) into _smartLoginFlow
-//   2. Connect() is called and checks _smartLoginFlow.touch_policy
+//   2. Connect() is called, checks the password and then _smartLoginFlow.touch_policy
 //   3. If touch_policy is "ALWAYS":
 //      - Shows status message "Please touch your YubiKey when it blinks..."
 //      - Starts background thread to perform YubiKey OATH operation (which blocks waiting for touch)
@@ -2079,17 +2250,37 @@ HRESULT CustomCredential::ConvertBase64ToBitmap(const std::string& base64Data, H
 //      - Stores generated OTP code in _threadOtpCode for later use
 //   4. GetSerialization() retrieves the stored OTP code and performs authentication
 //
-// For YubiKey with touch_policy="NEVER", Connect() does nothing and GetSerialization()
-// generates the code directly (no user interaction needed).
+// For YubiKey with touch_policy="NEVER", Connect() only checks the password and
+// GetSerialization() generates the code directly (no user interaction needed).
 //
 HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
 {
     OutputDebugStringW(L"[2FA-DEBUG] Connect called\n");
 
-    // "Other user" tile: the account is known only now, SetSelected could not pre-fetch
-    if (_fUserNameFromField && !_fPasswordValidated && SUCCEEDED(ResolveTypedUserName()))
+    // Password step: Windows checks the password before anything of the second
+    // factor happens. GetSerialization() reports a refusal.
+    if (!_fPasswordValidated)
     {
-        PrefetchUserStatus();
+        _fPasswordChecked = false; // a new submit gets a new verdict
+
+        // "Other user" tile: the account is known only now
+        if (_fUserNameFromField && FAILED(ResolveTypedUserName()))
+        {
+            return S_OK;
+        }
+
+        pqcws->SetStatusMessage(L"Checking your password...");
+        if (!CheckPassword())
+        {
+            OutputDebugStringW(L"[2FA-DEBUG] Windows refused the password - skipping Connect handling\n");
+            return S_OK;
+        }
+
+        // "Other user" tile: SetSelected could not pre-fetch
+        if (_fUserNameFromField)
+        {
+            PrefetchUserStatus();
+        }
     }
 
     // Only handle YubiKey authentication if touch is required

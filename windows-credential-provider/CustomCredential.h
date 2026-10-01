@@ -146,10 +146,15 @@ private:
     virtual ~CustomCredential();
 
     // Core authentication methods
-    BOOL ValidatePassword(PCWSTR pwzPassword);
+    BOOL ValidatePassword(PCWSTR pwzPassword, std::wstring& error);
+    bool CheckPassword();
+    HRESULT ReportPasswordRefused(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+                                  PWSTR* ppwszOptionalStatusText,
+                                  CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
     BOOL ValidateOtpCode(PCWSTR pwzOtpCode);
     HRESULT SwitchToOtpStep();
     HRESULT SwitchToSmartOtpStep();
+    void ResetToPasswordStep(bool fForgetRemotePassword);
     HRESULT PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr, 
                                        PWSTR* ppwszOptionalStatusText, 
                                        CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
@@ -205,6 +210,11 @@ private:
     // Multi-factor authentication state
     bool                                    _fPasswordValidated;
     bool                                    _fOtpStep;
+
+    // Windows' verdict on the password for the current submit (see CheckPassword)
+    bool                                    _fPasswordChecked;
+    bool                                    _fPasswordAccepted;
+    std::wstring                            _passwordError;
 
     // Registration state
     bool                                    _fRegistrationShown;

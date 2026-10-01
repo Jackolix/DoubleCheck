@@ -378,6 +378,62 @@ HRESULT RetrieveNegotiateAuthPackage(_Out_ ULONG *pulAuthPackage)
 }
 
 //
+// Logs a packed credential on with LSA and off again, to learn what LSA makes
+// of it. This is the request Winlogon sends for the sign-in when
+// GetSerialization returns the credential: same package, same buffer. LSA
+// decrypts a CredProtect-ed password in it and resolves the account name as
+// it will then.
+//
+// Interactive logon: it uses cached credentials when no domain controller is
+// in reach, which a network logon does not.
+//
+// Returns LSA's status. *pSubStatus is the reason behind STATUS_ACCOUNT_RESTRICTION.
+//
+NTSTATUS LogonPackedCredential(
+    _In_ const CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION &rcpcs,
+    _Out_ NTSTATUS *pSubStatus
+    )
+{
+    *pSubStatus = 0;
+
+    LSA_STRING lsaszOrigin;
+    _LsaInitString(&lsaszOrigin, "DoubleCheck");
+
+    // An untrusted connection is enough for a logon, as for LogonUser.
+    HANDLE hLsa;
+    NTSTATUS status = LsaConnectUntrusted(&hLsa);
+    if (SUCCEEDED(HRESULT_FROM_NT(status)))
+    {
+        TOKEN_SOURCE source = {};
+        CopyMemory(source.SourceName, "DblCheck", sizeof(source.SourceName));
+        AllocateLocallyUniqueId(&source.SourceIdentifier);
+
+        PVOID pvProfile = nullptr;
+        ULONG cbProfile = 0;
+        LUID logonId = {};
+        HANDLE hToken = nullptr;
+        QUOTA_LIMITS quotas = {};
+
+        status = LsaLogonUser(hLsa, &lsaszOrigin, Interactive, rcpcs.ulAuthenticationPackage,
+            rcpcs.rgbSerialization, rcpcs.cbSerialization, nullptr, &source,
+            &pvProfile, &cbProfile, &logonId, &hToken, &quotas, pSubStatus);
+
+        if (pvProfile)
+        {
+            LsaFreeReturnBuffer(pvProfile);
+        }
+        if (hToken)
+        {
+            // Closing the only handle to the token ends the logon session.
+            CloseHandle(hToken);
+        }
+        LsaDeregisterLogonProcess(hLsa);
+    }
+
+    return status;
+}
+
+//
 // Return a copy of pwzToProtect encrypted with the CredProtect API.
 //
 // pwzToProtect must not be NULL or the empty string.

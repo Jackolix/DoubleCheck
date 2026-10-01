@@ -23,15 +23,70 @@ CLSID `{5fd3d285-0dd9-4362-8855-e0abaacd4af6}`.
 | `YubiKeyOATH.cpp`, `YubiKeyOTP.cpp` | PC/SC access to YubiKey OATH and OTP slots |
 | `ConfigService.cpp` | Settings in `HKLM\SOFTWARE\DoubleCheck\2FA` |
 
-Sign-in steps in `GetSerialization`:
+Sign-in steps, on each submit (`Connect`, then `GetSerialization`):
 
-1. Check the password with Windows.
+1. Check the password with Windows (see [Password check](#password-check)).
+   Refused → show Windows' message and ask for the password again. Nothing
+   below happens without the right password.
 2. `POST /client/users/status`: locked? needs enrollment? primary factor? seamless YubiKey? offline allowed?
 3. Locked, or enrollment required but not allowed → refuse with a message.
 4. No factor yet → let the sign-in continue; RegisterUI enrolls before the desktop.
 5. YubiKey OATH primary → read the code from the key and verify without showing a field.
 6. Otherwise show the code field; verify with `POST /client/auth/verify`.
 7. Server unreachable → check the code against the offline secret, if any.
+8. Hand the credential to Windows. If Windows refuses the sign-in
+   (`ReportResult`), the tile goes back to step 1.
+
+The user status is also fetched when a tile is selected, because `Connect`
+needs the YubiKey touch policy. Nothing of it is shown or acted on before
+step 1 has passed.
+
+### Password check
+
+Before anything of the second factor, the credential provider asks Windows
+whether the password is right: one interactive logon with LSA
+(`LsaLogonUser`, logon type *Interactive*, `LogonPackedCredential` in
+`helpers.cpp`), after which the token is closed again. Without the password
+nobody reaches the code prompt, so knowing a user name is not enough to lock
+an account's second factor with wrong codes.
+
+- **The request** is the packed password logon (`KERB_INTERACTIVE_LOGON`
+  with domain, user name and password) that the tile returns for local users
+  and *Other user* sign-ins. LSA resolves the name and decrypts a
+  `CredProtect`-ed password from a Remote Desktop client as it does at the
+  sign-in. Listed users that are not local accounts are checked with the
+  `DOMAIN\name` on their tile (`CORP\name`, `MicrosoftAccount\email`,
+  `AzureAD\...`).
+- **Interactive, not network logon** (`LOGON32_LOGON_NETWORK`). A network
+  logon has no cached credentials, so domain users could not sign in without
+  a domain controller in reach, and it is refused to accounts under *Deny
+  access to this computer from the network* (local accounts, with the
+  Microsoft security baselines).
+- **Account lockout:** a wrong password is one failed logon per submit, as on
+  the Windows password tile. Winlogon gets the credential only after the
+  check passed, and the check never retries with another logon type or name.
+  With the right password the Security log shows two logons (event 4624):
+  the check and the sign-in.
+- **The password is right, but Windows will object:** *password expired*,
+  *password must be changed* and *logon type not granted* (no *Allow log on
+  locally*, which a Remote Desktop sign-in does not need) come only after the
+  password matched. The sign-in continues to the second factor, and Windows
+  answers afterwards as without DoubleCheck, for example with its
+  change-password screen.
+- **Everything else stops the sign-in** with Windows' message: wrong password
+  or user name, account locked out or disabled, no domain controller and no
+  cached credentials.
+
+`Connect` runs the check first, with a status message, so that a YubiKey
+touch is only asked for with the right password. `GetSerialization` uses that
+result, or checks itself if LogonUI did not call `Connect`: one submit is one
+logon attempt.
+
+The tile returns to the password step (password and code cleared, password
+field shown) when Windows refuses the password, when Windows refuses the
+sign-in after the second factor (`ReportResult`), and when the tile is
+deselected. A Remote Desktop tile whose password was refused shows its
+password field from then on.
 
 Tiles:
 
@@ -147,3 +202,21 @@ Check with the filter on:
   `TwoFARequireForRdp` = 0 it signs in as before.
 - An expired password can still be changed (`CPUS_CHANGE_PASSWORD`).
 - Safe Mode shows the password tile (`SafeModeBreakGlass` = 1) or not (0).
+
+Check the password step (see [Password check](#password-check)) with a local
+account, a domain account, and a Microsoft or Entra ID account if you use
+them:
+
+- A wrong password shows Windows' message, no code prompt and no YubiKey
+  touch prompt, and counts once towards the account lockout threshold.
+- The right password leads to the code prompt, also for a domain account
+  without a domain controller in reach (cached credentials).
+- An expired password, or *User must change password at next logon*, leads to
+  the code prompt and then to Windows' change-password screen. Afterwards the
+  tile asks for the password again.
+- A wrong password that gets past the check anyway (change it on another
+  machine between the two steps) is refused by Windows, and the tile is back
+  at the password field.
+- RDP with Network Level Authentication still asks only for the code. A user
+  who may sign in through Remote Desktop but not locally gets in.
+- Selecting another tile and coming back starts with the password again.

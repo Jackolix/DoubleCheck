@@ -49,6 +49,10 @@ copy a known TOTP seed onto another user's row.
 
 ## Windows client
 
+- The second factor starts only after Windows accepted the password (see
+  [Password check](windows-client.md#password-check)). At the sign-in screen,
+  knowing a user name is not enough to reach the code prompt or to lock an
+  account's second factor with wrong codes.
 - The machine credential identifies the machine and its tenant. It is stored in
   `HKLM\SOFTWARE\DoubleCheck\2FA`.
 - The enrollment token is deleted from the registry after registration.
