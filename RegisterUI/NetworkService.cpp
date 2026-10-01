@@ -284,13 +284,25 @@ bool NetworkService::SendHttpRequest(const std::string& path, const std::string&
     return true;
 }
 
+// The account fields of every request about a user (see ClientUserRef in api/openapi.yaml).
+std::string NetworkService::AccountJson(const AccountRef& account) {
+    std::string json = "\"username\":\"" + EscapeJsonString(account.username) + "\","
+                       "\"domain\":\"" + EscapeJsonString(account.domain) + "\"";
+    if (!account.type.empty()) {
+        json += ",\"account_type\":\"" + EscapeJsonString(account.type) + "\"";
+    }
+    if (!account.sid.empty()) {
+        json += ",\"sid\":\"" + EscapeJsonString(account.sid) + "\"";
+    }
+    return json;
+}
+
 // JSON creation methods (simplified implementations)
 std::string NetworkService::CreateJsonFromUserStatusRequest(const UserStatusRequest& request) {
     std::ostringstream json;
     json << "{"
          << "\"machine_guid\":\"" << EscapeJsonString(request.machine_guid) << "\","
-         << "\"username\":\"" << EscapeJsonString(request.username) << "\","
-         << "\"domain\":\"" << EscapeJsonString(request.domain) << "\""
+         << AccountJson(request.account)
          << "}";
     return json.str();
 }
@@ -298,8 +310,7 @@ std::string NetworkService::CreateJsonFromUserStatusRequest(const UserStatusRequ
 std::string NetworkService::CreateJsonFromTOTPRequest(const TOTPRegistrationRequest& request) {
     std::ostringstream json;
     json << "{"
-         << "\"username\":\"" << EscapeJsonString(request.username) << "\","
-         << "\"domain\":\"" << EscapeJsonString(request.domain) << "\","
+         << AccountJson(request.account) << ","
          << "\"device_name\":\"" << EscapeJsonString(request.device_name) << "\","
          << "\"method_type\":\"totp\""
          << "}";
@@ -309,8 +320,7 @@ std::string NetworkService::CreateJsonFromTOTPRequest(const TOTPRegistrationRequ
 std::string NetworkService::CreateJsonFromTOTPVerifyRequest(const TOTPVerificationRequest& request) {
     std::ostringstream json;
     json << "{"
-         << "\"username\":\"" << EscapeJsonString(request.username) << "\","
-         << "\"domain\":\"" << EscapeJsonString(request.domain) << "\","
+         << AccountJson(request.account) << ","
          << "\"otp_code\":\"" << EscapeJsonString(request.otp_code) << "\","
          << "\"method_id\":\"" << EscapeJsonString(request.method_id) << "\""
          << "}";
@@ -320,8 +330,7 @@ std::string NetworkService::CreateJsonFromTOTPVerifyRequest(const TOTPVerificati
 std::string NetworkService::CreateJsonFromYubiKeyOATHRequest(const YubiKeyOATHRegistrationRequest& request) {
     std::ostringstream json;
     json << "{"
-         << "\"username\":\"" << EscapeJsonString(request.username) << "\","
-         << "\"domain\":\"" << EscapeJsonString(request.domain) << "\","
+         << AccountJson(request.account) << ","
          << "\"device_name\":\"" << EscapeJsonString(request.device_name) << "\","
          << "\"method_type\":\"" << (request.oath_type == "hotp" ? "yubikey_hotp" : "yubikey_totp") << "\","
          << "\"touch_policy\":\"" << (request.touch_policy == "ALWAYS" ? "ALWAYS" : "NEVER") << "\""
@@ -332,8 +341,7 @@ std::string NetworkService::CreateJsonFromYubiKeyOATHRequest(const YubiKeyOATHRe
 std::string NetworkService::CreateJsonFromYubiKeyOTPRequest(const YubiKeyOTPSetupRequest& request) {
     std::ostringstream json;
     json << "{"
-         << "\"username\":\"" << EscapeJsonString(request.username) << "\","
-         << "\"domain\":\"" << EscapeJsonString(request.domain) << "\","
+         << AccountJson(request.account) << ","
          << "\"device_name\":\"" << EscapeJsonString(request.device_name) << "\","
          << "\"slot\":" << request.slot << ","
          << "\"method_type\":\"" << EscapeJsonString(request.method_type) << "\""

@@ -11,6 +11,8 @@
 #include <memory>
 #include <vector>
 
+#include "AccountIdentity.h"
+
 #pragma comment(lib, "winhttp.lib")
 
 // Forward declarations
@@ -22,8 +24,7 @@ struct MachineRegistrationResponse;
 // Authentication request structure
 struct AuthRequest {
     std::wstring machine_guid;
-    std::wstring username;
-    std::wstring domain;
+    AccountIdentity account;
     std::wstring otp_code;
     std::wstring method_type;
     std::wstring session_id;
@@ -46,8 +47,7 @@ struct AuthResponse {
 
 // TOTP Registration request
 struct TOTPRegistrationRequest {
-    std::wstring username;
-    std::wstring domain;
+    AccountIdentity account;
     std::wstring device_name;
 };
 
@@ -64,8 +64,7 @@ struct TOTPRegistrationResponse {
 
 // TOTP Verification request
 struct TOTPVerificationRequest {
-    std::wstring username;
-    std::wstring domain;
+    AccountIdentity account;
     std::wstring otp_code;
     std::wstring setup_token;
     std::wstring method_id;
@@ -73,8 +72,7 @@ struct TOTPVerificationRequest {
 
 // YubiKey OATH Registration request
 struct YubiKeyOATHRegistrationRequest {
-    std::wstring username;
-    std::wstring domain;
+    AccountIdentity account;
     std::wstring device_name;
     int slot = 1; // YubiKey OATH slot (1-64)
     std::wstring oath_type = L"hotp"; // "hotp" or "totp"
@@ -82,8 +80,7 @@ struct YubiKeyOATHRegistrationRequest {
 
 // YubiKey OTP registration request (different from OATH)
 struct YubiKeyOTPSetupRequest {
-    std::wstring username;
-    std::wstring domain;
+    AccountIdentity account;
     std::wstring device_name;
     int slot = 1; // YubiKey OTP slot (1 or 2)
     std::wstring method_type = L"otp"; // "otp" or "oath"
@@ -106,8 +103,7 @@ struct YubiKeyOTPSetupResponse {
 // User status request
 struct UserStatusRequest {
     std::wstring machine_guid;
-    std::wstring username;
-    std::wstring domain;
+    AccountIdentity account;
 };
 
 // Method info for user status response
@@ -157,8 +153,7 @@ struct UserStatusResponse {
 
 // Seamless YubiKey authentication request
 struct SeamlessAuthRequest {
-    std::wstring username;
-    std::wstring domain;
+    AccountIdentity account;
     std::wstring otp_code;  // Generated OATH code from client-side YubiKey
 };
 
@@ -264,6 +259,7 @@ private:
     // Utility methods
     std::wstring UrlEncode(const std::wstring& value);
     std::wstring EscapeJsonString(const std::wstring& str);
+    std::wstring AccountJson(const AccountIdentity& account);
     std::wstring GetMachineGuid();
     void LogNetworkRequest(const std::wstring& method, const std::wstring& path, const std::wstring& status);
 

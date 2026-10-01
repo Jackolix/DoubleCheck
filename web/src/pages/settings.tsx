@@ -93,6 +93,11 @@ const enforcement = [
   ["disabled", "Nobody", "Sign-in works with the password alone. Use this only for troubleshooting."],
 ] as const
 
+const localAccounts = [
+  ["included", "Same as other accounts", "Each machine's local accounts are its own users: the administrator of PC01 enrolls on PC01 only."],
+  ["password_only", "Password only", "Local accounts are never asked for a second factor, for example when they are LAPS-managed break-glass accounts."],
+] as const
+
 export function SettingsPage() {
   const qc = useQueryClient()
   const { canWrite, mode } = useRole()
@@ -133,6 +138,25 @@ export function SettingsPage() {
               </label>
             ))}
           </RadioGroup>
+          <fieldset className="pt-2">
+            <legend className="mb-3">Local accounts</legend>
+            <RadioGroup
+              value={s.local_accounts}
+              onValueChange={(v) => set({ local_accounts: v as Settings["local_accounts"] })}
+              className="gap-3"
+              disabled={ro}
+            >
+              {localAccounts.map(([v, l, hint]) => (
+                <label key={v} className="flex items-start gap-3">
+                  <RadioGroupItem value={v} className="mt-0.5" />
+                  <span>
+                    {l}
+                    <span className="block text-xs text-muted-foreground">{hint}</span>
+                  </span>
+                </label>
+              ))}
+            </RadioGroup>
+          </fieldset>
         </Group>
 
         <Group title="Enrollment" description="How users get their second factor.">

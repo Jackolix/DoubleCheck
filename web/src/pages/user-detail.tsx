@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, KeyRound, MoreHorizontal, Plus, Star, Trash2, Unlock } from "lucide-react"
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { Link, useNavigate, useParams } from "react-router"
 import { toast } from "sonner"
 
@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { dateTime, methodTypeName, relative, userKey } from "@/lib/format"
+import { accountTypeName, dateTime, methodTypeName, relative, userKey } from "@/lib/format"
 import { useRole } from "@/lib/session"
 import { UserState } from "./users"
 
@@ -333,6 +333,11 @@ export function UserDetailPage() {
         <Facts
           items={[
             ["Windows account", <span className="font-mono">{key}</span>],
+            ["Account type", accountTypeName(u)],
+            ...(u.sid ? ([["SID", <span className="font-mono break-all">{u.sid}</span>]] as [string, ReactNode][]) : []),
+            ...(u.entra_sid
+              ? ([["Entra ID SID", <span className="font-mono break-all">{u.entra_sid}</span>]] as [string, ReactNode][])
+              : []),
             ["Added", `${dateTime(u.created_at)} (${u.source === "workstation" ? "first sign-in" : u.source})`],
             ["Last sign-in", relative(u.last_login_at)],
             ["Failed codes in a row", u.failed_attempts],

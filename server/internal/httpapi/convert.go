@@ -54,7 +54,8 @@ func (h *Handler) toMe(s *app.AdminSession) api.Me {
 }
 
 func toUser(u *store.UserWithCounts) api.User {
-	return api.User{Id: u.ID, Username: u.Username, Domain: u.Domain, DisplayName: u.DisplayName, Email: u.Email,
+	return api.User{Id: u.ID, Username: u.Username, Domain: u.Domain, AccountType: api.AccountType(u.AccountType),
+		MachineId: u.MachineID, Sid: u.SID, EntraSid: u.EntraSID, DisplayName: u.DisplayName, Email: u.Email,
 		Source: api.UserSource(u.Source), Enabled: u.Enabled, MfaExempt: u.MFAExempt, Enrolled: u.ActiveMethods > 0,
 		MethodCount: u.MethodCount, FailedAttempts: u.FailedAttempts, LockedUntil: lockedUntil(u.LockedUntil),
 		LastLoginAt: u.LastLoginAt, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt}
@@ -105,8 +106,8 @@ func toAuditEvents(es []store.AuditEvent) []api.AuditEvent {
 }
 
 func toSettings(s app.Settings) api.Settings {
-	out := api.Settings{Enforcement: api.Enforcement(s.Enforcement), SelfEnrollment: s.SelfEnrollment,
-		AutoCreateUsers: s.AutoCreateUsers, LockoutThreshold: s.LockoutThreshold, LockoutMinutes: s.LockoutMinutes,
+	out := api.Settings{Enforcement: api.Enforcement(s.Enforcement), LocalAccounts: api.LocalAccountPolicy(s.LocalAccounts),
+		SelfEnrollment: s.SelfEnrollment, AutoCreateUsers: s.AutoCreateUsers, LockoutThreshold: s.LockoutThreshold, LockoutMinutes: s.LockoutMinutes,
 		AutoRegistration: s.AutoRegistration, ClientHeartbeatMinutes: s.ClientHeartbeatMinutes}
 	for _, m := range s.AllowedMethods {
 		out.AllowedMethods = append(out.AllowedMethods, api.MethodType(m))
@@ -116,7 +117,7 @@ func toSettings(s app.Settings) api.Settings {
 }
 
 func fromSettings(in api.Settings) app.Settings {
-	s := app.Settings{Enforcement: string(in.Enforcement), SelfEnrollment: in.SelfEnrollment,
+	s := app.Settings{Enforcement: string(in.Enforcement), LocalAccounts: string(in.LocalAccounts), SelfEnrollment: in.SelfEnrollment,
 		AutoCreateUsers: in.AutoCreateUsers, LockoutThreshold: in.LockoutThreshold, LockoutMinutes: in.LockoutMinutes,
 		AutoRegistration: in.AutoRegistration, ClientHeartbeatMinutes: in.ClientHeartbeatMinutes,
 		Offline: app.OfflineSettings{Enabled: in.OfflineLogin.Enabled, RequireTPM: in.OfflineLogin.RequireTpm, MaxDays: in.OfflineLogin.MaxDays}}

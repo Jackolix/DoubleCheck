@@ -229,7 +229,7 @@ bool NetworkService::CheckUserStatus(const UserStatusRequest& request, UserStatu
     
     std::wstring path = serverPath_ + L"/client/users/status";
     
-    std::wstring debugMsg = L"[2FA-DEBUG] Checking user status for: " + request.username + L"@" + request.domain + L"\n";
+    std::wstring debugMsg = L"[2FA-DEBUG] Checking user status for: " + request.account.Display() + L"\n";
     OutputDebugStringW(debugMsg.c_str());
     
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
@@ -245,9 +245,7 @@ bool NetworkService::SeamlessYubiKeyAuth(const SeamlessAuthRequest& request, Aut
     OutputDebugStringW(L"[2FA-DEBUG] SeamlessYubiKeyAuth called\n");
     
     // Build JSON request
-    std::wstring jsonData = L"{"
-        L"\"username\":\"" + EscapeJsonString(request.username) + L"\","
-        L"\"domain\":\"" + EscapeJsonString(request.domain) + L"\","
+    std::wstring jsonData = L"{" + AccountJson(request.account) + L","
         L"\"otp_code\":\"" + EscapeJsonString(request.otp_code) + L"\""
         L"}";
     
@@ -294,6 +292,19 @@ std::wstring NetworkService::EscapeJsonString(const std::wstring& str) {
     return escaped;
 }
 
+// The account fields of every request about a user (see ClientUserRef in api/openapi.yaml).
+std::wstring NetworkService::AccountJson(const AccountIdentity& account) {
+    std::wstring json = L"\"username\":\"" + EscapeJsonString(account.username) + L"\","
+                        L"\"domain\":\"" + EscapeJsonString(account.domain) + L"\"";
+    if (!account.type.empty()) {
+        json += L",\"account_type\":\"" + EscapeJsonString(account.type) + L"\"";
+    }
+    if (!account.sid.empty()) {
+        json += L",\"sid\":\"" + EscapeJsonString(account.sid) + L"\"";
+    }
+    return json;
+}
+
 bool NetworkService::RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRegistrationResponse& response) {
     OutputDebugStringW(L"[2FA-DEBUG] NetworkService::RegisterTOTP\n");
     
@@ -304,13 +315,10 @@ bool NetworkService::RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRe
     }
 
     // Properly escape JSON strings
-    std::wstring escapedUsername = EscapeJsonString(request.username);
-    std::wstring escapedDomain = EscapeJsonString(request.domain);
     std::wstring escapedDeviceName = EscapeJsonString(request.device_name);
     
-    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername +
-                              L"\",\"domain\":\"" + escapedDomain +
-                              L"\",\"device_name\":\"" + escapedDeviceName +
+    std::wstring jsonRequest = L"{" + AccountJson(request.account) +
+                              L",\"device_name\":\"" + escapedDeviceName +
                               L"\",\"method_type\":\"totp\"}";
     std::wstring jsonResponse;
 
@@ -337,15 +345,12 @@ bool NetworkService::VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegi
     }
 
     // Properly escape JSON strings
-    std::wstring escapedUsername = EscapeJsonString(request.username);
-    std::wstring escapedDomain = EscapeJsonString(request.domain);
     std::wstring escapedOtpCode = EscapeJsonString(request.otp_code);
     std::wstring escapedSetupToken = EscapeJsonString(request.setup_token);
     std::wstring escapedMethodId = EscapeJsonString(request.method_id);
     
-    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername + 
-                              L"\",\"domain\":\"" + escapedDomain + 
-                              L"\",\"otp_code\":\"" + escapedOtpCode + 
+    std::wstring jsonRequest = L"{" + AccountJson(request.account) +
+                              L",\"otp_code\":\"" + escapedOtpCode + 
                               L"\",\"setup_token\":\"" + escapedSetupToken + 
                               L"\",\"method_id\":\"" + escapedMethodId + L"\"}";
     std::wstring jsonResponse;
@@ -372,15 +377,12 @@ bool NetworkService::VerifyYubiKeyOATH(const TOTPVerificationRequest& request, T
     }
 
     // Properly escape JSON strings
-    std::wstring escapedUsername = EscapeJsonString(request.username);
-    std::wstring escapedDomain = EscapeJsonString(request.domain);
     std::wstring escapedOtpCode = EscapeJsonString(request.otp_code);
     std::wstring escapedSetupToken = EscapeJsonString(request.setup_token);
     std::wstring escapedMethodId = EscapeJsonString(request.method_id);
     
-    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername + 
-                              L"\",\"domain\":\"" + escapedDomain + 
-                              L"\",\"otp_code\":\"" + escapedOtpCode + 
+    std::wstring jsonRequest = L"{" + AccountJson(request.account) +
+                              L",\"otp_code\":\"" + escapedOtpCode + 
                               L"\",\"setup_token\":\"" + escapedSetupToken + 
                               L"\",\"method_id\":\"" + escapedMethodId + L"\"}";
     std::wstring jsonResponse;
@@ -407,15 +409,12 @@ bool NetworkService::RegisterYubiKeyOATH(const YubiKeyOATHRegistrationRequest& r
     }
 
     // Properly escape JSON strings
-    std::wstring escapedUsername = EscapeJsonString(request.username);
-    std::wstring escapedDomain = EscapeJsonString(request.domain);
     std::wstring escapedDeviceName = EscapeJsonString(request.device_name);
     // The server stores counter-based and time-based OATH credentials as different method types.
     std::wstring methodType = (request.oath_type == L"hotp") ? L"yubikey_hotp" : L"yubikey_totp";
 
-    std::wstring jsonRequest = L"{\"username\":\"" + escapedUsername +
-                              L"\",\"domain\":\"" + escapedDomain +
-                              L"\",\"device_name\":\"" + escapedDeviceName +
+    std::wstring jsonRequest = L"{" + AccountJson(request.account) +
+                              L",\"device_name\":\"" + escapedDeviceName +
                               L"\",\"method_type\":\"" + methodType + L"\"}";
     std::wstring jsonResponse;
     
@@ -615,8 +614,7 @@ std::wstring NetworkService::CreateJsonFromAuthRequest(const AuthRequest& reques
     std::wostringstream json;
     json << L"{"
          << L"\"machine_guid\":\"" << EscapeJsonString(request.machine_guid) << L"\","
-         << L"\"username\":\"" << EscapeJsonString(request.username) << L"\","
-         << L"\"domain\":\"" << EscapeJsonString(request.domain) << L"\","
+         << AccountJson(request.account) << L","
          << L"\"otp_code\":\"" << EscapeJsonString(request.otp_code) << L"\","
          << L"\"method_type\":\"" << EscapeJsonString(request.method_type) << L"\","
          << L"\"session_id\":\"" << EscapeJsonString(request.session_id) << L"\","
@@ -645,14 +643,12 @@ std::wstring NetworkService::CreateJsonFromMachineRequest(const MachineRegistrat
 std::wstring NetworkService::CreateJsonFromUserStatusRequest(const UserStatusRequest& request) {
     OutputDebugStringW(L"[2FA-DEBUG] Creating user status request JSON:\n");
     OutputDebugStringW((L"[2FA-DEBUG]   Machine GUID: " + request.machine_guid + L"\n").c_str());
-    OutputDebugStringW((L"[2FA-DEBUG]   Username: " + request.username + L"\n").c_str());
-    OutputDebugStringW((L"[2FA-DEBUG]   Domain: '" + request.domain + L"' (length=" + std::to_wstring(request.domain.length()) + L")\n").c_str());
+    OutputDebugStringW((L"[2FA-DEBUG]   Account: " + request.account.Display() + L" (" + request.account.type + L", " + request.account.sid + L")\n").c_str());
     
     std::wostringstream json;
     json << L"{"
          << L"\"machine_guid\":\"" << EscapeJsonString(request.machine_guid) << L"\","
-         << L"\"username\":\"" << EscapeJsonString(request.username) << L"\","
-         << L"\"domain\":\"" << EscapeJsonString(request.domain) << L"\""
+         << AccountJson(request.account)
          << L"}";
          
     std::wstring jsonStr = json.str();
@@ -1425,8 +1421,7 @@ bool NetworkService::SetupYubiKeyOTP(const YubiKeyOTPSetupRequest& request, Yubi
 
     // Build JSON request
     std::wstring jsonData = L"{";
-    jsonData += L"\"username\":\"" + EscapeJsonString(request.username) + L"\",";
-    jsonData += L"\"domain\":\"" + EscapeJsonString(request.domain) + L"\",";
+    jsonData += AccountJson(request.account) + L",";
     jsonData += L"\"device_name\":\"" + EscapeJsonString(request.device_name) + L"\",";
     jsonData += L"\"slot\":" + std::to_wstring(request.slot) + L",";
     jsonData += L"\"method_type\":\"" + EscapeJsonString(request.method_type) + L"\"";

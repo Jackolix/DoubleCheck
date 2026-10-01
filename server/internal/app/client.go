@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -63,6 +64,167 @@ func (a *App) Config(ms *MachineSession) ClientConfig {
 	return clientConfig(parseSettings(ms.Tenant.Settings))
 }
 
+// ---------------------------------------------------------------- accounts
+
+// Account is a Windows account as the client reports it.
+type Account struct {
+	Type     string // store.AccountDomain (default), store.AccountEntra or store.AccountLocal
+	Username string
+	Domain   string // NetBIOS domain; UPN suffix for Entra ID; set to the machine's name for local accounts
+	SID      string // required for local accounts; recognizes domain and Entra ID accounts when sent
+}
+
+var sidPattern = regexp.MustCompile(`^S-1-\d+(-\d+)+$`)
+
+// normalize trims the fields and checks them. A local account's domain is
+// always the name of the machine asking, whatever the client sent.
+func (acc *Account) normalize(ms *MachineSession) error {
+	acc.Username, acc.Domain = strings.TrimSpace(acc.Username), strings.TrimSpace(acc.Domain)
+	acc.SID = strings.ToUpper(strings.TrimSpace(acc.SID))
+	switch acc.Type {
+	case "":
+		acc.Type = store.AccountDomain // clients before account types
+	case store.AccountDomain, store.AccountEntra:
+		if acc.SID != "" && !sidPattern.MatchString(acc.SID) {
+			return clientFail("INVALID_REQUEST", "malformed SID")
+		}
+	case store.AccountLocal:
+		if !sidPattern.MatchString(acc.SID) {
+			return clientFail("INVALID_REQUEST", "a local account needs its SID")
+		}
+		acc.Domain = strings.ToUpper(ms.Machine.Hostname)
+	default:
+		return clientFail("INVALID_REQUEST", "unknown account type "+acc.Type)
+	}
+	if acc.Username == "" {
+		return clientFail("INVALID_REQUEST", "username is required")
+	}
+	return nil
+}
+
+func (acc *Account) key() string { return userKey(acc.Username, acc.Domain) }
+
+// passwordOnly reports whether the tenant never asks this account for a
+// second factor.
+func (acc *Account) passwordOnly(s Settings) bool {
+	return acc.Type == store.AccountLocal && s.LocalAccounts == LocalPasswordOnly
+}
+
+// findAccount returns the user a Windows account maps to at a machine. Local
+// accounts belong to the machine: the same name elsewhere is another user.
+func (a *App) findAccount(ctx context.Context, ms *MachineSession, acc Account) (*store.User, error) {
+	if acc.Type != store.AccountLocal {
+		return a.findDirectoryAccount(ctx, ms, acc)
+	}
+	u, err := a.Store.FindLocalUser(ctx, ms.Tenant.ID, ms.Machine.ID, acc.SID)
+	if err != nil {
+		return nil, err
+	}
+	// The SID stays when the account or the machine is renamed; follow the names.
+	if u.Username != acc.Username || u.Domain != acc.Domain {
+		u.Username, u.Domain, u.UpdatedAt = acc.Username, acc.Domain, a.now()
+		if err := a.Store.UpdateUser(ctx, u); err != nil {
+			return nil, err
+		}
+	}
+	return u, nil
+}
+
+// findDirectoryAccount finds a domain or Entra ID account. When the client
+// sends the account's SID, the SID decides:
+//
+//  1. the user with that SID;
+//  2. else a user with that name and no SID of that kind yet, which is then
+//     linked to the SID (users added by hand or before SIDs were known);
+//  3. a user with that name but another SID is a different account (deleted,
+//     renamed or recreated) and never matches.
+//
+// Without a SID (older clients) the name must be unambiguous.
+func (a *App) findDirectoryAccount(ctx context.Context, ms *MachineSession, acc Account) (*store.User, error) {
+	tenantID := ms.Tenant.ID
+	if acc.SID != "" {
+		u, err := a.Store.FindUserBySID(ctx, tenantID, acc.SID)
+		if err == nil {
+			return a.followRename(ctx, u, acc)
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+	}
+	users, err := a.Store.FindUsersByName(ctx, tenantID, acc.Username, acc.Domain)
+	if err != nil {
+		return nil, err
+	}
+	if acc.SID == "" {
+		switch len(users) {
+		case 0:
+			return nil, store.ErrNotFound
+		case 1:
+			return &users[0], nil
+		default:
+			return nil, clientFail("ACCOUNT_AMBIGUOUS",
+				"Several accounts with this name are known to DoubleCheck. Update the DoubleCheck client or ask your administrator.")
+		}
+	}
+	for i := range users {
+		u := &users[i]
+		if u.SIDLike(acc.SID) != "" {
+			continue // another account that had this name
+		}
+		bound, err := a.Store.BindSID(ctx, tenantID, u.ID, acc.SID, a.now())
+		if errors.Is(err, store.ErrConflict) {
+			return a.Store.FindUserBySID(ctx, tenantID, acc.SID) // linked by a concurrent sign-in
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !bound {
+			continue
+		}
+		if store.IsEntraSID(acc.SID) {
+			u.EntraSID = acc.SID
+		} else {
+			u.SID = acc.SID
+		}
+		a.audit(ctx, ms.Actor(""), Event{Type: "user.sid_linked", Outcome: OutcomeInfo,
+			Message: "Linked " + u.Key() + " to its Windows account", UserID: u.ID, UserName: u.Key(),
+			Details: map[string]any{"sid": acc.SID}})
+		return u, nil
+	}
+	return nil, store.ErrNotFound
+}
+
+// followRename keeps the name of a user found by SID current. Directory users
+// get their names from directory sync, and an account signing in under its
+// other identity (a hybrid user on an Entra-joined device) keeps the name.
+func (a *App) followRename(ctx context.Context, u *store.User, acc Account) (*store.User, error) {
+	if u.Source == store.SourceLDAP || u.Source == store.SourceEntra || u.AccountType != acc.Type ||
+		(strings.EqualFold(u.Username, acc.Username) && strings.EqualFold(u.Domain, acc.Domain)) {
+		return u, nil
+	}
+	u.Username, u.Domain, u.UpdatedAt = acc.Username, strings.ToUpper(acc.Domain), a.now()
+	if err := a.Store.UpdateUser(ctx, u); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// newAccountUser builds the user created when an account enrolls at a machine.
+func (a *App) newAccountUser(ms *MachineSession, acc Account) *store.User {
+	now := a.now()
+	u := &store.User{ID: newID(), TenantID: ms.Tenant.ID, Username: acc.Username, Domain: strings.ToUpper(acc.Domain),
+		AccountType: acc.Type, Source: store.SourceWorkstation, Enabled: true, CreatedAt: now, UpdatedAt: now}
+	switch {
+	case acc.Type == store.AccountLocal:
+		u.MachineID, u.SID = &ms.Machine.ID, acc.SID
+	case store.IsEntraSID(acc.SID):
+		u.EntraSID = acc.SID
+	default:
+		u.SID = acc.SID
+	}
+	return u
+}
+
 // ------------------------------------------------------------ user status
 
 // UserStatus tells the login screen what to ask a user for.
@@ -84,11 +246,17 @@ type UserStatus struct {
 }
 
 // UserStatus evaluates the policy for a Windows account.
-func (a *App) UserStatus(ctx context.Context, ms *MachineSession, username, domain string) (*UserStatus, error) {
+func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account) (*UserStatus, error) {
+	if err := acc.normalize(ms); err != nil {
+		return nil, err
+	}
 	s := parseSettings(ms.Tenant.Settings)
 	st := &UserStatus{Enforcement: s.Enforcement, OfflineEnabled: s.Offline.Enabled, TouchPolicy: TouchNever,
 		AllowedTypes: s.AllowedMethods}
-	u, err := a.Store.FindUser(ctx, ms.Tenant.ID, strings.TrimSpace(username), strings.TrimSpace(domain))
+	if acc.passwordOnly(s) {
+		return st, nil
+	}
+	u, err := a.findAccount(ctx, ms, acc)
 	if errors.Is(err, store.ErrNotFound) {
 		st.TwoFA = s.Enforcement == EnforceAllUsers
 		st.RequireSetup = st.TwoFA
@@ -158,8 +326,9 @@ func (a *App) offlineAllowed(ctx context.Context, ms *MachineSession, s Settings
 
 // VerifyInput is a code entered (or read from a YubiKey) at the login screen.
 type VerifyInput struct {
-	Username, Domain, Code, MethodID, MethodType, SessionID string
-	RequestOfflineSecret, TPMAvailable                      bool
+	Account
+	Code, MethodID, MethodType, SessionID string
+	RequestOfflineSecret, TPMAvailable    bool
 }
 
 // VerifyResult is the outcome of a login verification.
@@ -181,10 +350,17 @@ func (r *VerifyResult) fail(code, msg string) *VerifyResult {
 
 // Verify checks a login code for a user at a machine.
 func (a *App) Verify(ctx context.Context, ms *MachineSession, in VerifyInput, ip string) (*VerifyResult, error) {
+	if err := in.normalize(ms); err != nil {
+		var cf *ClientFailure
+		if errors.As(err, &cf) {
+			return (&VerifyResult{}).fail(cf.Code, cf.Message), nil
+		}
+		return nil, err
+	}
 	s := parseSettings(ms.Tenant.Settings)
 	actor := ms.Actor(ip)
 	res := &VerifyResult{}
-	ev := Event{Type: "auth.verify", Outcome: OutcomeFailure, UserName: userKey(in.Username, in.Domain),
+	ev := Event{Type: "auth.verify", Outcome: OutcomeFailure, UserName: in.key(),
 		Details: map[string]any{"session_id": in.SessionID}}
 	record := func(r *VerifyResult) *VerifyResult {
 		if r.Success {
@@ -203,11 +379,14 @@ func (a *App) Verify(ctx context.Context, ms *MachineSession, in VerifyInput, ip
 		return r
 	}
 
-	u, err := a.Store.FindUser(ctx, ms.Tenant.ID, strings.TrimSpace(in.Username), strings.TrimSpace(in.Domain))
-	if errors.Is(err, store.ErrNotFound) {
+	u, err := a.findAccount(ctx, ms, in.Account)
+	var cf *ClientFailure
+	switch {
+	case errors.Is(err, store.ErrNotFound):
 		return record(res.fail("USER_NOT_FOUND", "This account has no second factor set up.")), nil
-	}
-	if err != nil {
+	case errors.As(err, &cf):
+		return record(res.fail(cf.Code, cf.Message)), nil
+	case err != nil:
 		return nil, err
 	}
 	res.User, ev.UserID, ev.UserName = u, u.ID, u.Key()
@@ -361,31 +540,32 @@ func userKey(username, domain string) string {
 
 // EnrollInput starts an enrollment at the workstation.
 type EnrollInput struct {
-	Username, Domain, DeviceName, MethodType, TouchPolicy, EnrollmentCode string
-	Slot                                                                  int
+	Account
+	DeviceName, MethodType, TouchPolicy, EnrollmentCode string
+	Slot                                                int
 }
 
 // enrollUser finds (or creates) the user and checks that enrolling a new
 // method from a workstation is allowed right now.
 func (a *App) enrollUser(ctx context.Context, ms *MachineSession, s Settings, in EnrollInput, methodType, ip string) (*store.User, error) {
+	if err := in.normalize(ms); err != nil {
+		return nil, err
+	}
+	if in.passwordOnly(s) {
+		return nil, clientFail("METHOD_NOT_ALLOWED", "Local accounts sign in with the password only in your organization.")
+	}
 	if !s.MethodAllowed(methodType) {
 		return nil, clientFail("METHOD_NOT_ALLOWED", "This kind of second factor is not allowed by your organization.")
 	}
-	username, domain := strings.TrimSpace(in.Username), strings.TrimSpace(in.Domain)
-	if username == "" {
-		return nil, clientFail("INVALID_REQUEST", "username is required")
-	}
-	u, err := a.Store.FindUser(ctx, ms.Tenant.ID, username, domain)
+	u, err := a.findAccount(ctx, ms, in.Account)
 	if errors.Is(err, store.ErrNotFound) {
 		if !s.AutoCreateUsers || !s.SelfEnrollment {
 			return nil, clientFail("USER_NOT_FOUND", "This account is not known to DoubleCheck. Ask your administrator.")
 		}
-		now := a.now()
-		u = &store.User{ID: newID(), TenantID: ms.Tenant.ID, Username: username, Domain: strings.ToUpper(domain),
-			Source: store.SourceWorkstation, Enabled: true, CreatedAt: now, UpdatedAt: now}
+		u = a.newAccountUser(ms, in.Account)
 		if err := a.Store.CreateUser(ctx, u); err != nil {
 			if errors.Is(err, store.ErrConflict) {
-				return a.Store.FindUser(ctx, ms.Tenant.ID, username, domain)
+				return a.findAccount(ctx, ms, in.Account)
 			}
 			return nil, err
 		}
@@ -476,8 +656,11 @@ func (a *App) EnrollYubico(ctx context.Context, ms *MachineSession, in EnrollInp
 }
 
 // EnrollVerify activates a pending method with its first code.
-func (a *App) EnrollVerify(ctx context.Context, ms *MachineSession, username, domain, methodID, code, ip string) error {
-	u, err := a.Store.FindUser(ctx, ms.Tenant.ID, strings.TrimSpace(username), strings.TrimSpace(domain))
+func (a *App) EnrollVerify(ctx context.Context, ms *MachineSession, acc Account, methodID, code, ip string) error {
+	if err := acc.normalize(ms); err != nil {
+		return err
+	}
+	u, err := a.findAccount(ctx, ms, acc)
 	if err != nil {
 		return clientFail("METHOD_NOT_FOUND", "Start the enrollment again.")
 	}

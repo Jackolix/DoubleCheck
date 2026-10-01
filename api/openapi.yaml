@@ -1305,13 +1305,33 @@ components:
       type: string
       enum: [manual, workstation, ldap, entra]
 
+    AccountType:
+      type: string
+      enum: [domain, entra, local]
+      description: |
+        `domain`: an Active Directory account (`CORP\jdoe`); one user on every machine.
+        `entra`: a Microsoft Entra ID account; one user on every machine.
+        `local`: an account that exists on one machine only (including Microsoft accounts
+        signed in on that machine); a separate user per machine.
+
     User:
       type: object
-      required: [id, username, domain, display_name, email, source, enabled, mfa_exempt, enrolled, method_count, failed_attempts, created_at, updated_at]
+      required: [id, username, domain, account_type, sid, entra_sid, display_name, email, source, enabled, mfa_exempt, enrolled, method_count, failed_attempts, created_at, updated_at]
       properties:
         id: { type: string }
         username: { type: string }
-        domain: { type: string, description: Empty for local accounts }
+        domain: { type: string, description: "NetBIOS domain; for local accounts the machine's name" }
+        account_type: { $ref: "#/components/schemas/AccountType" }
+        machine_id:
+          type: string
+          nullable: true
+          description: The machine a local account belongs to
+        sid:
+          type: string
+          description: Windows SID of the account; empty until known (from directory sync or the first sign-in)
+        entra_sid:
+          type: string
+          description: SID of the Microsoft Entra ID account (S-1-12-1-...); empty until known
         display_name: { type: string }
         email: { type: string }
         source: { $ref: "#/components/schemas/UserSource" }
@@ -1558,6 +1578,13 @@ components:
         page_size: { type: integer }
 
     # ------------------------------------------------------------- settings
+    LocalAccountPolicy:
+      type: string
+      enum: [included, password_only]
+      description: |
+        `included`: local accounts follow the same rules as domain and Entra ID accounts.
+        `password_only`: local accounts are never asked for a second factor.
+
     Enforcement:
       type: string
       enum: [all_users, enrolled_only, disabled]
@@ -1568,9 +1595,10 @@ components:
 
     Settings:
       type: object
-      required: [enforcement, self_enrollment, auto_create_users, allowed_methods, lockout_threshold, lockout_minutes, offline_login, auto_registration, client_heartbeat_minutes]
+      required: [enforcement, local_accounts, self_enrollment, auto_create_users, allowed_methods, lockout_threshold, lockout_minutes, offline_login, auto_registration, client_heartbeat_minutes]
       properties:
         enforcement: { $ref: "#/components/schemas/Enforcement" }
+        local_accounts: { $ref: "#/components/schemas/LocalAccountPolicy" }
         self_enrollment:
           type: boolean
           description: Users without an active method may enroll one at the Windows login
@@ -1864,6 +1892,15 @@ components:
       properties:
         username: { type: string, minLength: 1, maxLength: 256 }
         domain: { type: string, maxLength: 256 }
+        account_type:
+          $ref: "#/components/schemas/AccountType"
+        sid:
+          type: string
+          maxLength: 184
+          description: |
+            Security identifier of the Windows account. Required for local accounts. For domain and
+            Entra ID accounts it identifies the account across renames, and a new account that reuses
+            a name is not mistaken for the old one.
 
     ClientMethodInfo:
       type: object
@@ -1913,6 +1950,15 @@ components:
       properties:
         username: { type: string, minLength: 1, maxLength: 256 }
         domain: { type: string, maxLength: 256 }
+        account_type:
+          $ref: "#/components/schemas/AccountType"
+        sid:
+          type: string
+          maxLength: 184
+          description: |
+            Security identifier of the Windows account. Required for local accounts. For domain and
+            Entra ID accounts it identifies the account across renames, and a new account that reuses
+            a name is not mistaken for the old one.
         otp_code: { type: string, minLength: 1, maxLength: 64 }
         method_id: { type: string }
         method_type: { type: string, description: Hint which method type produced the code }
@@ -1944,6 +1990,15 @@ components:
       properties:
         username: { type: string, minLength: 1, maxLength: 256 }
         domain: { type: string, maxLength: 256 }
+        account_type:
+          $ref: "#/components/schemas/AccountType"
+        sid:
+          type: string
+          maxLength: 184
+          description: |
+            Security identifier of the Windows account. Required for local accounts. For domain and
+            Entra ID accounts it identifies the account across renames, and a new account that reuses
+            a name is not mistaken for the old one.
         device_name: { type: string, minLength: 1, maxLength: 128 }
         method_type:
           type: string
@@ -1969,6 +2024,15 @@ components:
       properties:
         username: { type: string, minLength: 1, maxLength: 256 }
         domain: { type: string, maxLength: 256 }
+        account_type:
+          $ref: "#/components/schemas/AccountType"
+        sid:
+          type: string
+          maxLength: 184
+          description: |
+            Security identifier of the Windows account. Required for local accounts. For domain and
+            Entra ID accounts it identifies the account across renames, and a new account that reuses
+            a name is not mistaken for the old one.
         device_name: { type: string, minLength: 1, maxLength: 128 }
         slot: { type: integer, minimum: 1, maximum: 2 }
         enrollment_code: { type: string }
@@ -1989,6 +2053,15 @@ components:
       properties:
         username: { type: string, minLength: 1, maxLength: 256 }
         domain: { type: string, maxLength: 256 }
+        account_type:
+          $ref: "#/components/schemas/AccountType"
+        sid:
+          type: string
+          maxLength: 184
+          description: |
+            Security identifier of the Windows account. Required for local accounts. For domain and
+            Entra ID accounts it identifies the account across renames, and a new account that reuses
+            a name is not mistaken for the old one.
         method_id: { type: string }
         otp_code: { type: string, minLength: 1, maxLength: 64 }
 

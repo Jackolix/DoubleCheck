@@ -24,6 +24,27 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AccountType.
+const (
+	AccountTypeDomain AccountType = "domain"
+	AccountTypeEntra  AccountType = "entra"
+	AccountTypeLocal  AccountType = "local"
+)
+
+// Valid indicates whether the value is a known member of the AccountType enum.
+func (e AccountType) Valid() bool {
+	switch e {
+	case AccountTypeDomain:
+		return true
+	case AccountTypeEntra:
+		return true
+	case AccountTypeLocal:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AdminRole.
 const (
 	AdminRoleAdmin         AdminRole = "admin"
@@ -204,6 +225,24 @@ func (e Enforcement) Valid() bool {
 	case EnforcementDisabled:
 		return true
 	case EnforcementEnrolledOnly:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LocalAccountPolicy.
+const (
+	Included     LocalAccountPolicy = "included"
+	PasswordOnly LocalAccountPolicy = "password_only"
+)
+
+// Valid indicates whether the value is a known member of the LocalAccountPolicy enum.
+func (e LocalAccountPolicy) Valid() bool {
+	switch e {
+	case Included:
+		return true
+	case PasswordOnly:
 		return true
 	default:
 		return false
@@ -426,6 +465,12 @@ func (e UserStatusFilter) Valid() bool {
 	}
 }
 
+// AccountType `domain`: an Active Directory account (`CORP\jdoe`); one user on every machine.
+// `entra`: a Microsoft Entra ID account; one user on every machine.
+// `local`: an account that exists on one machine only (including Microsoft accounts
+// signed in on that machine); a separate user per machine.
+type AccountType string
+
 // Admin defines model for Admin.
 type Admin struct {
 	CreatedAt   time.Time  `json:"created_at"`
@@ -511,14 +556,24 @@ type ClientConfigResponse struct {
 
 // ClientEnrollOtpRequest defines model for ClientEnrollOtpRequest.
 type ClientEnrollOtpRequest struct {
-	DeviceName string  `json:"device_name"`
-	Domain     *string `json:"domain,omitempty"`
+	// AccountType `domain`: an Active Directory account (`CORP\jdoe`); one user on every machine.
+	// `entra`: a Microsoft Entra ID account; one user on every machine.
+	// `local`: an account that exists on one machine only (including Microsoft accounts
+	// signed in on that machine); a separate user per machine.
+	AccountType *AccountType `json:"account_type,omitempty"`
+	DeviceName  string       `json:"device_name"`
+	Domain      *string      `json:"domain,omitempty"`
 
 	// EnrollmentCode Required when the user already has an active method
 	EnrollmentCode *string `json:"enrollment_code,omitempty"`
 
 	// MethodType `totp` (authenticator app), `yubikey_totp` or `yubikey_hotp`
-	MethodType  *string      `json:"method_type,omitempty"`
+	MethodType *string `json:"method_type,omitempty"`
+
+	// Sid Security identifier of the Windows account. Required for local accounts. For domain and
+	// Entra ID accounts it identifies the account across renames, and a new account that reuses
+	// a name is not mistaken for the old one.
+	Sid         *string      `json:"sid,omitempty"`
 	TouchPolicy *TouchPolicy `json:"touch_policy,omitempty"`
 	Username    string       `json:"username"`
 }
@@ -543,19 +598,39 @@ type ClientEnrollOtpResponse struct {
 
 // ClientEnrollVerifyRequest defines model for ClientEnrollVerifyRequest.
 type ClientEnrollVerifyRequest struct {
-	Domain   *string `json:"domain,omitempty"`
-	MethodId string  `json:"method_id"`
-	OtpCode  string  `json:"otp_code"`
+	// AccountType `domain`: an Active Directory account (`CORP\jdoe`); one user on every machine.
+	// `entra`: a Microsoft Entra ID account; one user on every machine.
+	// `local`: an account that exists on one machine only (including Microsoft accounts
+	// signed in on that machine); a separate user per machine.
+	AccountType *AccountType `json:"account_type,omitempty"`
+	Domain      *string      `json:"domain,omitempty"`
+	MethodId    string       `json:"method_id"`
+	OtpCode     string       `json:"otp_code"`
+
+	// Sid Security identifier of the Windows account. Required for local accounts. For domain and
+	// Entra ID accounts it identifies the account across renames, and a new account that reuses
+	// a name is not mistaken for the old one.
+	Sid      *string `json:"sid,omitempty"`
 	Username string  `json:"username"`
 }
 
 // ClientEnrollYubikeyOtpRequest defines model for ClientEnrollYubikeyOtpRequest.
 type ClientEnrollYubikeyOtpRequest struct {
-	DeviceName     string  `json:"device_name"`
-	Domain         *string `json:"domain,omitempty"`
-	EnrollmentCode *string `json:"enrollment_code,omitempty"`
-	Slot           *int    `json:"slot,omitempty"`
-	Username       string  `json:"username"`
+	// AccountType `domain`: an Active Directory account (`CORP\jdoe`); one user on every machine.
+	// `entra`: a Microsoft Entra ID account; one user on every machine.
+	// `local`: an account that exists on one machine only (including Microsoft accounts
+	// signed in on that machine); a separate user per machine.
+	AccountType    *AccountType `json:"account_type,omitempty"`
+	DeviceName     string       `json:"device_name"`
+	Domain         *string      `json:"domain,omitempty"`
+	EnrollmentCode *string      `json:"enrollment_code,omitempty"`
+
+	// Sid Security identifier of the Windows account. Required for local accounts. For domain and
+	// Entra ID accounts it identifies the account across renames, and a new account that reuses
+	// a name is not mistaken for the old one.
+	Sid      *string `json:"sid,omitempty"`
+	Slot     *int    `json:"slot,omitempty"`
+	Username string  `json:"username"`
 }
 
 // ClientEnrollYubikeyOtpResponse defines model for ClientEnrollYubikeyOtpResponse.
@@ -639,7 +714,17 @@ type ClientResult struct {
 
 // ClientUserRef defines model for ClientUserRef.
 type ClientUserRef struct {
-	Domain   *string `json:"domain,omitempty"`
+	// AccountType `domain`: an Active Directory account (`CORP\jdoe`); one user on every machine.
+	// `entra`: a Microsoft Entra ID account; one user on every machine.
+	// `local`: an account that exists on one machine only (including Microsoft accounts
+	// signed in on that machine); a separate user per machine.
+	AccountType *AccountType `json:"account_type,omitempty"`
+	Domain      *string      `json:"domain,omitempty"`
+
+	// Sid Security identifier of the Windows account. Required for local accounts. For domain and
+	// Entra ID accounts it identifies the account across renames, and a new account that reuses
+	// a name is not mistaken for the old one.
+	Sid      *string `json:"sid,omitempty"`
 	Username string  `json:"username"`
 }
 
@@ -685,8 +770,13 @@ type ClientUserStatus struct {
 
 // ClientVerifyRequest defines model for ClientVerifyRequest.
 type ClientVerifyRequest struct {
-	Domain   *string `json:"domain,omitempty"`
-	MethodId *string `json:"method_id,omitempty"`
+	// AccountType `domain`: an Active Directory account (`CORP\jdoe`); one user on every machine.
+	// `entra`: a Microsoft Entra ID account; one user on every machine.
+	// `local`: an account that exists on one machine only (including Microsoft accounts
+	// signed in on that machine); a separate user per machine.
+	AccountType *AccountType `json:"account_type,omitempty"`
+	Domain      *string      `json:"domain,omitempty"`
+	MethodId    *string      `json:"method_id,omitempty"`
 
 	// MethodType Hint which method type produced the code
 	MethodType *string `json:"method_type,omitempty"`
@@ -695,8 +785,13 @@ type ClientVerifyRequest struct {
 	// RequestOfflineSecret Ask for the method's secret to allow offline login on this machine
 	RequestOfflineSecret *bool   `json:"request_offline_secret,omitempty"`
 	SessionId            *string `json:"session_id,omitempty"`
-	TpmAvailable         *bool   `json:"tpm_available,omitempty"`
-	Username             string  `json:"username"`
+
+	// Sid Security identifier of the Windows account. Required for local accounts. For domain and
+	// Entra ID accounts it identifies the account across renames, and a new account that reuses
+	// a name is not mistaken for the old one.
+	Sid          *string `json:"sid,omitempty"`
+	TpmAvailable *bool   `json:"tpm_available,omitempty"`
+	Username     string  `json:"username"`
 }
 
 // ClientVerifyResponse defines model for ClientVerifyResponse.
@@ -928,6 +1023,10 @@ type LdapConfig struct {
 	UserFilter string `json:"user_filter"`
 }
 
+// LocalAccountPolicy `included`: local accounts follow the same rules as domain and Entra ID accounts.
+// `password_only`: local accounts are never asked for a second factor.
+type LocalAccountPolicy string
+
 // LoginRequest defines model for LoginRequest.
 type LoginRequest struct {
 	Email    string `json:"email"`
@@ -1057,9 +1156,13 @@ type Settings struct {
 	// Enforcement `all_users`: everyone needs a second factor; users without one must enroll at login.
 	// `enrolled_only`: only users with an active method are asked.
 	// `disabled`: nobody is asked (maintenance / rollout).
-	Enforcement      Enforcement `json:"enforcement"`
-	LockoutMinutes   int         `json:"lockout_minutes"`
-	LockoutThreshold int         `json:"lockout_threshold"`
+	Enforcement Enforcement `json:"enforcement"`
+
+	// LocalAccounts `included`: local accounts follow the same rules as domain and Entra ID accounts.
+	// `password_only`: local accounts are never asked for a second factor.
+	LocalAccounts    LocalAccountPolicy `json:"local_accounts"`
+	LockoutMinutes   int                `json:"lockout_minutes"`
+	LockoutThreshold int                `json:"lockout_threshold"`
 	OfflineLogin     struct {
 		Enabled bool `json:"enabled"`
 
@@ -1202,24 +1305,38 @@ type UpdateUserRequest struct {
 
 // User defines model for User.
 type User struct {
-	CreatedAt   time.Time `json:"created_at"`
-	DisplayName string    `json:"display_name"`
+	// AccountType `domain`: an Active Directory account (`CORP\jdoe`); one user on every machine.
+	// `entra`: a Microsoft Entra ID account; one user on every machine.
+	// `local`: an account that exists on one machine only (including Microsoft accounts
+	// signed in on that machine); a separate user per machine.
+	AccountType AccountType `json:"account_type"`
+	CreatedAt   time.Time   `json:"created_at"`
+	DisplayName string      `json:"display_name"`
 
-	// Domain Empty for local accounts
+	// Domain NetBIOS domain; for local accounts the machine's name
 	Domain  string `json:"domain"`
 	Email   string `json:"email"`
 	Enabled bool   `json:"enabled"`
 
 	// Enrolled Has at least one active method
-	Enrolled       bool       `json:"enrolled"`
+	Enrolled bool `json:"enrolled"`
+
+	// EntraSid SID of the Microsoft Entra ID account (S-1-12-1-...); empty until known
+	EntraSid       string     `json:"entra_sid"`
 	FailedAttempts int        `json:"failed_attempts"`
 	Id             string     `json:"id"`
 	LastLoginAt    *time.Time `json:"last_login_at,omitempty"`
 	LockedUntil    *time.Time `json:"locked_until,omitempty"`
-	MethodCount    int        `json:"method_count"`
+
+	// MachineId The machine a local account belongs to
+	MachineId   *string `json:"machine_id,omitempty"`
+	MethodCount int     `json:"method_count"`
 
 	// MfaExempt Never asked for a second factor (e.g. break-glass accounts)
-	MfaExempt bool       `json:"mfa_exempt"`
+	MfaExempt bool `json:"mfa_exempt"`
+
+	// Sid Windows SID of the account; empty until known (from directory sync or the first sign-in)
+	Sid       string     `json:"sid"`
 	Source    UserSource `json:"source"`
 	UpdatedAt time.Time  `json:"updated_at"`
 	Username  string     `json:"username"`
@@ -1227,29 +1344,43 @@ type User struct {
 
 // UserDetail defines model for UserDetail.
 type UserDetail struct {
-	CreatedAt   time.Time `json:"created_at"`
-	DisplayName string    `json:"display_name"`
+	// AccountType `domain`: an Active Directory account (`CORP\jdoe`); one user on every machine.
+	// `entra`: a Microsoft Entra ID account; one user on every machine.
+	// `local`: an account that exists on one machine only (including Microsoft accounts
+	// signed in on that machine); a separate user per machine.
+	AccountType AccountType `json:"account_type"`
+	CreatedAt   time.Time   `json:"created_at"`
+	DisplayName string      `json:"display_name"`
 
-	// Domain Empty for local accounts
+	// Domain NetBIOS domain; for local accounts the machine's name
 	Domain  string `json:"domain"`
 	Email   string `json:"email"`
 	Enabled bool   `json:"enabled"`
 
 	// Enrolled Has at least one active method
-	Enrolled       bool       `json:"enrolled"`
+	Enrolled bool `json:"enrolled"`
+
+	// EntraSid SID of the Microsoft Entra ID account (S-1-12-1-...); empty until known
+	EntraSid       string     `json:"entra_sid"`
 	FailedAttempts int        `json:"failed_attempts"`
 	Id             string     `json:"id"`
 	LastLoginAt    *time.Time `json:"last_login_at,omitempty"`
 	LockedUntil    *time.Time `json:"locked_until,omitempty"`
-	MethodCount    int        `json:"method_count"`
-	Methods        []Method   `json:"methods"`
+
+	// MachineId The machine a local account belongs to
+	MachineId   *string  `json:"machine_id,omitempty"`
+	MethodCount int      `json:"method_count"`
+	Methods     []Method `json:"methods"`
 
 	// MfaExempt Never asked for a second factor (e.g. break-glass accounts)
 	MfaExempt     bool           `json:"mfa_exempt"`
 	OfflineGrants []OfflineGrant `json:"offline_grants"`
-	Source        UserSource     `json:"source"`
-	UpdatedAt     time.Time      `json:"updated_at"`
-	Username      string         `json:"username"`
+
+	// Sid Windows SID of the account; empty until known (from directory sync or the first sign-in)
+	Sid       string     `json:"sid"`
+	Source    UserSource `json:"source"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	Username  string     `json:"username"`
 }
 
 // UserPage defines model for UserPage.
@@ -7253,144 +7384,153 @@ func (sh *strictHandler) UnlockUser(w http.ResponseWriter, r *http.Request, user
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
+	"AP//",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

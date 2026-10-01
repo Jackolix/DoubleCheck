@@ -147,6 +147,11 @@ export function UsersPage() {
                       >
                         {userKey(u)}
                       </a>
+                      {u.account_type === "local" && (
+                        <span className="ml-2">
+                          <Tag>Local</Tag>
+                        </span>
+                      )}
                       {u.display_name && <div className="text-xs text-muted-foreground">{u.display_name}</div>}
                     </TableCell>
                     <TableCell>

@@ -18,13 +18,13 @@ CredentialUIManager& CredentialUIManager::GetInstance()
     return instance;
 }
 
-BOOL CredentialUIManager::ShowRegistrationWindow(HWND hwndParent, const std::wstring& username)
+BOOL CredentialUIManager::ShowRegistrationWindow(HWND hwndParent, const AccountIdentity& account)
 {
     OutputDebugStringW(L"[2FA-DEBUG] ShowRegistrationWindow called\n");
-    return ShowRegistrationFallback(hwndParent, username);
+    return ShowRegistrationFallback(hwndParent, account);
 }
 
-BOOL CredentialUIManager::ShowRegistrationFallback(HWND hwndParent, const std::wstring& username)
+BOOL CredentialUIManager::ShowRegistrationFallback(HWND hwndParent, const AccountIdentity& account)
 {
     OutputDebugStringW(L"[2FA-DEBUG] *** ShowRegistrationFallback called ***\n");
     
@@ -104,44 +104,11 @@ BOOL CredentialUIManager::ShowRegistrationFallback(HWND hwndParent, const std::w
     case IDC_TOTP_SETUP_BUTTON:
         OutputDebugStringW(L"[2FA-DEBUG] User chose TOTP setup - proceeding to QR code dialog\n");
         // Show the QR code registration dialog for TOTP
-        return ShowQRRegistrationDialog(hwndParent, username);
+        return ShowQRRegistrationDialog(hwndParent, account);
 
     case IDC_YUBIKEY_SETUP_BUTTON:
         OutputDebugStringW(L"[2FA-DEBUG] User chose YubiKey setup - showing YubiKey options dialog\n");
-        // Show the YubiKey options dialog
-        {
-            std::wstring actualUsername, domain;
-            
-            // Use same domain extraction logic as ShowQRRegistrationDialog
-            size_t backslashPos = username.find(L'\\');
-            if (backslashPos != std::wstring::npos) {
-                std::wstring providedDomain = username.substr(0, backslashPos);
-                actualUsername = username.substr(backslashPos + 1);
-                
-                // Check if machine is in a domain or workgroup
-                PWSTR domainName = nullptr;
-                NETSETUP_JOIN_STATUS joinStatus;
-                NET_API_STATUS status = NetGetJoinInformation(nullptr, &domainName, &joinStatus);
-                
-                if (status == NERR_Success && joinStatus == NetSetupWorkgroupName) {
-                    // Machine is in workgroup - ignore the "domain" prefix (it's just computer name)
-                    domain = L"";
-                    OutputDebugStringW((L"[2FA-DEBUG] YubiKey setup: Machine in workgroup, ignoring domain prefix '" + providedDomain + L"'\n").c_str());
-                } else {
-                    // Machine is in domain - use the provided domain
-                    domain = providedDomain;
-                    OutputDebugStringW((L"[2FA-DEBUG] YubiKey setup: Machine in domain, using domain '" + domain + L"'\n").c_str());
-                }
-                
-                if (domainName) {
-                    NetApiBufferFree(domainName);
-                }
-            } else {
-                actualUsername = username;
-                domain = L"";
-            }
-            return ShowYubiKeyOptionsDialog(hwndParent, actualUsername, domain);
-        }
+        return ShowYubiKeyOptionsDialog(hwndParent, account);
 
     case IDC_SKIP_DEBUG:
         OutputDebugStringW(L"[2FA-DEBUG] User skipped 2FA setup - allowing login to continue\n");
@@ -157,7 +124,7 @@ BOOL CredentialUIManager::ShowRegistrationFallback(HWND hwndParent, const std::w
     }
 }
 
-BOOL CredentialUIManager::ShowTOTPRegistration(HWND hwndParent, const std::wstring& username, const std::wstring& domain)
+BOOL CredentialUIManager::ShowTOTPRegistration(HWND hwndParent, const AccountIdentity& account)
 {
     OutputDebugStringW(L"[2FA-DEBUG] ShowTOTPRegistration called\n");
     ApplicationLogger::GetInstance().LogInfo(L"Starting TOTP registration process", L"CredentialUIManager");
@@ -165,8 +132,7 @@ BOOL CredentialUIManager::ShowTOTPRegistration(HWND hwndParent, const std::wstri
     try {
         // Step 1: Register for TOTP and get QR code
         TOTPRegistrationRequest regRequest;
-        regRequest.username = username;
-        regRequest.domain = domain;
+        regRequest.account = account;
 
         TOTPRegistrationResponse regResponse;
         if (!NetworkService::GetInstance().RegisterTOTP(regRequest, regResponse) || !regResponse.success) {
@@ -180,15 +146,13 @@ BOOL CredentialUIManager::ShowTOTPRegistration(HWND hwndParent, const std::wstri
         // Step 2: Show dialog with QR code
         struct DialogData {
             TOTPRegistrationResponse* response;
-            std::wstring username;
-            std::wstring domain;
+            AccountIdentity account;
             HBITMAP hQRBitmap;
             BOOL verificationResult;
         } dialogData;
 
         dialogData.response = &regResponse;
-        dialogData.username = username;
-        dialogData.domain = domain;
+        dialogData.account = account;
         dialogData.hQRBitmap = nullptr;
         dialogData.verificationResult = FALSE;
 
@@ -406,8 +370,7 @@ INT_PTR CALLBACK CredentialUIManager::QRRegistrationDialogProc(HWND hDlg, UINT m
 {
     struct DialogData {
         TOTPRegistrationResponse* response;
-        std::wstring username;
-        std::wstring domain;
+        AccountIdentity account;
         HBITMAP hQRBitmap;
         BOOL verificationResult;
     }* pDialogData = nullptr;
@@ -466,8 +429,7 @@ INT_PTR CALLBACK CredentialUIManager::QRRegistrationDialogProc(HWND hDlg, UINT m
                 pDialogData = (decltype(pDialogData))GetWindowLongPtr(hDlg, DWLP_USER);
                 
                 TOTPVerificationRequest verifyRequest;
-                verifyRequest.username = pDialogData->username;
-                verifyRequest.domain = pDialogData->domain;
+                verifyRequest.account = pDialogData->account;
                 verifyRequest.otp_code = szCode;
                 
                 // Get setup_token and method_id from the TOTP registration response
@@ -517,47 +479,15 @@ INT_PTR CALLBACK CredentialUIManager::QRRegistrationDialogProc(HWND hDlg, UINT m
 
     return TRUE;
 }
-BOOL CredentialUIManager::ShowQRRegistrationDialog(HWND hwndParent, const std::wstring& username)
+BOOL CredentialUIManager::ShowQRRegistrationDialog(HWND hwndParent, const AccountIdentity& account)
 {
     OutputDebugStringW(L"[2FA-DEBUG] ShowQRRegistrationDialog called\n");
     
-    // Extract domain from username if needed
-    std::wstring actualUsername;
-    std::wstring domain;
-    
-    size_t backslashPos = username.find(L'\\');
-    if (backslashPos != std::wstring::npos) {
-        // Format: DOMAIN\username - but check if this is really a domain
-        std::wstring providedDomain = username.substr(0, backslashPos);
-        actualUsername = username.substr(backslashPos + 1);
-        
-        // Check if machine is in a domain or workgroup
-        PWSTR domainName = nullptr;
-        NETSETUP_JOIN_STATUS joinStatus;
-        NET_API_STATUS status = NetGetJoinInformation(nullptr, &domainName, &joinStatus);
-        
-        if (status == NERR_Success && joinStatus == NetSetupWorkgroupName) {
-            // Machine is in workgroup - ignore the "domain" prefix (it's just computer name)
-            domain = L"";
-            OutputDebugStringW((L"[2FA-DEBUG] Machine in workgroup, ignoring domain prefix '" + providedDomain + L"'\n").c_str());
-        } else {
-            // Machine is in domain - use the provided domain
-            domain = providedDomain;
-        }
-        
-        if (domainName) NetApiBufferFree(domainName);
-    } else {
-        // No domain prefix
-        actualUsername = username;
-        domain = L"";
-    }
-    
-    OutputDebugStringW((L"[2FA-DEBUG] Extracted username: '" + actualUsername + L"', domain: '" + domain + L"'\n").c_str());
+    OutputDebugStringW((L"[2FA-DEBUG] Account: " + account.Display() + L"\n").c_str());
     
     // Call backend to initiate TOTP setup
     TOTPRegistrationRequest request;
-    request.username = actualUsername;
-    request.domain = domain;
+    request.account = account;
     request.device_name = L"Windows Credential Provider";
     
     TOTPRegistrationResponse response;
@@ -579,8 +509,7 @@ BOOL CredentialUIManager::ShowQRRegistrationDialog(HWND hwndParent, const std::w
     // Create dialog data using the existing structure format
     struct DialogData {
         TOTPRegistrationResponse* response;
-        std::wstring username;
-        std::wstring domain;
+        AccountIdentity account;
         HBITMAP hQRBitmap;
         BOOL verificationResult;
         std::wstring setupToken;
@@ -588,8 +517,7 @@ BOOL CredentialUIManager::ShowQRRegistrationDialog(HWND hwndParent, const std::w
     } dialogData;
 
     dialogData.response = &response;
-    dialogData.username = actualUsername;
-    dialogData.domain = domain;
+    dialogData.account = account;
     dialogData.hQRBitmap = nullptr;
     dialogData.verificationResult = FALSE;
     dialogData.setupToken = response.setup_token;
@@ -618,20 +546,18 @@ BOOL CredentialUIManager::ShowQRRegistrationDialog(HWND hwndParent, const std::w
 }
 
 // YubiKey Options Dialog method
-BOOL CredentialUIManager::ShowYubiKeyOptionsDialog(HWND hwndParent, const std::wstring& username, const std::wstring& domain)
+BOOL CredentialUIManager::ShowYubiKeyOptionsDialog(HWND hwndParent, const AccountIdentity& account)
 {
     OutputDebugStringW(L"[2FA-DEBUG] ShowYubiKeyOptionsDialog called\n");
     
     // Structure to pass data to dialog
     struct YubiKeyOptionsData {
-        std::wstring username;
-        std::wstring domain;
+        AccountIdentity account;
         int selectedOption; // 1 = TOTP, 2 = OTP
         BOOL setupCompleted;
     } optionsData;
     
-    optionsData.username = username;
-    optionsData.domain = domain;
+    optionsData.account = account;
     optionsData.selectedOption = 0; // No selection initially
     optionsData.setupCompleted = FALSE;
     
@@ -665,8 +591,7 @@ BOOL CredentialUIManager::ShowYubiKeyOptionsDialog(HWND hwndParent, const std::w
 INT_PTR CALLBACK CredentialUIManager::YubiKeyOptionsDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 {
     struct YubiKeyOptionsData {
-        std::wstring username;
-        std::wstring domain;
+        AccountIdentity account;
         int selectedOption;
         BOOL setupCompleted;
     }* pOptionsData = nullptr;
@@ -725,10 +650,10 @@ INT_PTR CALLBACK CredentialUIManager::YubiKeyOptionsDialogProc(HWND hDlg, UINT m
                     try {
                         if (isTOTP) {
                             // Program TOTP
-                            success = ProgramAndTestYubiKeyTOTP(hDlg, pOptionsData->username, pOptionsData->domain, slot, deviceName);
+                            success = ProgramAndTestYubiKeyTOTP(hDlg, pOptionsData->account, slot, deviceName);
                         } else {
                             // Program OTP
-                            success = ProgramAndTestYubiKeyOTP(hDlg, pOptionsData->username, pOptionsData->domain, slot, deviceName);
+                            success = ProgramAndTestYubiKeyOTP(hDlg, pOptionsData->account, slot, deviceName);
                         }
                         
                         if (success) {
@@ -782,7 +707,7 @@ INT_PTR CALLBACK CredentialUIManager::YubiKeyOptionsDialogProc(HWND hDlg, UINT m
 }
 
 // Helper method to program and test YubiKey TOTP
-BOOL CredentialUIManager::ProgramAndTestYubiKeyTOTP(HWND hDlg, const std::wstring& username, const std::wstring& domain, int slot, const std::wstring& deviceName)
+BOOL CredentialUIManager::ProgramAndTestYubiKeyTOTP(HWND hDlg, const AccountIdentity& account, int slot, const std::wstring& deviceName)
 {
     OutputDebugStringW(L"[2FA-DEBUG] ProgramAndTestYubiKeyTOTP called\n");
     
@@ -791,8 +716,7 @@ BOOL CredentialUIManager::ProgramAndTestYubiKeyTOTP(HWND hDlg, const std::wstrin
         
         // Step 1: Get backend registration for server-side setup
         YubiKeyOATHRegistrationRequest backendRequest;
-        backendRequest.username = username;
-        backendRequest.domain = domain;
+        backendRequest.account = account;
         backendRequest.device_name = deviceName + L" (Slot " + std::to_wstring(slot) + L")";
         backendRequest.slot = slot;
         backendRequest.oath_type = L"totp";
@@ -832,17 +756,17 @@ BOOL CredentialUIManager::ProgramAndTestYubiKeyTOTP(HWND hDlg, const std::wstrin
         
         // Convert credential name
         std::string credentialName;
-        int len = WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, NULL, 0, NULL, NULL);
+        int len = WideCharToMultiByte(CP_UTF8, 0, account.username.c_str(), -1, NULL, 0, NULL, NULL);
         if (len > 0) {
             credentialName.resize(len - 1);
-            WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, &credentialName[0], len, NULL, NULL);
+            WideCharToMultiByte(CP_UTF8, 0, account.username.c_str(), -1, &credentialName[0], len, NULL, NULL);
         }
         
-        if (!domain.empty()) {
-            len = WideCharToMultiByte(CP_UTF8, 0, domain.c_str(), -1, NULL, 0, NULL, NULL);
+        if (!account.domain.empty()) {
+            len = WideCharToMultiByte(CP_UTF8, 0, account.domain.c_str(), -1, NULL, 0, NULL, NULL);
             if (len > 0) {
                 std::string domainStr(len - 1, 0);
-                WideCharToMultiByte(CP_UTF8, 0, domain.c_str(), -1, &domainStr[0], len, NULL, NULL);
+                WideCharToMultiByte(CP_UTF8, 0, account.domain.c_str(), -1, &domainStr[0], len, NULL, NULL);
                 credentialName += "@" + domainStr;
             }
         }
@@ -899,8 +823,7 @@ BOOL CredentialUIManager::ProgramAndTestYubiKeyTOTP(HWND hDlg, const std::wstrin
         
         // Step 5: Verify with server
         TOTPVerificationRequest verifyRequest;
-        verifyRequest.username = username;
-        verifyRequest.domain = domain;
+        verifyRequest.account = account;
         verifyRequest.otp_code = wideCode;
         verifyRequest.setup_token = response.setup_token;
         verifyRequest.method_id = response.method_id;
@@ -920,7 +843,7 @@ BOOL CredentialUIManager::ProgramAndTestYubiKeyTOTP(HWND hDlg, const std::wstrin
 }
 
 // Helper method to program and test YubiKey OTP
-BOOL CredentialUIManager::ProgramAndTestYubiKeyOTP(HWND hDlg, const std::wstring& username, const std::wstring& domain, int slot, const std::wstring& deviceName)
+BOOL CredentialUIManager::ProgramAndTestYubiKeyOTP(HWND hDlg, const AccountIdentity& account, int slot, const std::wstring& deviceName)
 {
     OutputDebugStringW(L"[2FA-DEBUG] ProgramAndTestYubiKeyOTP called\n");
     
@@ -929,8 +852,7 @@ BOOL CredentialUIManager::ProgramAndTestYubiKeyOTP(HWND hDlg, const std::wstring
         
         // Step 1: Get OTP credentials from server
         YubiKeyOTPSetupRequest request;
-        request.username = username;
-        request.domain = domain;
+        request.account = account;
         request.device_name = deviceName + L" (Slot " + std::to_wstring(slot) + L")";
         request.slot = slot;
         request.method_type = L"otp";
@@ -1012,7 +934,7 @@ BOOL CredentialUIManager::ProgramAndTestYubiKeyOTP(HWND hDlg, const std::wstring
 }
 
 // YubiKey OATH Setup method
-BOOL CredentialUIManager::ShowYubiKeyOATHSetup(HWND hwndParent, const std::wstring& username, const std::wstring& domain)
+BOOL CredentialUIManager::ShowYubiKeyOATHSetup(HWND hwndParent, const AccountIdentity& account)
 {
     OutputDebugStringW(L"[2FA-DEBUG] ShowYubiKeyOATHSetup called\n");
     ApplicationLogger::GetInstance().LogInfo(L"Starting YubiKey OATH registration process", L"CredentialUIManager");
@@ -1020,8 +942,7 @@ BOOL CredentialUIManager::ShowYubiKeyOATHSetup(HWND hwndParent, const std::wstri
     try {
         // Structure to hold setup data
         struct YubiKeySetupData {
-            std::wstring username;
-            std::wstring domain;
+            AccountIdentity account;
             std::wstring deviceName;
             int slot;
             TOTPRegistrationResponse response;
@@ -1029,8 +950,7 @@ BOOL CredentialUIManager::ShowYubiKeyOATHSetup(HWND hwndParent, const std::wstri
             BOOL isTotp; // Track whether this is TOTP or HOTP
         } setupData;
 
-        setupData.username = username;
-        setupData.domain = domain;
+        setupData.account = account;
         setupData.slot = 1; // Default slot
         setupData.setupCompleted = FALSE;
         setupData.isTotp = TRUE; // Default to TOTP
@@ -1074,8 +994,7 @@ BOOL CredentialUIManager::ShowYubiKeyOATHSetup(HWND hwndParent, const std::wstri
 INT_PTR CALLBACK CredentialUIManager::YubiKeySetupDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 {
     struct YubiKeySetupData {
-        std::wstring username;
-        std::wstring domain;
+        AccountIdentity account;
         std::wstring deviceName;
         int slot;
         TOTPRegistrationResponse response;
@@ -1195,9 +1114,9 @@ INT_PTR CALLBACK CredentialUIManager::YubiKeySetupDialogProc(HWND hDlg, UINT mes
             SendMessage(hSlotCombo, CB_SETCURSEL, 0, 0); // Select slot 1 by default
 
             // Update account name display
-            std::wstring accountDisplay = pSetupData->username;
-            if (!pSetupData->domain.empty()) {
-                accountDisplay += L"@" + pSetupData->domain;
+            std::wstring accountDisplay = pSetupData->account.username;
+            if (!pSetupData->account.domain.empty()) {
+                accountDisplay += L"@" + pSetupData->account.domain;
             }
             SetDlgItemText(hDlg, IDC_YUBIKEY_ACCOUNT_NAME, accountDisplay.c_str());
 
@@ -1227,8 +1146,7 @@ INT_PTR CALLBACK CredentialUIManager::YubiKeySetupDialogProc(HWND hDlg, UINT mes
 
                 // Get backend registration for server-side setup
                 YubiKeyOATHRegistrationRequest backendRequest;
-                backendRequest.username = pSetupData->username;
-                backendRequest.domain = pSetupData->domain;
+                backendRequest.account = pSetupData->account;
                 backendRequest.device_name = L"YubiKey (Slot " + std::to_wstring(pSetupData->slot) + L")";
                 backendRequest.slot = pSetupData->slot;
                 backendRequest.oath_type = isTOTP ? L"totp" : L"hotp";
@@ -1249,21 +1167,21 @@ INT_PTR CALLBACK CredentialUIManager::YubiKeySetupDialogProc(HWND hDlg, UINT mes
                 
                 // Convert credential name from wide to narrow string
                 std::string credentialName;
-                if (!pSetupData->username.empty()) {
-                    int len = WideCharToMultiByte(CP_UTF8, 0, pSetupData->username.c_str(), -1, NULL, 0, NULL, NULL);
+                if (!pSetupData->account.username.empty()) {
+                    int len = WideCharToMultiByte(CP_UTF8, 0, pSetupData->account.username.c_str(), -1, NULL, 0, NULL, NULL);
                     if (len > 0) {
                         credentialName.resize(len - 1);
-                        WideCharToMultiByte(CP_UTF8, 0, pSetupData->username.c_str(), -1, &credentialName[0], len, NULL, NULL);
+                        WideCharToMultiByte(CP_UTF8, 0, pSetupData->account.username.c_str(), -1, &credentialName[0], len, NULL, NULL);
                     }
                 } else {
                     credentialName = "user";
                 }
                 
-                if (!pSetupData->domain.empty()) {
-                    int len = WideCharToMultiByte(CP_UTF8, 0, pSetupData->domain.c_str(), -1, NULL, 0, NULL, NULL);
+                if (!pSetupData->account.domain.empty()) {
+                    int len = WideCharToMultiByte(CP_UTF8, 0, pSetupData->account.domain.c_str(), -1, NULL, 0, NULL, NULL);
                     if (len > 0) {
                         std::string domainStr(len - 1, 0);
-                        WideCharToMultiByte(CP_UTF8, 0, pSetupData->domain.c_str(), -1, &domainStr[0], len, NULL, NULL);
+                        WideCharToMultiByte(CP_UTF8, 0, pSetupData->account.domain.c_str(), -1, &domainStr[0], len, NULL, NULL);
                         credentialName += "@" + domainStr;
                     }
                 }
@@ -1383,8 +1301,7 @@ INT_PTR CALLBACK CredentialUIManager::YubiKeySetupDialogProc(HWND hDlg, UINT mes
 INT_PTR CALLBACK CredentialUIManager::YubiKeyVerifyDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 {
     struct YubiKeySetupData {
-        std::wstring username;
-        std::wstring domain;
+        AccountIdentity account;
         std::wstring deviceName;
         int slot;
         TOTPRegistrationResponse response;
@@ -1401,9 +1318,9 @@ INT_PTR CALLBACK CredentialUIManager::YubiKeyVerifyDialogProc(HWND hDlg, UINT me
             SetWindowLongPtr(hDlg, DWLP_USER, lParam);
 
             // Display account name
-            std::wstring accountDisplay = pSetupData->username;
-            if (!pSetupData->domain.empty()) {
-                accountDisplay += L"@" + pSetupData->domain;
+            std::wstring accountDisplay = pSetupData->account.username;
+            if (!pSetupData->account.domain.empty()) {
+                accountDisplay += L"@" + pSetupData->account.domain;
             }
             SetDlgItemText(hDlg, IDC_YUBIKEY_ACCOUNT_DISPLAY, accountDisplay.c_str());
 
@@ -1441,21 +1358,21 @@ INT_PTR CALLBACK CredentialUIManager::YubiKeyVerifyDialogProc(HWND hDlg, UINT me
 
                 // Generate credential name
                 std::string credentialName;
-                if (!pSetupData->username.empty()) {
-                    int len = WideCharToMultiByte(CP_UTF8, 0, pSetupData->username.c_str(), -1, NULL, 0, NULL, NULL);
+                if (!pSetupData->account.username.empty()) {
+                    int len = WideCharToMultiByte(CP_UTF8, 0, pSetupData->account.username.c_str(), -1, NULL, 0, NULL, NULL);
                     if (len > 0) {
                         credentialName.resize(len - 1);
-                        WideCharToMultiByte(CP_UTF8, 0, pSetupData->username.c_str(), -1, &credentialName[0], len, NULL, NULL);
+                        WideCharToMultiByte(CP_UTF8, 0, pSetupData->account.username.c_str(), -1, &credentialName[0], len, NULL, NULL);
                     }
                 } else {
                     credentialName = "user";
                 }
                 
-                if (!pSetupData->domain.empty()) {
-                    int len = WideCharToMultiByte(CP_UTF8, 0, pSetupData->domain.c_str(), -1, NULL, 0, NULL, NULL);
+                if (!pSetupData->account.domain.empty()) {
+                    int len = WideCharToMultiByte(CP_UTF8, 0, pSetupData->account.domain.c_str(), -1, NULL, 0, NULL, NULL);
                     if (len > 0) {
                         std::string domainStr(len - 1, 0);
-                        WideCharToMultiByte(CP_UTF8, 0, pSetupData->domain.c_str(), -1, &domainStr[0], len, NULL, NULL);
+                        WideCharToMultiByte(CP_UTF8, 0, pSetupData->account.domain.c_str(), -1, &domainStr[0], len, NULL, NULL);
                         credentialName += "@" + domainStr;
                     }
                 }
@@ -1510,8 +1427,7 @@ INT_PTR CALLBACK CredentialUIManager::YubiKeyVerifyDialogProc(HWND hDlg, UINT me
 
                 // Verify YubiKey OATH code with server
                 TOTPVerificationRequest verifyRequest;
-                verifyRequest.username = pSetupData->username;
-                verifyRequest.domain = pSetupData->domain;
+                verifyRequest.account = pSetupData->account;
                 verifyRequest.otp_code = szCode;
                 verifyRequest.setup_token = pSetupData->response.setup_token;
                 verifyRequest.method_id = pSetupData->response.method_id;
@@ -1552,15 +1468,14 @@ INT_PTR CALLBACK CredentialUIManager::YubiKeyVerifyDialogProc(HWND hDlg, UINT me
     return TRUE;
 }
 
-BOOL CredentialUIManager::ShowYubiKeyOTPSetup(HWND hwndParent, const std::wstring& username, const std::wstring& domain)
+BOOL CredentialUIManager::ShowYubiKeyOTPSetup(HWND hwndParent, const AccountIdentity& account)
 {
     OutputDebugStringW(L"[2FA-DEBUG] ShowYubiKeyOTPSetup called\n");
     
     try {
         // Prepare setup data for the dialog
         struct YubiKeyOTPSetupData {
-            std::wstring username;
-            std::wstring domain;
+            AccountIdentity account;
             std::wstring deviceName;
             int selectedSlot = 1;
             YubiKeyOTPSetupResponse serverResponse;
@@ -1569,8 +1484,7 @@ BOOL CredentialUIManager::ShowYubiKeyOTPSetup(HWND hwndParent, const std::wstrin
             BOOL programmed = FALSE;
         } setupData;
 
-        setupData.username = username;
-        setupData.domain = domain;
+        setupData.account = account;
         setupData.deviceName = L"YubiKey";
 
         // Show the YubiKey OTP setup dialog
@@ -1600,8 +1514,7 @@ BOOL CredentialUIManager::ShowYubiKeyOTPSetup(HWND hwndParent, const std::wstrin
 INT_PTR CALLBACK CredentialUIManager::YubiKeyOTPSetupDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 {
     struct YubiKeyOTPSetupData {
-        std::wstring username;
-        std::wstring domain;
+        AccountIdentity account;
         std::wstring deviceName;
         int selectedSlot;
         YubiKeyOTPSetupResponse serverResponse;
@@ -1657,8 +1570,7 @@ INT_PTR CALLBACK CredentialUIManager::YubiKeyOTPSetupDialogProc(HWND hDlg, UINT 
                     // Call backend to get YubiKey OTP credentials
                     NetworkService& networkService = NetworkService::GetInstance();
                     YubiKeyOTPSetupRequest request;
-                    request.username = pSetupData->username;
-                    request.domain = pSetupData->domain;
+                    request.account = pSetupData->account;
                     request.device_name = pSetupData->deviceName;
                     request.slot = pSetupData->selectedSlot;
                     request.method_type = L"otp";

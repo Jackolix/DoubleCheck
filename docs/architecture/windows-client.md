@@ -21,6 +21,7 @@ CLSID `{5fd3d285-0dd9-4362-8855-e0abaacd4af6}`.
 | `TOTPGenerator.cpp` | RFC 6238 codes for offline checks |
 | `YubiKeyOATH.cpp`, `YubiKeyOTP.cpp` | PC/SC access to YubiKey OATH and OTP slots |
 | `ConfigService.cpp` | Settings in `HKLM\SOFTWARE\DoubleCheck\2FA` |
+| `AccountIdentity.h` | Which account is signing in (shared with RegisterUI) |
 
 Sign-in steps in `GetSerialization`:
 
@@ -31,6 +32,23 @@ Sign-in steps in `GetSerialization`:
 5. YubiKey OATH primary → read the code from the key and verify without showing a field.
 6. Otherwise show the code field; verify with `POST /client/auth/verify`.
 7. Server unreachable → check the code against the offline secret, if any.
+
+### Which account is signing in
+
+Every request about a user carries `username`, `domain`, `account_type` and
+`sid`. The credential provider (from the tile's SID and qualified name) and
+RegisterUI (from its process token) resolve them with the same code,
+`AccountIdentity.h`, so both name the same user:
+
+| SID | `account_type` | `username` / `domain` |
+|---|---|---|
+| In the machine's own account database | `local` | SAM name / computer name |
+| `S-1-12-1-...` | `entra` | UPN split at the `@` (`jdoe` / `contoso.com`) |
+| Anything else | `domain` | name / NetBIOS domain, as in `CORP\jdoe` |
+
+The server keys local accounts by machine and SID; see
+[ADR 0002](../adr/0002-account-identity-and-policy-scope.md). YubiKey OATH
+credentials are named `username@domain`.
 
 ### RegisterUI
 

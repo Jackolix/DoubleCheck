@@ -2,6 +2,8 @@
 #include "external/imgui/imgui.h"
 #include <string>
 
+#include "CurrentAccount.h"
+
 // UI State Management
 enum class UIState {
     WELCOME,
@@ -13,8 +15,7 @@ enum class UIState {
 
 struct AppState {
     UIState currentState = UIState::WELCOME;
-    std::string username;
-    std::string domain;
+    AccountRef account;     // the signed-in Windows account
     std::string selectedMethod;
     std::string totpSecret;
     std::string qrCodeData;

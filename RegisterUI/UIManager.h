@@ -48,8 +48,6 @@ private:
     // Helper Functions
     std::string GenerateSecret();
     std::string CreateQRCodeData(const std::string& secret, const std::string& username, const std::string& domain);
-    std::string GetCurrentUsername();
-    std::string GetCurrentDomain();
 
     // QR Code texture loading
     bool LoadQRCodeTexture(const std::string& base64PngData);

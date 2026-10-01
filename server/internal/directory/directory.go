@@ -5,6 +5,7 @@ package directory
 import (
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/google/uuid"
 )
 
 // User is an account read from a directory.
@@ -28,6 +30,9 @@ type User struct {
 	DisplayName string
 	Email       string
 	Enabled     bool
+	CloudOnly   bool   // an Entra ID account without an on-premises account
+	SID         string // Windows SID of the (on-premises) account, if known
+	EntraSID    string // Windows SID of the Entra ID account (S-1-12-1-...)
 }
 
 // --------------------------------------------------------------------- LDAP
@@ -64,7 +69,7 @@ func FetchLDAP(ctx context.Context, cfg LDAPConfig) ([]User, error) {
 		filter = "(&" + filter + "(memberOf:1.2.840.113556.1.4.1941:=" + ldap.EscapeFilter(cfg.GroupDN) + "))"
 	}
 	req := ldap.NewSearchRequest(cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false, filter,
-		[]string{"objectGUID", "sAMAccountName", "displayName", "mail", "userPrincipalName", "userAccountControl"}, nil)
+		[]string{"objectGUID", "objectSid", "sAMAccountName", "displayName", "mail", "userPrincipalName", "userAccountControl"}, nil)
 	res, err := conn.SearchWithPaging(req, 500)
 	if err != nil {
 		return nil, fmt.Errorf("LDAP search: %w", err)
@@ -86,6 +91,7 @@ func FetchLDAP(ctx context.Context, cfg LDAPConfig) ([]User, error) {
 		}
 		users = append(users, User{
 			ExternalID:  guidString(e.GetRawAttributeValue("objectGUID")),
+			SID:         sidString(e.GetRawAttributeValue("objectSid")),
 			Username:    sam,
 			Domain:      domain,
 			DisplayName: e.GetAttributeValue("displayName"),
@@ -144,6 +150,23 @@ func guidString(b []byte) string {
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
 }
 
+// sidString formats a binary SID (objectSid) as S-1-5-21-..., or returns "".
+func sidString(b []byte) string {
+	if len(b) < 8 || b[0] != 1 || len(b) != 8+4*int(b[1]) {
+		return ""
+	}
+	var authority uint64
+	for _, x := range b[2:8] {
+		authority = authority<<8 | uint64(x)
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "S-1-%d", authority)
+	for i := 8; i < len(b); i += 4 {
+		fmt.Fprintf(&sb, "-%d", binary.LittleEndian.Uint32(b[i:]))
+	}
+	return sb.String()
+}
+
 // ------------------------------------------------------------------- Entra
 
 // EntraConfig describes an app registration with User.Read.All and
@@ -166,7 +189,8 @@ var (
 	loginBase = "https://login.microsoftonline.com"
 )
 
-const userSelect = "id,userPrincipalName,displayName,mail,accountEnabled,onPremisesSamAccountName,onPremisesDomainName"
+const userSelect = "id,userPrincipalName,displayName,mail,accountEnabled,onPremisesSamAccountName,onPremisesDomainName," +
+	"onPremisesSecurityIdentifier"
 
 type graphUser struct {
 	ID                       string `json:"id"`
@@ -176,6 +200,7 @@ type graphUser struct {
 	AccountEnabled           *bool  `json:"accountEnabled"`
 	OnPremisesSamAccountName string `json:"onPremisesSamAccountName"`
 	OnPremisesDomainName     string `json:"onPremisesDomainName"`
+	OnPremisesSID            string `json:"onPremisesSecurityIdentifier"`
 }
 
 // FetchEntra returns the users of the tenant, or of the configured groups.
@@ -220,7 +245,8 @@ func FetchEntra(ctx context.Context, client *http.Client, cfg EntraConfig) ([]Us
 // with their on-premises sAMAccountName; cloud-only users with the part of
 // the UPN before the @.
 func mapEntraUser(gu graphUser, domain string) User {
-	u := User{ExternalID: gu.ID, DisplayName: gu.DisplayName, Email: gu.Mail, Enabled: gu.AccountEnabled == nil || *gu.AccountEnabled}
+	u := User{ExternalID: gu.ID, DisplayName: gu.DisplayName, Email: gu.Mail, Enabled: gu.AccountEnabled == nil || *gu.AccountEnabled,
+		SID: strings.ToUpper(gu.OnPremisesSID), EntraSID: entraSID(gu.ID)}
 	if u.Email == "" {
 		u.Email = gu.UserPrincipalName
 	}
@@ -232,12 +258,25 @@ func mapEntraUser(gu graphUser, domain string) User {
 			u.Domain = strings.ToUpper(d)
 		}
 	default:
-		u.Username, u.Domain = prefix, suffix
+		u.Username, u.Domain, u.CloudOnly = prefix, suffix, true
 	}
 	if domain = strings.TrimSpace(domain); domain != "" {
 		u.Domain = strings.ToUpper(domain)
 	}
 	return u
+}
+
+// entraSID returns the SID Windows gives an Entra ID account on Entra-joined
+// devices: S-1-12-1- and the object ID read as four little-endian numbers.
+func entraSID(objectID string) string {
+	id, err := uuid.Parse(objectID)
+	if err != nil {
+		return ""
+	}
+	// The object ID in Windows GUID byte order: the first three fields little-endian.
+	b := []byte{id[3], id[2], id[1], id[0], id[5], id[4], id[7], id[6], id[8], id[9], id[10], id[11], id[12], id[13], id[14], id[15]}
+	return fmt.Sprintf("S-1-12-1-%d-%d-%d-%d", binary.LittleEndian.Uint32(b[0:]), binary.LittleEndian.Uint32(b[4:]),
+		binary.LittleEndian.Uint32(b[8:]), binary.LittleEndian.Uint32(b[12:]))
 }
 
 // SearchEntraGroups lists groups whose display name starts with query.
