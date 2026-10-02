@@ -61,7 +61,7 @@ func (h *Handler) CreateUser(ctx context.Context, req api.CreateUserRequestObjec
 }
 
 func (h *Handler) GetUser(ctx context.Context, req api.GetUserRequestObject) (api.GetUserResponseObject, error) {
-	d, err := h.app.GetUser(ctx, actor(ctx), req.UserId)
+	d, err := h.app.GetUser(ctx, actor(ctx), req.UserId.String())
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func (h *Handler) GetUser(ctx context.Context, req api.GetUserRequestObject) (ap
 
 func (h *Handler) UpdateUser(ctx context.Context, req api.UpdateUserRequestObject) (api.UpdateUserResponseObject, error) {
 	b := req.Body
-	u, err := h.app.UpdateUser(ctx, actor(ctx), req.UserId, app.UserUpdate{DisplayName: b.DisplayName, Email: b.Email,
+	u, err := h.app.UpdateUser(ctx, actor(ctx), req.UserId.String(), app.UserUpdate{DisplayName: b.DisplayName, Email: b.Email,
 		Enabled: b.Enabled, MFAExempt: b.MfaExempt})
 	if err != nil {
 		return nil, err
@@ -94,14 +94,14 @@ func (h *Handler) UpdateUser(ctx context.Context, req api.UpdateUserRequestObjec
 }
 
 func (h *Handler) DeleteUser(ctx context.Context, req api.DeleteUserRequestObject) (api.DeleteUserResponseObject, error) {
-	if err := h.app.DeleteUser(ctx, actor(ctx), req.UserId); err != nil {
+	if err := h.app.DeleteUser(ctx, actor(ctx), req.UserId.String()); err != nil {
 		return nil, err
 	}
 	return api.DeleteUser204Response{}, nil
 }
 
 func (h *Handler) UnlockUser(ctx context.Context, req api.UnlockUserRequestObject) (api.UnlockUserResponseObject, error) {
-	u, err := h.app.UnlockUser(ctx, actor(ctx), req.UserId)
+	u, err := h.app.UnlockUser(ctx, actor(ctx), req.UserId.String())
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +109,7 @@ func (h *Handler) UnlockUser(ctx context.Context, req api.UnlockUserRequestObjec
 }
 
 func (h *Handler) CreateUserEnrollmentCode(ctx context.Context, req api.CreateUserEnrollmentCodeRequestObject) (api.CreateUserEnrollmentCodeResponseObject, error) {
-	code, exp, err := h.app.CreateEnrollmentCode(ctx, actor(ctx), req.UserId)
+	code, exp, err := h.app.CreateEnrollmentCode(ctx, actor(ctx), req.UserId.String())
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (h *Handler) CreateUserEnrollmentCode(ctx context.Context, req api.CreateUs
 }
 
 func (h *Handler) MoveUserMethods(ctx context.Context, req api.MoveUserMethodsRequestObject) (api.MoveUserMethodsResponseObject, error) {
-	u, err := h.app.MoveUserMethods(ctx, actor(ctx), req.UserId, req.Body.TargetUserId)
+	u, err := h.app.MoveUserMethods(ctx, actor(ctx), req.UserId.String(), req.Body.TargetUserId.String())
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func (h *Handler) CreateUserOtpMethod(ctx context.Context, req api.CreateUserOtp
 	if b.TouchPolicy != nil {
 		touch = string(*b.TouchPolicy)
 	}
-	p, err := h.app.StartUserOTPMethod(ctx, actor(ctx), req.UserId, string(b.Type), b.Name, touch)
+	p, err := h.app.StartUserOTPMethod(ctx, actor(ctx), req.UserId.String(), string(b.Type), b.Name, touch)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func (h *Handler) CreateUserOtpMethod(ctx context.Context, req api.CreateUserOtp
 }
 
 func (h *Handler) VerifyUserMethod(ctx context.Context, req api.VerifyUserMethodRequestObject) (api.VerifyUserMethodResponseObject, error) {
-	m, err := h.app.VerifyUserMethod(ctx, actor(ctx), req.UserId, req.MethodId, req.Body.Code)
+	m, err := h.app.VerifyUserMethod(ctx, actor(ctx), req.UserId.String(), req.MethodId.String(), req.Body.Code)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +148,7 @@ func (h *Handler) VerifyUserMethod(ctx context.Context, req api.VerifyUserMethod
 
 func (h *Handler) UpdateUserMethod(ctx context.Context, req api.UpdateUserMethodRequestObject) (api.UpdateUserMethodResponseObject, error) {
 	b := req.Body
-	m, err := h.app.UpdateUserMethod(ctx, actor(ctx), req.UserId, req.MethodId, app.MethodUpdate{Name: b.Name,
+	m, err := h.app.UpdateUserMethod(ctx, actor(ctx), req.UserId.String(), req.MethodId.String(), app.MethodUpdate{Name: b.Name,
 		Enabled: b.Enabled, Primary: b.Primary, AllowOffline: b.AllowOffline})
 	if err != nil {
 		return nil, err
@@ -157,14 +157,14 @@ func (h *Handler) UpdateUserMethod(ctx context.Context, req api.UpdateUserMethod
 }
 
 func (h *Handler) DeleteUserMethod(ctx context.Context, req api.DeleteUserMethodRequestObject) (api.DeleteUserMethodResponseObject, error) {
-	if err := h.app.DeleteUserMethod(ctx, actor(ctx), req.UserId, req.MethodId); err != nil {
+	if err := h.app.DeleteUserMethod(ctx, actor(ctx), req.UserId.String(), req.MethodId.String()); err != nil {
 		return nil, err
 	}
 	return api.DeleteUserMethod204Response{}, nil
 }
 
 func (h *Handler) RevokeOfflineGrant(ctx context.Context, req api.RevokeOfflineGrantRequestObject) (api.RevokeOfflineGrantResponseObject, error) {
-	if err := h.app.RevokeOfflineGrant(ctx, actor(ctx), req.UserId, req.GrantId); err != nil {
+	if err := h.app.RevokeOfflineGrant(ctx, actor(ctx), req.UserId.String(), req.GrantId.String()); err != nil {
 		return nil, err
 	}
 	return api.RevokeOfflineGrant204Response{}, nil
@@ -186,7 +186,7 @@ func (h *Handler) ListMachines(ctx context.Context, req api.ListMachinesRequestO
 }
 
 func (h *Handler) GetMachine(ctx context.Context, req api.GetMachineRequestObject) (api.GetMachineResponseObject, error) {
-	m, err := h.app.GetMachine(ctx, actor(ctx), req.MachineId)
+	m, err := h.app.GetMachine(ctx, actor(ctx), req.MachineId.String())
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +194,7 @@ func (h *Handler) GetMachine(ctx context.Context, req api.GetMachineRequestObjec
 }
 
 func (h *Handler) UpdateMachine(ctx context.Context, req api.UpdateMachineRequestObject) (api.UpdateMachineResponseObject, error) {
-	m, err := h.app.UpdateMachine(ctx, actor(ctx), req.MachineId, req.Body.Enabled, req.Body.Notes)
+	m, err := h.app.UpdateMachine(ctx, actor(ctx), req.MachineId.String(), req.Body.Enabled, req.Body.Notes)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +202,7 @@ func (h *Handler) UpdateMachine(ctx context.Context, req api.UpdateMachineReques
 }
 
 func (h *Handler) DeleteMachine(ctx context.Context, req api.DeleteMachineRequestObject) (api.DeleteMachineResponseObject, error) {
-	if err := h.app.DeleteMachine(ctx, actor(ctx), req.MachineId); err != nil {
+	if err := h.app.DeleteMachine(ctx, actor(ctx), req.MachineId.String()); err != nil {
 		return nil, err
 	}
 	return api.DeleteMachine204Response{}, nil
@@ -231,7 +231,7 @@ func (h *Handler) CreateEnrollmentToken(ctx context.Context, req api.CreateEnrol
 }
 
 func (h *Handler) UpdateEnrollmentToken(ctx context.Context, req api.UpdateEnrollmentTokenRequestObject) (api.UpdateEnrollmentTokenResponseObject, error) {
-	t, err := h.app.UpdateEnrollmentToken(ctx, actor(ctx), req.TokenId, req.Body.Name, req.Body.Enabled)
+	t, err := h.app.UpdateEnrollmentToken(ctx, actor(ctx), req.TokenId.String(), req.Body.Name, req.Body.Enabled)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +239,7 @@ func (h *Handler) UpdateEnrollmentToken(ctx context.Context, req api.UpdateEnrol
 }
 
 func (h *Handler) DeleteEnrollmentToken(ctx context.Context, req api.DeleteEnrollmentTokenRequestObject) (api.DeleteEnrollmentTokenResponseObject, error) {
-	if err := h.app.DeleteEnrollmentToken(ctx, actor(ctx), req.TokenId); err != nil {
+	if err := h.app.DeleteEnrollmentToken(ctx, actor(ctx), req.TokenId.String()); err != nil {
 		return nil, err
 	}
 	return api.DeleteEnrollmentToken204Response{}, nil
@@ -398,7 +398,7 @@ func (h *Handler) UpdateAdmin(ctx context.Context, req api.UpdateAdminRequestObj
 	if b.Role != nil {
 		u.Role = ptr(string(*b.Role))
 	}
-	a, err := h.app.UpdateAdmin(ctx, actor(ctx), req.AdminId, u)
+	a, err := h.app.UpdateAdmin(ctx, actor(ctx), req.AdminId.String(), u)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +406,7 @@ func (h *Handler) UpdateAdmin(ctx context.Context, req api.UpdateAdminRequestObj
 }
 
 func (h *Handler) DeleteAdmin(ctx context.Context, req api.DeleteAdminRequestObject) (api.DeleteAdminResponseObject, error) {
-	if err := h.app.DeleteAdmin(ctx, actor(ctx), req.AdminId); err != nil {
+	if err := h.app.DeleteAdmin(ctx, actor(ctx), req.AdminId.String()); err != nil {
 		return nil, err
 	}
 	return api.DeleteAdmin204Response{}, nil
@@ -437,7 +437,7 @@ func (h *Handler) CreateTenant(ctx context.Context, req api.CreateTenantRequestO
 }
 
 func (h *Handler) UpdateTenant(ctx context.Context, req api.UpdateTenantRequestObject) (api.UpdateTenantResponseObject, error) {
-	t, err := h.app.UpdateTenant(ctx, actor(ctx), req.TenantId, req.Body.Name, req.Body.Enabled)
+	t, err := h.app.UpdateTenant(ctx, actor(ctx), req.TenantId.String(), req.Body.Name, req.Body.Enabled)
 	if err != nil {
 		return nil, err
 	}
@@ -445,7 +445,7 @@ func (h *Handler) UpdateTenant(ctx context.Context, req api.UpdateTenantRequestO
 }
 
 func (h *Handler) DeleteTenant(ctx context.Context, req api.DeleteTenantRequestObject) (api.DeleteTenantResponseObject, error) {
-	if err := h.app.DeleteTenant(ctx, actor(ctx), req.TenantId); err != nil {
+	if err := h.app.DeleteTenant(ctx, actor(ctx), req.TenantId.String()); err != nil {
 		return nil, err
 	}
 	return api.DeleteTenant204Response{}, nil
@@ -469,7 +469,7 @@ func (h *Handler) CreatePlatformAdmin(ctx context.Context, req api.CreatePlatfor
 }
 
 func (h *Handler) DeletePlatformAdmin(ctx context.Context, req api.DeletePlatformAdminRequestObject) (api.DeletePlatformAdminResponseObject, error) {
-	if err := h.app.DeleteAdmin(ctx, actor(ctx), req.AdminId); err != nil {
+	if err := h.app.DeleteAdmin(ctx, actor(ctx), req.AdminId.String()); err != nil {
 		return nil, err
 	}
 	return api.DeletePlatformAdmin204Response{}, nil

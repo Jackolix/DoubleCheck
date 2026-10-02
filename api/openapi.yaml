@@ -445,7 +445,7 @@ paths:
       - name: grantId
         in: path
         required: true
-        schema: { type: string }
+        schema: { type: string, format: uuid }
     delete:
       tags: [users]
       operationId: revokeOfflineGrant
@@ -479,7 +479,7 @@ paths:
       - name: machineId
         in: path
         required: true
-        schema: { type: string }
+        schema: { type: string, format: uuid }
     get:
       tags: [machines]
       operationId: getMachine
@@ -557,7 +557,7 @@ paths:
       - name: tokenId
         in: path
         required: true
-        schema: { type: string }
+        schema: { type: string, format: uuid }
     patch:
       tags: [enrollment]
       operationId: updateEnrollmentToken
@@ -804,7 +804,7 @@ paths:
       - name: adminId
         in: path
         required: true
-        schema: { type: string }
+        schema: { type: string, format: uuid }
     patch:
       tags: [admins]
       operationId: updateAdmin
@@ -874,7 +874,7 @@ paths:
       - name: tenantId
         in: path
         required: true
-        schema: { type: string }
+        schema: { type: string, format: uuid }
     patch:
       tags: [platform]
       operationId: updateTenant
@@ -939,7 +939,7 @@ paths:
       - name: adminId
         in: path
         required: true
-        schema: { type: string }
+        schema: { type: string, format: uuid }
     delete:
       tags: [platform]
       operationId: deletePlatformAdmin
@@ -1158,12 +1158,12 @@ components:
       name: userId
       in: path
       required: true
-      schema: { type: string }
+      schema: { type: string, format: uuid }
     MethodId:
       name: methodId
       in: path
       required: true
-      schema: { type: string }
+      schema: { type: string, format: uuid }
 
   responses:
     BadRequest:
@@ -1452,7 +1452,7 @@ components:
       type: object
       required: [target_user_id]
       properties:
-        target_user_id: { type: string, description: The user that receives the second factors }
+        target_user_id: { type: string, format: uuid, description: The user that receives the second factors }
 
     EnrollmentCode:
       type: object

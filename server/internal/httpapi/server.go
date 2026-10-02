@@ -371,6 +371,14 @@ func (h *Handler) requestError(w http.ResponseWriter, r *http.Request, err error
 		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "request body too large")
 		return
 	}
+	// IDs are UUIDs: one in the path that is not names nothing, like an
+	// unknown ID. It never reaches the database, where PostgreSQL (UUID
+	// columns) would fail the query and SQLite (TEXT) would find no row.
+	var pe *api.InvalidParamFormatError
+	if errors.As(err, &pe) && r.PathValue(pe.ParamName) != "" {
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+		return
+	}
 	writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 }
 

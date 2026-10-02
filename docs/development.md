@@ -47,6 +47,14 @@ go run ./cmd/doublecheck serve
 Every operation must declare `security` (use `[]` for public endpoints); the
 server refuses to start otherwise.
 
+IDs are UUIDs. Declare `format: uuid` on an ID that a request carries (in the
+path or the body) and that ends up in a query: PostgreSQL's ID columns are
+`UUID` and fail the query for anything else (a 500), where SQLite's are `TEXT`
+and find no row. With the format, the value is rejected before it reaches the
+database: a malformed ID in the path is answered with 404 like an unknown one,
+one in the body with 400. `TestMalformedIDs` lists every operation with an ID
+in its path.
+
 ## Tests
 
 ```bash
