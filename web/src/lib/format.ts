@@ -24,6 +24,17 @@ export function userKey(u: { username: string; domain?: string | null }): string
   return u.domain ? `${u.domain}\\${u.username}` : u.username
 }
 
+export function accountTypeName(u: { account_type: string; domain: string }): string {
+  switch (u.account_type) {
+    case "local":
+      return `Local account of ${u.domain}`
+    case "entra":
+      return "Microsoft Entra ID"
+    default:
+      return "Active Directory"
+  }
+}
+
 const methodNames: Record<string, string> = {
   totp: "Authenticator app",
   yubikey_totp: "YubiKey (time-based)",

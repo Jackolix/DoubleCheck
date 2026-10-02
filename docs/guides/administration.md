@@ -2,15 +2,53 @@
 
 ## Users
 
-A user is a Windows account (`DOMAIN\username`, or `username` for local
-accounts). Users appear in three ways:
+A user is a Windows account. Users appear in three ways:
 
 - **At first sign-in** on a protected machine, when *Accept Windows accounts
   DoubleCheck does not know yet* is on (the default).
 - **Directory sync** from Active Directory or Entra ID.
-- **By hand** under **Users → Add user**.
+- **By hand** under **Users → Add user** (domain and Entra ID accounts).
 
-Names are compared case-insensitively, the way Windows does.
+### Account types
+
+| Type | Example | One user for |
+|---|---|---|
+| Active Directory | `CORP\jdoe` | the account on every machine |
+| Microsoft Entra ID | `contoso.com\jdoe` (from the UPN `jdoe@contoso.com`) | the account on every machine |
+| Local account | `PC01\admin`, tagged **Local** | this machine only |
+
+A **local account** exists on one machine, so it is a separate user there: the
+`Administrator` of `PC01` and the `Administrator` of `PC02` enroll separately,
+and neither has anything to do with a domain account called `CORP\Administrator`.
+Microsoft accounts signed in on a machine count as local accounts of that
+machine. Removing a machine also removes its local accounts.
+
+**Settings → Local accounts** decides whether local accounts need a second
+factor at all:
+
+- **Same as other accounts** (default): the rules under *Who needs a second
+  factor* apply to them too.
+- **Password only**: they are never asked. Choose this when your local accounts
+  are break-glass or LAPS-managed accounts.
+
+### Names and SIDs
+
+DoubleCheck recognizes accounts by their SID (security identifier), which
+Windows never reuses. Names are compared case-insensitively, the way Windows
+does, but only until the SID is known:
+
+- A user added by hand is linked to the account's SID at its first sign-in.
+  Directory sync stores the SIDs of the users it syncs.
+- Renaming an account (or, for local accounts, the machine) keeps the user and
+  its second factors.
+- A **new account that reuses a name**, such as a new employee who gets a
+  former employee's user name, is a new user. It enrolls its own second factor
+  and can never use the old one. Both users are listed under the same name;
+  the user page shows each one's SID. Delete the old one when it is no longer
+  needed.
+
+The 2.0 Windows client sends no SID. It is matched by name and refused with
+*several accounts with this name* once two users share it; update it.
 
 ### User states
 
@@ -46,12 +84,20 @@ user is with you.
 
 ### Break-glass accounts
 
-Keep at least one local administrator account per machine (or one domain
-account) that is **exempt** from the second factor, with a long password kept
-in a safe. Use it when the server is down and a machine has no offline secret,
-and test it regularly. The Windows password tile is hidden on protected
-machines, so the exempt account signs in on the DoubleCheck tile too; if that
-tile itself does not work, see
+Keep a way to sign in when the server is down and a machine has no offline
+secret, and test it regularly:
+
+- a local administrator per machine, managed by Windows LAPS, with **Settings →
+  Local accounts → Password only**, or
+- a domain account that is **exempt** from the second factor, with a long
+  password kept in a safe.
+
+A local account cannot be exempted before it has signed in once, because
+DoubleCheck only learns about it then; use the *Password only* setting for
+local break-glass accounts.
+
+The Windows password tile is hidden on protected machines, so these accounts
+sign in on the DoubleCheck tile too; if that tile itself does not work, see
 [Recovery](../deployment/windows-client.md#recovery).
 
 ## Machines
@@ -61,8 +107,8 @@ address, client version and whether it reported a TPM.
 
 - **Block machine:** the server rejects the machine's requests; users there
   cannot pass the second factor online. Use it for lost or stolen devices.
-- **Remove:** deletes the machine and its credential. It has to register again
-  with an enrollment token.
+- **Remove:** deletes the machine, its credential and its local accounts with
+  their second factors. It has to register again with an enrollment token.
 
 ## Administrators and roles
 

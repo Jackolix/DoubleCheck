@@ -58,44 +58,16 @@ bool Application::Initialize(HINSTANCE hInstance) {
 
     logger.LogInfo("Configuration validation passed", "Application");
 
-    // Get current username and domain
-    char username[UNLEN + 1];
-    DWORD usernameLen = UNLEN + 1;
-    if (!GetUserNameA(username, &usernameLen)) {
+    // The signed-in account, resolved like the sign-in screen does (AccountIdentity.h)
+    const AccountRef account = CurrentAccount();
+    if (account.username.empty()) {
         logger.LogError("Failed to get current username. Exiting without UI.", "Application");
         NotifyShellReady();
         launchexplorer();
         logger.Flush();
         return false;
     }
-
-    // Get domain name (only if machine is domain-joined, otherwise empty for workgroup)
-    char domainName[256] = "";
-    PWSTR wideDomainName = nullptr;
-    NETSETUP_JOIN_STATUS joinStatus;
-    NET_API_STATUS status = NetGetJoinInformation(nullptr, &wideDomainName, &joinStatus);
-
-    if (status == NERR_Success) {
-        if (joinStatus == NetSetupDomainName && wideDomainName != nullptr) {
-            // Machine is domain-joined - convert domain name to narrow string
-            WideCharToMultiByte(CP_UTF8, 0, wideDomainName, -1, domainName, sizeof(domainName), nullptr, nullptr);
-            logger.LogInfo("Machine is domain-joined: " + std::string(domainName), "Application");
-        } else {
-            // Machine is in workgroup - use empty domain
-            strcpy_s(domainName, "");
-            logger.LogInfo("Machine is in workgroup - using empty domain", "Application");
-        }
-
-        if (wideDomainName) {
-            NetApiBufferFree(wideDomainName);
-        }
-    } else {
-        // Failed to get join information - assume workgroup
-        strcpy_s(domainName, "");
-        logger.LogWarning("Failed to get join information - assuming workgroup", "Application");
-    }
-
-    logger.LogInfo("Current user: " + std::string(username) + "@" + std::string(domainName), "Application");
+    logger.LogInfo("Current user: " + account.Display() + " (" + account.type + ")", "Application");
 
     // Check if user already has 2FA methods registered
     NetworkService& networkService = NetworkService::GetInstance();
@@ -105,8 +77,7 @@ bool Application::Initialize(HINSTANCE hInstance) {
     } else {
         UserStatusRequest statusRequest;
         statusRequest.machine_guid = configService.GetMachineGUID();
-        statusRequest.username = username;
-        statusRequest.domain = domainName;
+        statusRequest.account = account;
 
         UserStatusResponse statusResponse;
         if (networkService.CheckUserStatus(statusRequest, statusResponse)) {

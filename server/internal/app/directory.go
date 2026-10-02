@@ -387,24 +387,34 @@ func (a *App) runDirectorySync(ctx context.Context, actor Actor, run *store.Dire
 	finish("success")
 }
 
-// applyDirectoryUser creates or updates one user. Existing manual or
-// workstation users with the same name are adopted by the directory.
+// applyDirectoryUser creates or updates one user. It finds the user by the
+// directory's object ID, then by SID; existing manual or workstation users with
+// the same name are adopted unless they belong to another account (another SID).
 func (a *App) applyDirectoryUser(ctx context.Context, tenantID, source string, du directory.User) (id string, created, updated bool, err error) {
 	if du.Username == "" {
 		return "", false, false, errors.New("missing username")
 	}
 	now := a.now()
+	accountType := store.AccountDomain
+	if du.CloudOnly {
+		accountType = store.AccountEntra
+	}
 	u, err := &store.User{}, store.ErrNotFound
 	if du.ExternalID != "" {
 		u, err = a.Store.FindUserByExternalID(ctx, tenantID, source, du.ExternalID)
 	}
-	if errors.Is(err, store.ErrNotFound) {
-		u, err = a.Store.FindUser(ctx, tenantID, du.Username, du.Domain)
+	for _, sid := range []string{du.SID, du.EntraSID} {
+		if sid != "" && errors.Is(err, store.ErrNotFound) {
+			u, err = a.Store.FindUserBySID(ctx, tenantID, sid)
+		}
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		u = &store.User{ID: newID(), TenantID: tenantID, Username: du.Username, Domain: du.Domain,
-			DisplayName: du.DisplayName, Email: du.Email, Source: source, ExternalID: optional(du.ExternalID),
-			Enabled: du.Enabled, CreatedAt: now, UpdatedAt: now}
+		u, err = a.adoptableUser(ctx, tenantID, du)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		u = &store.User{ID: newID(), TenantID: tenantID, Username: du.Username, Domain: du.Domain, AccountType: accountType,
+			SID: du.SID, EntraSID: du.EntraSID, DisplayName: du.DisplayName, Email: du.Email, Source: source,
+			ExternalID: optional(du.ExternalID), Enabled: du.Enabled, CreatedAt: now, UpdatedAt: now}
 		return u.ID, true, false, a.Store.CreateUser(ctx, u)
 	}
 	if err != nil {
@@ -412,8 +422,15 @@ func (a *App) applyDirectoryUser(ctx context.Context, tenantID, source string, d
 	}
 	before := *u
 	u.Username, u.Domain, u.DisplayName, u.Email = du.Username, du.Domain, du.DisplayName, du.Email
-	u.Source, u.ExternalID, u.Enabled = source, optional(du.ExternalID), du.Enabled
-	if before.Username == u.Username && before.Domain == u.Domain && before.DisplayName == u.DisplayName &&
+	u.Source, u.ExternalID, u.Enabled, u.AccountType = source, optional(du.ExternalID), du.Enabled, accountType
+	if du.SID != "" {
+		u.SID = du.SID
+	}
+	if du.EntraSID != "" {
+		u.EntraSID = du.EntraSID
+	}
+	if before.Username == u.Username && before.Domain == u.Domain && before.AccountType == u.AccountType &&
+		before.SID == u.SID && before.EntraSID == u.EntraSID && before.DisplayName == u.DisplayName &&
 		before.Email == u.Email && before.Source == u.Source && deref(before.ExternalID) == du.ExternalID &&
 		before.Enabled == u.Enabled {
 		return u.ID, false, false, nil
@@ -423,4 +440,20 @@ func (a *App) applyDirectoryUser(ctx context.Context, tenantID, source string, d
 		return "", false, false, err
 	}
 	return u.ID, false, true, nil
+}
+
+// adoptableUser returns the oldest user with the directory user's name that
+// does not belong to another account.
+func (a *App) adoptableUser(ctx context.Context, tenantID string, du directory.User) (*store.User, error) {
+	users, err := a.Store.FindUsersByName(ctx, tenantID, du.Username, du.Domain)
+	if err != nil {
+		return nil, err
+	}
+	for i := range users {
+		u := &users[i]
+		if (du.SID == "" || u.SID == "" || u.SID == du.SID) && (du.EntraSID == "" || u.EntraSID == "" || u.EntraSID == du.EntraSID) {
+			return u, nil
+		}
+	}
+	return nil, store.ErrNotFound
 }

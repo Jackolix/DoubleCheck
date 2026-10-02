@@ -35,13 +35,13 @@ public:
     static CredentialUIManager& GetInstance();
     
     // UI Methods
-    BOOL ShowRegistrationWindow(HWND hwndParent, const std::wstring& username);
-    BOOL ShowRegistrationFallback(HWND hwndParent, const std::wstring& username);
-    BOOL ShowTOTPRegistration(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
-    BOOL ShowQRRegistrationDialog(HWND hwndParent, const std::wstring& username);
-    BOOL ShowYubiKeyOptionsDialog(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
-    BOOL ShowYubiKeyOATHSetup(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
-    BOOL ShowYubiKeyOTPSetup(HWND hwndParent, const std::wstring& username, const std::wstring& domain);
+    BOOL ShowRegistrationWindow(HWND hwndParent, const AccountIdentity& account);
+    BOOL ShowRegistrationFallback(HWND hwndParent, const AccountIdentity& account);
+    BOOL ShowTOTPRegistration(HWND hwndParent, const AccountIdentity& account);
+    BOOL ShowQRRegistrationDialog(HWND hwndParent, const AccountIdentity& account);
+    BOOL ShowYubiKeyOptionsDialog(HWND hwndParent, const AccountIdentity& account);
+    BOOL ShowYubiKeyOATHSetup(HWND hwndParent, const AccountIdentity& account);
+    BOOL ShowYubiKeyOTPSetup(HWND hwndParent, const AccountIdentity& account);
     
     // Dialog procedures (static for use as callbacks)
     static INT_PTR CALLBACK Setup2FADialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
@@ -59,8 +59,8 @@ public:
     static INT_PTR CALLBACK YubiKeyOTPSetupDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
     
     // Helper methods for simplified YubiKey setup
-    static BOOL ProgramAndTestYubiKeyTOTP(HWND hDlg, const std::wstring& username, const std::wstring& domain, int slot, const std::wstring& deviceName);
-    static BOOL ProgramAndTestYubiKeyOTP(HWND hDlg, const std::wstring& username, const std::wstring& domain, int slot, const std::wstring& deviceName);
+    static BOOL ProgramAndTestYubiKeyTOTP(HWND hDlg, const AccountIdentity& account, int slot, const std::wstring& deviceName);
+    static BOOL ProgramAndTestYubiKeyOTP(HWND hDlg, const AccountIdentity& account, int slot, const std::wstring& deviceName);
 
 private:
     CredentialUIManager() = default;

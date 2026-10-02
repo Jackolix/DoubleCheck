@@ -23,7 +23,8 @@
 - [Overview](architecture/overview.md): components and the main flows.
 - [Security model](architecture/security.md): what is protected how, and known limits.
 - [Windows client internals](architecture/windows-client.md): credential provider, RegisterUI, registry.
-- Decisions: [ADR 0001: server architecture](adr/0001-server-architecture.md).
+- Decisions: [ADR 0001: server architecture](adr/0001-server-architecture.md),
+  [ADR 0002: account identity and the scope of policies](adr/0002-account-identity-and-policy-scope.md).
 
 ## Reference
 

@@ -165,8 +165,8 @@ private:
     // Helper method to check if 2FA is required for current user
     bool Is2FARequiredForUser();
 
-    // Helper method to extract username and domain with proper domain detection
-    void ExtractUsernameAndDomain(std::wstring& username, std::wstring& domain);
+    // The account signing in, as the server knows it
+    const AccountIdentity& Account();
 
     // Field setup shared by Initialize and InitializeOtherUser
     HRESULT InitializeFields(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
@@ -196,6 +196,7 @@ private:
     PWSTR                                   _rgFieldStrings[SFI_NUM_FIELDS];
     PWSTR                                   _pszUserSid;
     PWSTR                                   _pszQualifiedUserName;
+    AccountIdentity                         _account;
     ICredentialProviderCredentialEvents2* _pCredProvCredentialEvents;
     bool                                    _fIsLocalUser;
 

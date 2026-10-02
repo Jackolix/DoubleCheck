@@ -210,17 +210,15 @@ HRESULT CustomCredential::SetSelected(_Out_ BOOL* pbAutoLogon)
 
 void CustomCredential::PrefetchUserStatus()
 {
-    std::wstring username, domain;
-    ExtractUsernameAndDomain(username, domain);
+    const AccountIdentity& account = Account();
 
-    if (!username.empty())
+    if (!account.username.empty())
     {
-        OutputDebugStringW((L"[2FA-DEBUG] Pre-fetching user status for: " + username + L"\n").c_str());
+        OutputDebugStringW((L"[2FA-DEBUG] Pre-fetching user status for: " + account.Display() + L"\n").c_str());
 
         NetworkService& networkService = NetworkService::GetInstance();
         UserStatusRequest request;
-        request.username = username;
-        request.domain = domain;
+        request.account = account;
 
         UserStatusResponse response;
         if (networkService.CheckUserStatus(request, response))
@@ -914,9 +912,8 @@ HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SER
 {
     OutputDebugStringW(L"[2FA-DEBUG] PerformSeamlessYubiKeyAuth called\n");
 
-    // Extract username and domain
-    std::wstring username, domain;
-    ExtractUsernameAndDomain(username, domain);
+    // The account signing in
+    const AccountIdentity& account = Account();
 
     std::wstring otpCode;
 
@@ -947,10 +944,11 @@ HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SER
     {
         OutputDebugStringW(L"[2FA-DEBUG] Touch policy is NEVER, generating code directly\n");
 
-        // Convert username to credential name for YubiKey
-        int len = WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, NULL, 0, NULL, NULL);
+        // The YubiKey OATH credential is named username@domain (see AccountIdentity.h)
+        const std::wstring oathName = account.OathCredentialName();
+        int len = WideCharToMultiByte(CP_UTF8, 0, oathName.c_str(), -1, NULL, 0, NULL, NULL);
         std::string credentialName(len, 0);
-        WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, &credentialName[0], len, NULL, NULL);
+        WideCharToMultiByte(CP_UTF8, 0, oathName.c_str(), -1, &credentialName[0], len, NULL, NULL);
         if (!credentialName.empty() && credentialName.back() == '\0') {
             credentialName.pop_back();
         }
@@ -988,8 +986,7 @@ HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SER
 
     // Create seamless auth request with generated code
     SeamlessAuthRequest request;
-    request.username = username;
-    request.domain = domain;
+    request.account = account;
     request.otp_code = otpCode;
 
     // Call the seamless authentication API
@@ -1229,6 +1226,10 @@ HRESULT CustomCredential::ResolveTypedUserName()
     _logonDomain = domain;
     _logonUsername = username;
     std::wstring qualified = domain.empty() ? username : domain + L"\\" + username;
+    if (!_pszQualifiedUserName || qualified != _pszQualifiedUserName)
+    {
+        _account = AccountIdentity(); // another name is another account (see Account)
+    }
     CoTaskMemFree(_pszQualifiedUserName);
     _pszQualifiedUserName = nullptr;
     return SHStrDupW(qualified.c_str(), &_pszQualifiedUserName);
@@ -1262,9 +1263,8 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
         }
     }
 
-    std::wstring username, domain;
-    ExtractUsernameAndDomain(username, domain);
-    const std::string userKey = LocalSecretManager::UserKey(WideStringToString(username), WideStringToString(domain));
+    const AccountIdentity& account = Account();
+    const std::string userKey = LocalSecretManager::UserKey(WideStringToString(account.username), WideStringToString(account.domain));
     const std::string otpCodeStr = WideStringToString(pwzOtpCode);
     LocalSecretManager secretStore;
 
@@ -1273,8 +1273,7 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
     authRequest.otp_code = pwzOtpCode;
     authRequest.method_type = L"totp";
     authRequest.session_id = L"logon-" + std::to_wstring(GetTickCount64());
-    authRequest.username = username;
-    authRequest.domain = domain;
+    authRequest.account = account;
     authRequest.tpm_available = LocalSecretManager::IsTpmAvailable();
     // Ask for the secret only when policy allows offline sign-in here and we do not hold it yet.
     authRequest.request_offline_secret = _smartLoginFlow.local_secret_allowed && !secretStore.HasSecret(userKey);
@@ -1405,17 +1404,15 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                 NetworkService& networkService = NetworkService::GetInstance();
                 
                 if (networkService.Initialize()) {
-                    // Extract username and domain
-                    std::wstring username, domain;
-                    ExtractUsernameAndDomain(username, domain);
+                    // The account signing in
+                    const AccountIdentity& account = Account();
                     
-                    std::wstring debugMsg = L"[2FA-DEBUG] User status check: extracted username='" + username + L"', domain='" + domain + L"'\n";
+                    std::wstring debugMsg = L"[2FA-DEBUG] User status check: " + account.Display() + L" (" + account.type + L")\n";
                     OutputDebugStringW(debugMsg.c_str());
                     
                     UserStatusRequest request;
                     request.machine_guid = config.GetMachineGUID();
-                    request.username = username;
-                    request.domain = domain;
+                    request.account = account;
                     
                     UserStatusResponse response;
                     if (networkService.CheckUserStatus(request, response) && response.success) {
@@ -1436,7 +1433,7 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                         // (ValidateOtpCode). Delete it when the server no longer allows it here.
                         {
                             LocalSecretManager secretStore;
-                            std::string userKey = LocalSecretManager::UserKey(WideStringToString(username), WideStringToString(domain));
+                            std::string userKey = LocalSecretManager::UserKey(WideStringToString(account.username), WideStringToString(account.domain));
                             if (!response.local_secret_allowed && secretStore.HasSecret(userKey)) {
                                 if (secretStore.RemoveSecret(userKey)) {
                                     ApplicationLogger::GetInstance().LogInfo(L"Offline sign-in no longer allowed - removed the local secret", L"CustomCredential");
@@ -1578,14 +1575,12 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
             NetworkService& networkService = NetworkService::GetInstance();
             
             if (networkService.Initialize()) {
-                // Extract username and domain
-                std::wstring username, domain;
-                ExtractUsernameAndDomain(username, domain);
+                // The account signing in
+                const AccountIdentity& account = Account();
                 
                 UserStatusRequest request;
                 request.machine_guid = config.GetMachineGUID();
-                request.username = username;
-                request.domain = domain;
+                request.account = account;
                 
                 UserStatusResponse response;
                 if (networkService.CheckUserStatus(request, response) && response.success) {
@@ -1752,13 +1747,12 @@ bool CustomCredential::Is2FARequiredForUser()
     OutputDebugStringW(L"[2FA-DEBUG] Is2FARequiredForUser called - checking with backend server\n");
 
     try {
-        // Extract username and domain for the check
-        std::wstring username, domain;
-        ExtractUsernameAndDomain(username, domain);
+        // The account signing in
+        const AccountIdentity& account = Account();
 
         // First check local config to see if 2FA is globally disabled
         ConfigService& config = ConfigService::GetInstance();
-        if (!config.Is2FARequired(username, domain)) {
+        if (!config.Is2FARequired(account.username, account.domain)) {
             OutputDebugStringW(L"[2FA-DEBUG] 2FA globally disabled in local config\n");
             return false;
         }
@@ -1774,8 +1768,7 @@ bool CustomCredential::Is2FARequiredForUser()
         // Prepare user status request
         UserStatusRequest request;
         request.machine_guid = config.GetMachineGUID();
-        request.username = username;
-        request.domain = domain;
+        request.account = account;
 
         UserStatusResponse response;
         bool requestSuccess = networkService.CheckUserStatus(request, response);
@@ -1917,12 +1910,11 @@ void CustomCredential::SetPostLogin2FARequired()
 
         if (result == ERROR_SUCCESS) {
             // Use username as the key, store setup info as values
-            std::wstring username, domain;
-            ExtractUsernameAndDomain(username, domain);
+            const AccountIdentity& account = Account();
 
             // Create subkey for this user
             HKEY hUserKey;
-            LONG userResult = RegCreateKeyExW(hKey, username.c_str(), 0, NULL,
+            LONG userResult = RegCreateKeyExW(hKey, account.username.c_str(), 0, NULL,
                 REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &hUserKey, NULL);
 
             if (userResult == ERROR_SUCCESS) {
@@ -1969,77 +1961,58 @@ void CustomCredential::SetPostLogin2FARequired()
     }
 }
 
-// Helper method to extract username and domain with proper domain detection
-void CustomCredential::ExtractUsernameAndDomain(std::wstring& username, std::wstring& domain)
+// SID of the user account with this name (DOMAIN\name, a UPN or a bare name),
+// or empty. Local accounts resolve on the machine; other names may ask a
+// domain controller.
+static std::wstring LookupUserSid(const std::wstring& name)
 {
-    username.clear();
-    domain.clear();
-    
-    if (!_pszQualifiedUserName)
+    BYTE sid[SECURITY_MAX_SID_SIZE] = {};
+    DWORD cbSid = sizeof(sid);
+    WCHAR szDomain[256] = {};
+    DWORD cchDomain = ARRAYSIZE(szDomain);
+    SID_NAME_USE use;
+    std::wstring result;
+    if (LookupAccountNameW(nullptr, name.c_str(), sid, &cbSid, szDomain, &cchDomain, &use) && use == SidTypeUser)
     {
-        username = L"unknown";
-        domain = L"";
-        return;
-    }
-    
-    std::wstring qualified(_pszQualifiedUserName);
-    size_t pos = qualified.find(L'\\');
-    
-    if (pos != std::wstring::npos)
-    {
-        // Domain\Username format found - check if it's a real domain or just computer name
-        std::wstring providedDomain = qualified.substr(0, pos);
-        username = qualified.substr(pos + 1);
-        
-        // Check if machine is actually in a domain
-        if (IsMachineInDomain())
+        PWSTR pwzSid = nullptr;
+        if (ConvertSidToStringSidW(sid, &pwzSid))
         {
-            // Use the actual domain name, not the provided one
-            PWSTR pszActualDomain = nullptr;
-            HRESULT hr = GetMachineDomainName(&pszActualDomain);
-            
-            if (SUCCEEDED(hr) && pszActualDomain && wcslen(pszActualDomain) > 0)
-            {
-                domain = pszActualDomain;
-                CoTaskMemFree(pszActualDomain);
-            }
-            else
-            {
-                // Fallback to provided domain if we can't get the real one
-                domain = providedDomain;
-            }
-        }
-        else
-        {
-            // Machine is in workgroup - ignore the "domain" part (likely computer name)
-            domain = L""; 
-            
-            std::wstring debugMsg = L"[2FA-DEBUG] Machine in workgroup, ignoring domain prefix '" + providedDomain + L"'\n";
-            OutputDebugStringW(debugMsg.c_str());
+            result = pwzSid;
+            LocalFree(pwzSid);
         }
     }
-    else
+    return result;
+}
+
+// The account signing in, as the server knows it (see AccountIdentity.h).
+// Resolved once from the tile's SID. "Other user" and Remote Desktop tiles
+// have a name instead: its SID is looked up, so that the server sees the same
+// account as from the user's own tile and from RegisterUI.
+// ResolveTypedUserName() forgets the account when the name changes.
+const AccountIdentity& CustomCredential::Account()
+{
+    if (_account.username.empty())
     {
-        // Only username provided - determine domain automatically
-        username = qualified;
-        
-        // Use the helper function to get the effective domain
-        PWSTR pszDomain = nullptr;
-        HRESULT hr = GetEffectiveDomainForUser(username.c_str(), &pszDomain);
-        
-        if (SUCCEEDED(hr) && pszDomain && wcslen(pszDomain) > 0)
+        std::wstring sid = _pszUserSid ? _pszUserSid : L"";
+        const std::wstring qualified = _pszQualifiedUserName ? _pszQualifiedUserName : L"";
+        if (sid.empty() && !qualified.empty())
         {
-            domain = pszDomain;
-            CoTaskMemFree(pszDomain);
+            sid = LookupUserSid(qualified);
         }
-        else
+        const bool fUpn = qualified.find(L'\\') == std::wstring::npos && qualified.find(L'@') != std::wstring::npos;
+        if (!ResolveAccountIdentity(sid, qualified, fUpn ? qualified : L"", _account))
         {
-            domain = L""; // Default to empty domain for workgroup machines
+            // No SID: send the name as Windows shows it; the server treats it as a domain account.
+            _account = AccountIdentity();
+            const size_t slash = qualified.find(L'\\');
+            _account.username = slash == std::wstring::npos ? qualified : qualified.substr(slash + 1);
+            _account.domain = slash == std::wstring::npos ? L"" : qualified.substr(0, slash);
+            if (_account.username.empty()) _account.username = L"unknown";
         }
+        OutputDebugStringW((L"[2FA-DEBUG] Account: " + _account.Display() + L" type=" + _account.type +
+                            L" sid=" + _account.sid + L"\n").c_str());
     }
-    
-    std::wstring debugMsg = L"[2FA-DEBUG] ExtractUsernameAndDomain: username=" + username + L", domain=" + domain + L"\n";
-    OutputDebugStringW(debugMsg.c_str());
+    return _account;
 }
 
 // TOTP Setup Methods
@@ -2048,13 +2021,11 @@ HRESULT CustomCredential::InitiateTOTPSetup()
 {
     OutputDebugStringW(L"[2FA-DEBUG] InitiateTOTPSetup called\n");
     
-    std::wstring username, domain;
-    ExtractUsernameAndDomain(username, domain);
+    const AccountIdentity& account = Account();
     
     // Call backend to initiate TOTP setup
     TOTPRegistrationRequest request;
-    request.username = username;
-    request.domain = domain;
+    request.account = account;
     request.device_name = L"Windows Credential Provider";
     
     TOTPRegistrationResponse response;
@@ -2125,13 +2096,11 @@ HRESULT CustomCredential::CompleteTOTPSetup(PCWSTR pwzTotpCode)
 {
     OutputDebugStringW(L"[2FA-DEBUG] CompleteTOTPSetup called\n");
     
-    std::wstring username, domain;
-    ExtractUsernameAndDomain(username, domain);
+    const AccountIdentity& account = Account();
     
     // Call backend to verify TOTP setup
     TOTPVerificationRequest request;
-    request.username = username;
-    request.domain = domain;
+    request.account = account;
     request.otp_code = pwzTotpCode ? pwzTotpCode : L"";
     
     // Convert stored tokens to wide string
@@ -2302,18 +2271,18 @@ HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
         return S_OK;
     }
 
-    // Extract username and domain
-    std::wstring username, domain;
-    ExtractUsernameAndDomain(username, domain);
+    // The account signing in
+    const AccountIdentity& account = Account();
 
     // Show status message to user
     pqcws->SetStatusMessage(L"Please touch your YubiKey when it blinks...");
     OutputDebugStringW(L"[2FA-DEBUG] Showing touch prompt via Connect\n");
 
-    // Convert username to credential name for YubiKey
-    int len = WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, NULL, 0, NULL, NULL);
+    // The YubiKey OATH credential is named username@domain (see AccountIdentity.h)
+    const std::wstring oathName = account.OathCredentialName();
+    int len = WideCharToMultiByte(CP_UTF8, 0, oathName.c_str(), -1, NULL, 0, NULL, NULL);
     std::string credentialName(len, 0);
-    WideCharToMultiByte(CP_UTF8, 0, username.c_str(), -1, &credentialName[0], len, NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, oathName.c_str(), -1, &credentialName[0], len, NULL, NULL);
     if (!credentialName.empty() && credentialName.back() == '\0') {
         credentialName.pop_back();
     }

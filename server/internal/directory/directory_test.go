@@ -2,6 +2,7 @@ package directory
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -22,15 +23,35 @@ func TestDomainFromDN(t *testing.T) {
 	}
 }
 
+func TestSIDs(t *testing.T) {
+	// objectSid of S-1-5-21-1757981266-436374069-1957994488-13206
+	b := []byte{1, 5, 0, 0, 0, 0, 0, 5}
+	for _, sub := range []uint32{21, 1757981266, 436374069, 1957994488, 13206} {
+		b = binary.LittleEndian.AppendUint32(b, sub)
+	}
+	if got := sidString(b); got != "S-1-5-21-1757981266-436374069-1957994488-13206" {
+		t.Fatalf("sidString: %s", got)
+	}
+	if got := sidString(b[:len(b)-1]); got != "" {
+		t.Fatalf("truncated SID: %q", got)
+	}
+	if got := entraSID("73d664e4-0886-4a73-b745-c694da45ddb4"); got != "S-1-12-1-1943430372-1249052806-2496021943-3034400218" {
+		t.Fatalf("entraSID: %s", got)
+	}
+}
+
 func TestMapEntraUser(t *testing.T) {
 	f := false
 	cloud := mapEntraUser(graphUser{ID: "1", UserPrincipalName: "alice@example.com", DisplayName: "Alice"}, "")
-	if cloud.Username != "alice" || cloud.Domain != "example.com" || cloud.Email != "alice@example.com" || !cloud.Enabled {
+	if cloud.Username != "alice" || cloud.Domain != "example.com" || cloud.Email != "alice@example.com" || !cloud.Enabled ||
+		!cloud.CloudOnly {
 		t.Fatalf("cloud user: %+v", cloud)
 	}
-	hybrid := mapEntraUser(graphUser{ID: "2", UserPrincipalName: "bob@example.com", OnPremisesSamAccountName: "bsmith",
-		OnPremisesDomainName: "corp.example.com", AccountEnabled: &f}, "")
-	if hybrid.Username != "bsmith" || hybrid.Domain != "CORP" || hybrid.Enabled {
+	hybrid := mapEntraUser(graphUser{ID: "73d664e4-0886-4a73-b745-c694da45ddb4", UserPrincipalName: "bob@example.com",
+		OnPremisesSamAccountName: "bsmith", OnPremisesDomainName: "corp.example.com", OnPremisesSID: "s-1-5-21-1-2-3-1104",
+		AccountEnabled: &f}, "")
+	if hybrid.Username != "bsmith" || hybrid.Domain != "CORP" || hybrid.Enabled || hybrid.CloudOnly ||
+		hybrid.SID != "S-1-5-21-1-2-3-1104" || hybrid.EntraSID != "S-1-12-1-1943430372-1249052806-2496021943-3034400218" {
 		t.Fatalf("hybrid user: %+v", hybrid)
 	}
 	forced := mapEntraUser(graphUser{ID: "3", UserPrincipalName: "carol@example.com"}, "azuread")

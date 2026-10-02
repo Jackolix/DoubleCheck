@@ -22,6 +22,7 @@ CLSID `{5fd3d285-0dd9-4362-8855-e0abaacd4af6}`.
 | `TOTPGenerator.cpp` | RFC 6238 codes for offline checks |
 | `YubiKeyOATH.cpp`, `YubiKeyOTP.cpp` | PC/SC access to YubiKey OATH and OTP slots |
 | `ConfigService.cpp` | Settings in `HKLM\SOFTWARE\DoubleCheck\2FA` |
+| `AccountIdentity.h` | Which account is signing in (shared with RegisterUI) |
 
 Sign-in steps, on each submit (`Connect`, then `GetSerialization`):
 
@@ -136,6 +137,29 @@ password credential (`KERB_INTERACTIVE_UNLOCK_LOGON`) is readdressed to
 DoubleCheck. The provider then takes it in `SetSerialization` and shows the
 prefilled tile, which goes straight to the second factor. Other credential
 types, and credentials for a provider in `AllowedProviders`, are left alone.
+
+### Which account is signing in
+
+Every request about a user carries `username`, `domain`, `account_type` and
+`sid`. The credential provider (from the tile's SID and qualified name) and
+RegisterUI (from its process token) resolve them with the same code,
+`AccountIdentity.h`, so both name the same user:
+
+| SID | `account_type` | `username` / `domain` |
+|---|---|---|
+| In the machine's own account database | `local` | SAM name / computer name |
+| `S-1-12-1-...` | `entra` | UPN split at the `@` (`jdoe` / `contoso.com`) |
+| Anything else | `domain` | name / NetBIOS domain, as in `CORP\jdoe` |
+
+*Other user* and Remote Desktop tiles have a name but no SID from LogonUI. The
+credential provider looks the SID up from the name, so the server sees the
+same account as from the user's own tile. If the name cannot be resolved (for
+example a domain account without a domain controller in reach), it sends the
+name alone, which the server treats as a domain account.
+
+The server keys local accounts by machine and SID; see
+[ADR 0002](../adr/0002-account-identity-and-policy-scope.md). YubiKey OATH
+credentials are named `username@domain`.
 
 ### RegisterUI
 
