@@ -32,6 +32,9 @@ struct AuthRequest {
     // codes while offline (only honoured when the tenant policy allows it).
     bool request_offline_secret = false;
     bool tpm_available = false;
+    // LAPS-managed account in "technician's code" mode: the user name of the
+    // person signing in; otp_code is then a code of their own second factor.
+    std::wstring technician;
 };
 
 // Authentication response structure
@@ -149,6 +152,17 @@ struct UserStatusResponse {
     bool require_setup = false;         // must enroll a second factor before the sign-in completes
     bool can_enroll = false;            // enrolling at this workstation is allowed now
     bool is_locked = false;             // locked out or disabled
+
+    // The server answered (any HTTP status). Rules for an unreachable server apply only when false.
+    bool reached_server = false;
+
+    // LAPS-managed account: ask who is signing in, and for a code of their second factor
+    bool technician_required = false;
+
+    // The account's policy for unlocking and Remote Desktop (see SecondFactorSession.h)
+    std::wstring unlock_mode = L"always";        // "always", "after_minutes" or "never"
+    int unlock_minutes = 0;
+    std::wstring remote_desktop_mode = L"same";  // "same" or "always"
 };
 
 // Seamless YubiKey authentication request

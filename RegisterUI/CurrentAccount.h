@@ -23,6 +23,7 @@ struct AccountRef {
     std::string username;
     std::string domain;
     std::string sid;
+    bool laps_managed = false; // the local account whose password Windows LAPS manages
 
     // DOMAIN\username, for logs.
     std::string Display() const { return domain.empty() ? username : domain + "\\" + username; }
@@ -83,5 +84,5 @@ inline AccountRef CurrentAccount() {
         id = AccountIdentity();
         if (GetUserNameW(name, &len)) id.username = name;
     }
-    return AccountRef{Utf8(id.type), Utf8(id.username), Utf8(id.domain), Utf8(id.sid)};
+    return AccountRef{Utf8(id.type), Utf8(id.username), Utf8(id.domain), Utf8(id.sid), id.laps_managed};
 }

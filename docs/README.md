@@ -14,6 +14,7 @@
 ## Guides
 
 - [Administration](guides/administration.md): users, lockouts, enrollment codes, roles, console sign-in.
+- [Policies](guides/policies.md): who is asked for a second factor and how often, per directory group.
 - [Second factors](guides/second-factors.md): authenticator apps, YubiKey OATH and Yubico OTP.
 - [Offline sign-in](guides/offline-sign-in.md): how laptops sign in without the server, and what that trusts.
 - [Directory sync](guides/directory-sync.md): Active Directory and Entra ID.

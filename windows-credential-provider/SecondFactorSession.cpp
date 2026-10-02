@@ -1,0 +1,198 @@
+//
+// SecondFactorSession.cpp - when an unlock may skip the second factor.
+//
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <sddl.h>
+#include <wtsapi32.h>
+#include <vector>
+
+#include "SecondFactorSession.h"
+
+#pragma comment(lib, "wtsapi32.lib")
+#pragma comment(lib, "advapi32.lib")
+
+namespace SecondFactorSession {
+
+namespace {
+
+const wchar_t* const kSessionsKey = L"SOFTWARE\\DoubleCheck\\2FA\\Sessions\\";
+
+// A second factor counts for a session when it is not older than this before
+// the session's logon: the code is checked, then Windows signs the user in.
+const ULONGLONG kLogonSlack = 5ULL * 60 * 10000000; // 5 minutes in 100 ns units
+
+ULONGLONG Now()
+{
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    return (static_cast<ULONGLONG>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+}
+
+// SIDs come from Windows or from LookupAccountName; anything else is not a key name.
+bool IsSid(const std::wstring& sid)
+{
+    if (sid.size() < 3 || sid.size() > 184 || (sid[0] != L'S' && sid[0] != L's') || sid[1] != L'-') return false;
+    for (wchar_t c : sid.substr(2))
+    {
+        if (c != L'-' && (c < L'0' || c > L'9')) return false;
+    }
+    return true;
+}
+
+HKEY OpenKey(const std::wstring& sid, bool write)
+{
+    if (!IsSid(sid)) return nullptr;
+    const std::wstring path = kSessionsKey + sid;
+    HKEY key = nullptr;
+    const LONG rc = write
+        ? RegCreateKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr)
+        : RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key);
+    return rc == ERROR_SUCCESS ? key : nullptr;
+}
+
+bool ReadDword(HKEY key, const wchar_t* name, DWORD& value)
+{
+    DWORD type = 0, data = 0, size = sizeof(data);
+    if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<BYTE*>(&data), &size) != ERROR_SUCCESS || type != REG_DWORD) return false;
+    value = data;
+    return true;
+}
+
+std::wstring ReadString(HKEY key, const wchar_t* name)
+{
+    wchar_t data[64] = {};
+    DWORD type = 0, size = sizeof(data) - sizeof(wchar_t);
+    if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<BYTE*>(data), &size) != ERROR_SUCCESS || type != REG_SZ) return L"";
+    return data;
+}
+
+void WriteString(HKEY key, const wchar_t* name, const std::wstring& value)
+{
+    RegSetValueExW(key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+        static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+}
+
+bool LastSecondFactor(const std::wstring& sid, ULONGLONG& when)
+{
+    HKEY key = OpenKey(sid, false);
+    if (!key) return false;
+    ULONGLONG data = 0;
+    DWORD type = 0, size = sizeof(data);
+    const bool ok = RegQueryValueExW(key, L"LastSecondFactor", nullptr, &type, reinterpret_cast<BYTE*>(&data), &size) == ERROR_SUCCESS &&
+                    type == REG_QWORD;
+    RegCloseKey(key);
+    if (ok) when = data;
+    return ok;
+}
+
+// SID of the user signed in to a session, or empty.
+std::wstring SessionUserSid(DWORD sessionId)
+{
+    std::wstring result;
+    HANDLE token = nullptr;
+    if (!WTSQueryUserToken(sessionId, &token)) return result; // needs SeTcbPrivilege, which LogonUI has
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    std::vector<BYTE> buffer(size);
+    if (size && GetTokenInformation(token, TokenUser, buffer.data(), size, &size))
+    {
+        LPWSTR s = nullptr;
+        if (ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid, &s))
+        {
+            result = s;
+            LocalFree(s);
+        }
+    }
+    CloseHandle(token);
+    return result;
+}
+
+// When the account's session on this machine was signed in to (the newest, if
+// it has several). False if the account has no session.
+bool SessionLogonTime(const std::wstring& sid, ULONGLONG& logon)
+{
+    PWTS_SESSION_INFOW sessions = nullptr;
+    DWORD count = 0;
+    if (!WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &sessions, &count)) return false;
+    bool found = false;
+    for (DWORD i = 0; i < count; ++i)
+    {
+        if (sessions[i].State != WTSActive && sessions[i].State != WTSDisconnected) continue;
+        if (_wcsicmp(SessionUserSid(sessions[i].SessionId).c_str(), sid.c_str()) != 0) continue;
+        PWSTR buffer = nullptr;
+        DWORD bytes = 0;
+        if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, sessions[i].SessionId, WTSSessionInfo, &buffer, &bytes) && buffer)
+        {
+            if (bytes >= sizeof(WTSINFOW))
+            {
+                const ULONGLONG t = static_cast<ULONGLONG>(reinterpret_cast<WTSINFOW*>(buffer)->LogonTime.QuadPart);
+                if (!found || t > logon) logon = t;
+                found = true;
+            }
+            WTSFreeMemory(buffer);
+        }
+    }
+    WTSFreeMemory(sessions);
+    return found;
+}
+
+} // namespace
+
+void RememberPolicy(const std::wstring& sid, const Policy& policy)
+{
+    HKEY key = OpenKey(sid, true);
+    if (!key) return;
+    const DWORD minutes = policy.unlock_minutes > 0 ? static_cast<DWORD>(policy.unlock_minutes) : 0;
+    WriteString(key, L"UnlockMode", policy.unlock_mode);
+    RegSetValueExW(key, L"UnlockMinutes", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&minutes), sizeof(minutes));
+    WriteString(key, L"RemoteDesktopMode", policy.remote_desktop_mode);
+    RegCloseKey(key);
+}
+
+bool CachedPolicy(const std::wstring& sid, Policy& policy)
+{
+    HKEY key = OpenKey(sid, false);
+    if (!key) return false;
+    Policy cached;
+    cached.unlock_mode = ReadString(key, L"UnlockMode");
+    cached.remote_desktop_mode = ReadString(key, L"RemoteDesktopMode");
+    DWORD minutes = 0;
+    ReadDword(key, L"UnlockMinutes", minutes);
+    cached.unlock_minutes = static_cast<int>(minutes);
+    RegCloseKey(key);
+    if (cached.unlock_mode.empty() || cached.remote_desktop_mode.empty()) return false;
+    policy = cached;
+    return true;
+}
+
+void RecordSecondFactor(const std::wstring& sid)
+{
+    HKEY key = OpenKey(sid, true);
+    if (!key) return;
+    const ULONGLONG now = Now();
+    RegSetValueExW(key, L"LastSecondFactor", 0, REG_QWORD, reinterpret_cast<const BYTE*>(&now), sizeof(now));
+    RegCloseKey(key);
+}
+
+bool CanSkipAtUnlock(const std::wstring& sid, const Policy& policy)
+{
+    const bool afterMinutes = policy.unlock_mode == L"after_minutes";
+    if (!afterMinutes && policy.unlock_mode != L"never") return false; // "always", or a mode this client does not know
+    if (policy.remote_desktop_mode != L"same" && GetSystemMetrics(SM_REMOTESESSION) != 0) return false;
+
+    ULONGLONG last = 0, logon = 0;
+    if (!LastSecondFactor(sid, last) || !SessionLogonTime(sid, logon)) return false;
+    const ULONGLONG now = Now();
+    if (last > now) return false;                 // the clock was set back
+    if (last + kLogonSlack < logon) return false; // the session was signed in to without a second factor
+    if (afterMinutes)
+    {
+        if (policy.unlock_minutes <= 0) return false;
+        return now - last <= static_cast<ULONGLONG>(policy.unlock_minutes) * 60 * 10000000;
+    }
+    return true;
+}
+
+} // namespace SecondFactorSession

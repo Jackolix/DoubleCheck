@@ -18,6 +18,7 @@
 #include "CredentialUtilityManager.h"
 #include "YubiKeyOATH.h"
 #include "LocalSecretManager.h"
+#include "SecondFactorSession.h"
 #include "resource.h"
 #include <string>
 #include "dll.h"
@@ -228,6 +229,9 @@ void CustomCredential::PrefetchUserStatus()
         }
         else
         {
+            // Connect() needs to know whether the server answered at all (see CanSkipSecondFactor)
+            _smartLoginFlow = UserStatusResponse();
+            _smartLoginFlow.reached_server = response.reached_server;
             OutputDebugStringW(L"[2FA-DEBUG] Failed to pre-fetch user status\n");
         }
     }
@@ -770,7 +774,7 @@ void CustomCredential::ResetToPasswordStep(bool fForgetRemotePassword)
     _fPasswordChecked = false;
     _fPasswordAccepted = false;
 
-    for (DWORD dwFieldID : { SFI_PASSWORD, SFI_OTP_CODE })
+    for (DWORD dwFieldID : { SFI_PASSWORD, SFI_TECHNICIAN, SFI_OTP_CODE })
     {
         if (_rgFieldStrings[dwFieldID])
         {
@@ -795,6 +799,8 @@ void CustomCredential::ResetToPasswordStep(bool fForgetRemotePassword)
         // Undo SwitchToOtpStep / SwitchToSmartOtpStep
         _pCredProvCredentialEvents->SetFieldString(CREDENTIAL_INTERFACE_CAST, SFI_OTP_CODE, L"");
         _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_OTP_CODE, CPFS_HIDDEN);
+        _pCredProvCredentialEvents->SetFieldString(CREDENTIAL_INTERFACE_CAST, SFI_TECHNICIAN, L"");
+        _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_TECHNICIAN, CPFS_HIDDEN);
         _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_SETUP_INSTRUCTION, CPFS_HIDDEN);
         if (_fUserNameFromField)
         {
@@ -880,6 +886,16 @@ HRESULT CustomCredential::SwitchToSmartOtpStep()
         std::wstring instructionText = L"Enter your authentication code";
         if (_smartLoginFlow.primary_method_type == L"yubikey_otp") {
             instructionText = L"Press your YubiKey button to auto-type the code";
+        }
+
+        // LAPS-managed account: the account is shared, so the person signing in
+        // names themselves and enters a code of their own second factor.
+        if (_smartLoginFlow.technician_required) {
+            instructionText = L"This account is managed by LAPS. Enter your own user name and a code from your own second factor.";
+            _pCredProvCredentialEvents->SetFieldString(CREDENTIAL_INTERFACE_CAST, SFI_TECHNICIAN, L"");
+            _pCredProvCredentialEvents->SetFieldState(CREDENTIAL_INTERFACE_CAST, SFI_TECHNICIAN, CPFS_DISPLAY_IN_SELECTED_TILE);
+            _pCredProvCredentialEvents->SetFieldInteractiveState(CREDENTIAL_INTERFACE_CAST, SFI_TECHNICIAN, CPFIS_FOCUSED);
+            _pCredProvCredentialEvents->SetFieldInteractiveState(CREDENTIAL_INTERFACE_CAST, SFI_OTP_CODE, CPFIS_NONE);
         }
 
         // Update instruction field if it exists
@@ -999,6 +1015,7 @@ HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SER
     {
         OutputDebugStringW(L"[2FA-DEBUG] Seamless YubiKey authentication successful - proceeding with login\n");
         CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Seamless YubiKey authentication successful");
+        RecordSecondFactor();
 
         // Clear the stored OTP code after successful use
         EnterCriticalSection(&_csThreadData);
@@ -1155,6 +1172,10 @@ HRESULT CustomCredential::InitializeFields(CREDENTIAL_PROVIDER_USAGE_SCENARIO cp
     }
     if (SUCCEEDED(hr))
     {
+        hr = SHStrDupW(L"", &_rgFieldStrings[SFI_TECHNICIAN]);
+    }
+    if (SUCCEEDED(hr))
+    {
         hr = SHStrDupW(L"Submit", &_rgFieldStrings[SFI_SUBMIT_BUTTON]);
     }
 
@@ -1277,6 +1298,12 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
     authRequest.tpm_available = LocalSecretManager::IsTpmAvailable();
     // Ask for the secret only when policy allows offline sign-in here and we do not hold it yet.
     authRequest.request_offline_secret = _smartLoginFlow.local_secret_allowed && !secretStore.HasSecret(userKey);
+    if (_smartLoginFlow.technician_required && _rgFieldStrings[SFI_TECHNICIAN])
+    {
+        // LAPS-managed account: the code belongs to the person signing in
+        authRequest.technician = _rgFieldStrings[SFI_TECHNICIAN];
+        authRequest.request_offline_secret = false;
+    }
 
     AuthResponse authResponse;
     try
@@ -1291,6 +1318,7 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
     if (authResponse.success)
     {
         CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, true, L"Second factor accepted by the server");
+        RecordSecondFactor();
         if (!authResponse.offline_secret.empty())
         {
             if (secretStore.StoreSecret(userKey, WideStringToString(authResponse.offline_secret), authResponse.offline_max_days))
@@ -1315,6 +1343,13 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
         return FALSE;
     }
 
+    // The LAPS-managed account is the way in when DoubleCheck cannot be reached: its password is enough then.
+    if (account.laps_managed)
+    {
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, true, L"Server unreachable - LAPS-managed account signs in with its password");
+        return TRUE;
+    }
+
     // The server is unreachable: offline sign-in with the sealed secret, if this machine has one.
     ApplicationLogger::GetInstance().LogInfo(L"Server unreachable - trying offline sign-in", L"CustomCredential");
     if (!secretStore.HasSecret(userKey))
@@ -1325,6 +1360,7 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
     if (secretStore.ValidateWithLocalSecret(userKey, otpCodeStr))
     {
         CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, true, L"Offline sign-in accepted");
+        RecordSecondFactor();
         return TRUE;
     }
     CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, false,
@@ -1398,6 +1434,7 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                 // Step 2: Check if user has 2FA methods configured - use server response if available
                 bool hasServerInfo = false;
                 bool isRegistered = false;
+                UserStatusResponse status; // the server's answer about the account, or a failed request
                 
                 // Try to get server information first
                 ConfigService& config = ConfigService::GetInstance();
@@ -1415,9 +1452,18 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                     request.account = account;
                     
                     UserStatusResponse response;
-                    if (networkService.CheckUserStatus(request, response) && response.success) {
+                    const bool statusOk = networkService.CheckUserStatus(request, response) && response.success;
+                    status = response;
+                    if (statusOk) {
                         hasServerInfo = true;
                         isRegistered = response.user_exists && response.has_2fa_methods;
+
+                        // The policy for unlocking, for when the server cannot be reached
+                        SecondFactorSession::Policy policy;
+                        policy.unlock_mode = response.unlock_mode;
+                        policy.unlock_minutes = response.unlock_minutes;
+                        policy.remote_desktop_mode = response.remote_desktop_mode;
+                        SecondFactorSession::RememberPolicy(account.sid, policy);
                         
                         // Store smart login flow information
                         _smartLoginFlow = response;
@@ -1467,8 +1513,28 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                         if (response.require_setup) {
                             isRegistered = false;
                         } else if (!response.requires_2fa) {
-                            isRegistered = true; // exempt or not enforced: no second factor needed
+                            // Exempt, not enforced, or an account that signs in with the password only
+                            CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Password valid, no second factor required for this account");
+                            goto SerializeCredentials;
+                        } else if (CanSkipSecondFactor(response)) {
+                            CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Password valid, the policy does not ask for the second factor at this unlock");
+                            goto SerializeCredentials;
+                        } else if (response.technician_required) {
+                            isRegistered = true; // LAPS-managed account: the technician's code is asked below
                         }
+                    }
+                }
+
+                // The server cannot be reached
+                if (!hasServerInfo && !status.reached_server) {
+                    if (Account().laps_managed) {
+                        // The LAPS-managed account is the way in when DoubleCheck is broken
+                        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Server unreachable - LAPS-managed account signs in with its password");
+                        goto SerializeCredentials;
+                    }
+                    if (CanSkipSecondFactor(status)) {
+                        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Server unreachable - the last known policy does not ask for the second factor at this unlock");
+                        goto SerializeCredentials;
                     }
                 }
                 
@@ -1610,11 +1676,19 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                 return S_OK;
             }
 
+            if (_smartLoginFlow.technician_required && (!_rgFieldStrings[SFI_TECHNICIAN] || wcslen(_rgFieldStrings[SFI_TECHNICIAN]) == 0))
+            {
+                *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+                hr = SHStrDupW(L"Enter your own user name, for example CORP\\jsmith.", ppwszOptionalStatusText);
+                *pcpsiOptionalStatusIcon = CPSI_ERROR;
+                return hr;
+            }
+
             if (!ValidateOtpCode(_rgFieldStrings[SFI_OTP_CODE]))
             {
                 // Invalid OTP
                 *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-                hr = SHStrDupW(L"Invalid verification code", ppwszOptionalStatusText);
+                hr = SHStrDupW(_smartLoginFlow.technician_required ? L"User name or verification code not accepted" : L"Invalid verification code", ppwszOptionalStatusText);
                 *pcpsiOptionalStatusIcon = CPSI_ERROR;
                 OutputDebugStringW(L"[2FA-DEBUG] OTP validation failed\n");
                 return hr;
@@ -1804,6 +1878,12 @@ bool CustomCredential::Is2FARequiredForUser()
             std::wstring enforcementMsg = L"[2FA-DEBUG] Enforcement mode: " + response.enforcement_mode + L"\n";
             OutputDebugStringW(enforcementMsg.c_str());
 
+            // The server decides, also for accounts it does not know yet: local
+            // and LAPS-managed accounts can be password only under any enforcement.
+            if (!response.requires_2fa) {
+                return false;
+            }
+
             // Handle different scenarios based on server response
             if (!response.user_exists) {
                 // User doesn't exist in the 2FA system
@@ -1959,6 +2039,35 @@ void CustomCredential::SetPostLogin2FARequired()
     catch (...) {
         OutputDebugStringW(L"[2FA-DEBUG] *** EXCEPTION in SetPostLogin2FARequired ***\n");
     }
+}
+
+// Whether this unlock may skip the second factor. With an answer from the
+// server its policy decides; while the server cannot be reached, the policy of
+// its last answer does. Sign-ins always ask.
+bool CustomCredential::CanSkipSecondFactor(const UserStatusResponse& status)
+{
+    if (_cpus != CPUS_UNLOCK_WORKSTATION)
+    {
+        return false;
+    }
+    const AccountIdentity& account = Account();
+    SecondFactorSession::Policy policy;
+    if (status.success)
+    {
+        policy.unlock_mode = status.unlock_mode;
+        policy.unlock_minutes = status.unlock_minutes;
+        policy.remote_desktop_mode = status.remote_desktop_mode;
+    }
+    else if (status.reached_server || !SecondFactorSession::CachedPolicy(account.sid, policy))
+    {
+        return false;
+    }
+    return SecondFactorSession::CanSkipAtUnlock(account.sid, policy);
+}
+
+void CustomCredential::RecordSecondFactor()
+{
+    SecondFactorSession::RecordSecondFactor(Account().sid);
 }
 
 // SID of the user account with this name (DOMAIN\name, a UPN or a bare name),
@@ -2250,6 +2359,13 @@ HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
         {
             PrefetchUserStatus();
         }
+    }
+
+    // An unlock that does not ask for the second factor needs no YubiKey touch
+    if (!_fPasswordValidated && CanSkipSecondFactor(_smartLoginFlow))
+    {
+        OutputDebugStringW(L"[2FA-DEBUG] The policy does not ask for the second factor at this unlock, skipping Connect handling\n");
+        return S_OK;
     }
 
     // Only handle YubiKey authentication if touch is required

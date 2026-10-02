@@ -19,6 +19,10 @@ type DirectoryConnector interface {
 	FetchLDAP(ctx context.Context, cfg directory.LDAPConfig) ([]directory.User, error)
 	FetchEntra(ctx context.Context, cfg directory.EntraConfig) ([]directory.User, error)
 	SearchEntraGroups(ctx context.Context, cfg directory.EntraConfig, query string) ([]directory.Group, error)
+	SearchLDAPGroups(ctx context.Context, cfg directory.LDAPConfig, query string) ([]directory.Group, error)
+	// The group member functions return the ExternalID of the member users.
+	FetchLDAPGroupMembers(ctx context.Context, cfg directory.LDAPConfig, groupDN string) ([]string, error)
+	FetchEntraGroupMembers(ctx context.Context, cfg directory.EntraConfig, groupID string) ([]string, error)
 }
 
 var httpClient = &http.Client{Timeout: 60 * time.Second}
@@ -33,6 +37,15 @@ func (defaultConnector) FetchEntra(ctx context.Context, cfg directory.EntraConfi
 }
 func (defaultConnector) SearchEntraGroups(ctx context.Context, cfg directory.EntraConfig, q string) ([]directory.Group, error) {
 	return directory.SearchEntraGroups(ctx, httpClient, cfg, q)
+}
+func (defaultConnector) SearchLDAPGroups(ctx context.Context, cfg directory.LDAPConfig, q string) ([]directory.Group, error) {
+	return directory.SearchLDAPGroups(ctx, cfg, q)
+}
+func (defaultConnector) FetchLDAPGroupMembers(ctx context.Context, cfg directory.LDAPConfig, groupDN string) ([]string, error) {
+	return directory.FetchLDAPGroupMembers(ctx, cfg, groupDN)
+}
+func (defaultConnector) FetchEntraGroupMembers(ctx context.Context, cfg directory.EntraConfig, groupID string) ([]string, error) {
+	return directory.FetchEntraGroupMembers(ctx, httpClient, cfg, groupID)
 }
 
 // SetDirectoryConnector replaces the directory connector (tests).
@@ -178,15 +191,23 @@ func (a *App) fetchDirectory(ctx context.Context, tenantID string, ds DirectoryS
 	}
 	switch ds.Provider {
 	case ProviderLDAP:
-		l := ds.LDAP
-		return a.directory.FetchLDAP(ctx, directory.LDAPConfig{URL: l.URL, BindDN: l.BindDN, BindPassword: secret,
-			BaseDN: l.BaseDN, UserFilter: l.UserFilter, GroupDN: l.GroupDN, Domain: l.Domain, InsecureSkipVerify: l.InsecureSkipVerify})
+		return a.directory.FetchLDAP(ctx, ds.ldapConfig(secret))
 	case ProviderEntra:
-		e := ds.Entra
-		return a.directory.FetchEntra(ctx, directory.EntraConfig{TenantID: e.TenantID, ClientID: e.ClientID,
-			ClientSecret: secret, GroupIDs: e.GroupIDs, Domain: e.Domain})
+		return a.directory.FetchEntra(ctx, ds.entraConfig(secret))
 	}
 	return nil, Invalid("no directory is configured")
+}
+
+func (ds DirectorySettings) ldapConfig(secret string) directory.LDAPConfig {
+	l := ds.LDAP
+	return directory.LDAPConfig{URL: l.URL, BindDN: l.BindDN, BindPassword: secret, BaseDN: l.BaseDN,
+		UserFilter: l.UserFilter, GroupDN: l.GroupDN, Domain: l.Domain, InsecureSkipVerify: l.InsecureSkipVerify}
+}
+
+func (ds DirectorySettings) entraConfig(secret string) directory.EntraConfig {
+	e := ds.Entra
+	return directory.EntraConfig{TenantID: e.TenantID, ClientID: e.ClientID, ClientSecret: secret, GroupIDs: e.GroupIDs,
+		Domain: e.Domain}
 }
 
 func (a *App) directorySecret(ctx context.Context, tenantID string, ds DirectorySettings) (string, error) {
@@ -256,6 +277,103 @@ func (a *App) SearchEntraGroups(ctx context.Context, actor Actor, query string, 
 		return nil, Invalid("%s", err.Error())
 	}
 	return groups, nil
+}
+
+// SearchDirectoryGroups searches the groups of the configured directory, for
+// choosing the groups a policy applies to.
+func (a *App) SearchDirectoryGroups(ctx context.Context, actor Actor, query string) ([]directory.Group, error) {
+	ds, err := a.GetDirectory(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	if ds.Provider == ProviderNone {
+		return nil, Invalid("set up directory sync first: policies apply to groups of your directory")
+	}
+	secret, err := a.directorySecret(ctx, actor.TenantID, *ds)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	var groups []directory.Group
+	if ds.Provider == ProviderLDAP {
+		groups, err = a.directory.SearchLDAPGroups(ctx, ds.ldapConfig(secret), query)
+	} else {
+		groups, err = a.directory.SearchEntraGroups(ctx, ds.entraConfig(secret), query)
+	}
+	if err != nil {
+		return nil, Invalid("%s", err.Error())
+	}
+	return groups, nil
+}
+
+// syncGroupMembers reads the members of the directory groups that policies
+// name and stores them. Members of groups that could not be read stay as they
+// were. It returns what went wrong.
+func (a *App) syncGroupMembers(ctx context.Context, tenantID, source string, ds DirectorySettings) (errs []string) {
+	s, err := a.GetSettings(ctx, tenantID)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	wanted := map[string]PolicyGroup{}
+	for _, p := range s.Policies {
+		for _, g := range p.Groups {
+			wanted[GroupKey(g.ID)] = g
+		}
+	}
+	stored, err := a.Store.ListGroups(ctx, tenantID)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	for _, key := range stored {
+		if _, ok := wanted[key]; !ok { // no policy names this group any more
+			if err := a.Store.ReplaceGroupMembers(ctx, tenantID, key, nil); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+	}
+	if len(wanted) == 0 {
+		return errs
+	}
+	secret, err := a.directorySecret(ctx, tenantID, ds)
+	if err != nil {
+		return append(errs, err.Error())
+	}
+	users, err := a.Store.ListUsersBySource(ctx, tenantID, source)
+	if err != nil {
+		return append(errs, err.Error())
+	}
+	byExternalID := make(map[string]string, len(users))
+	for i := range users {
+		if id := deref(users[i].ExternalID); id != "" {
+			byExternalID[strings.ToLower(id)] = users[i].ID
+		}
+	}
+	for key, g := range wanted {
+		var members []string
+		if ds.Provider == ProviderLDAP {
+			members, err = a.directory.FetchLDAPGroupMembers(ctx, ds.ldapConfig(secret), g.ID)
+		} else {
+			members, err = a.directory.FetchEntraGroupMembers(ctx, ds.entraConfig(secret), g.ID)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("group %s: %v", g.Name, err))
+			continue
+		}
+		seen := map[string]bool{}
+		var ids []string
+		for _, m := range members {
+			// Members outside the synced users (another filter or group) are not DoubleCheck users.
+			if id, ok := byExternalID[strings.ToLower(m)]; ok && !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+		if err := a.Store.Tx(ctx, func(q *store.Q) error { return q.ReplaceGroupMembers(ctx, tenantID, key, ids) }); err != nil {
+			errs = append(errs, fmt.Sprintf("group %s: %v", g.Name, err))
+		}
+	}
+	return errs
 }
 
 // ListDirectoryRuns returns recent sync runs.
@@ -384,6 +502,7 @@ func (a *App) runDirectorySync(ctx context.Context, actor Actor, run *store.Dire
 			run.Disabled++
 		}
 	}
+	errs = append(errs, a.syncGroupMembers(ctx, actor.TenantID, source, *ds)...)
 	finish("success")
 }
 

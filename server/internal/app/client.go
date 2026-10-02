@@ -72,6 +72,9 @@ type Account struct {
 	Username string
 	Domain   string // NetBIOS domain; UPN suffix for Entra ID; set to the machine's name for local accounts
 	SID      string // required for local accounts; recognizes domain and Entra ID accounts when sent
+	// LAPSManaged marks the local account whose password Windows LAPS manages
+	// on the machine, as the client reads it from the LAPS policy.
+	LAPSManaged bool
 }
 
 var sidPattern = regexp.MustCompile(`^S-1-\d+(-\d+)+$`)
@@ -96,6 +99,7 @@ func (acc *Account) normalize(ms *MachineSession) error {
 	default:
 		return clientFail("INVALID_REQUEST", "unknown account type "+acc.Type)
 	}
+	acc.LAPSManaged = acc.LAPSManaged && acc.Type == store.AccountLocal
 	if acc.Username == "" {
 		return clientFail("INVALID_REQUEST", "username is required")
 	}
@@ -107,7 +111,17 @@ func (acc *Account) key() string { return userKey(acc.Username, acc.Domain) }
 // passwordOnly reports whether the tenant never asks this account for a
 // second factor.
 func (acc *Account) passwordOnly(s Settings) bool {
+	if acc.LAPSManaged {
+		return s.LAPSAccounts == LAPSPasswordOnly
+	}
 	return acc.Type == store.AccountLocal && s.LocalAccounts == LocalPasswordOnly
+}
+
+// technicianCode reports whether signing in with this account needs the
+// second factor of the person using it: the LAPS-managed account is shared,
+// so it has no second factor of its own.
+func (acc *Account) technicianCode(s Settings) bool {
+	return acc.LAPSManaged && s.LAPSAccounts == LAPSTechnicianCode
 }
 
 // findAccount returns the user a Windows account maps to at a machine. Local
@@ -239,10 +253,9 @@ type UserStatus struct {
 	Primary            *store.Method
 	SeamlessAuth       bool
 	TouchPolicy        string
-	Enforcement        string
-	OfflineEnabled     bool
 	LocalSecretAllowed bool
-	AllowedTypes       []string
+	Policy             Policy // the policy that applies to the account
+	Technician         bool   // LAPS-managed account: ask who is signing in, and for their code
 }
 
 // UserStatus evaluates the policy for a Windows account.
@@ -251,9 +264,12 @@ func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account) (
 		return nil, err
 	}
 	s := parseSettings(ms.Tenant.Settings)
-	st := &UserStatus{Enforcement: s.Enforcement, OfflineEnabled: s.Offline.Enabled, TouchPolicy: TouchNever,
-		AllowedTypes: s.AllowedMethods}
+	st := &UserStatus{TouchPolicy: TouchNever, Policy: s.DefaultPolicy()}
 	if acc.passwordOnly(s) {
+		return st, nil
+	}
+	if acc.technicianCode(s) {
+		st.TwoFA, st.Technician = true, true
 		return st, nil
 	}
 	u, err := a.findAccount(ctx, ms, acc)
@@ -277,20 +293,25 @@ func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account) (
 	if !st.Locked {
 		st.LockedUntil = nil
 	}
+	p, err := a.userPolicy(ctx, s, u)
+	if err != nil {
+		return nil, err
+	}
+	st.Policy = p
 	methods, err := a.Store.ListActiveMethods(ctx, ms.Tenant.ID, u.ID)
 	if err != nil {
 		return nil, err
 	}
 	for _, m := range methods {
-		if s.MethodAllowed(m.Type) {
+		if p.MethodAllowed(m.Type) {
 			st.Methods = append(st.Methods, m)
 		}
 	}
 	has := len(st.Methods) > 0
 	switch {
-	case u.MFAExempt || s.Enforcement == EnforceDisabled:
+	case u.MFAExempt || p.Enforcement == EnforceDisabled:
 		st.TwoFA = false
-	case s.Enforcement == EnforceAllUsers:
+	case p.Enforcement == EnforceAllUsers:
 		st.TwoFA = true
 	default: // enrolled_only
 		st.TwoFA = has
@@ -302,17 +323,17 @@ func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account) (
 		st.SeamlessAuth = st.Primary.Type == store.MethodYubiKeyTOTP || st.Primary.Type == store.MethodYubiKeyHOTP
 		st.TouchPolicy = st.Primary.TouchPolicy
 	}
-	st.LocalSecretAllowed = a.offlineAllowed(ctx, ms, s, u, st.Primary)
+	st.LocalSecretAllowed = a.offlineAllowed(ctx, ms, p, u, st.Primary)
 	return st, nil
 }
 
 // offlineAllowed reports whether this machine may keep (or request) an
 // offline secret for the user's primary method.
-func (a *App) offlineAllowed(ctx context.Context, ms *MachineSession, s Settings, u *store.User, m *store.Method) bool {
-	if !s.Offline.Enabled || m == nil || !m.AllowOffline || !offlineCapable(m.Type) || !u.Enabled || u.MFAExempt {
+func (a *App) offlineAllowed(ctx context.Context, ms *MachineSession, p Policy, u *store.User, m *store.Method) bool {
+	if !p.Offline.Enabled || m == nil || !m.AllowOffline || !offlineCapable(m.Type) || !u.Enabled || u.MFAExempt {
 		return false
 	}
-	if s.Offline.RequireTPM && !ms.Machine.TPMAvailable {
+	if p.Offline.RequireTPM && !ms.Machine.TPMAvailable {
 		return false
 	}
 	g, err := a.Store.GetOfflineGrant(ctx, ms.Tenant.ID, ms.Machine.ID, u.ID)
@@ -329,6 +350,9 @@ type VerifyInput struct {
 	Account
 	Code, MethodID, MethodType, SessionID string
 	RequestOfflineSecret, TPMAvailable    bool
+	// Technician is the user name of the person signing in with a LAPS-managed
+	// account; Code is then a code of their second factor.
+	Technician string
 }
 
 // VerifyResult is the outcome of a login verification.
@@ -362,9 +386,13 @@ func (a *App) Verify(ctx context.Context, ms *MachineSession, in VerifyInput, ip
 	res := &VerifyResult{}
 	ev := Event{Type: "auth.verify", Outcome: OutcomeFailure, UserName: in.key(),
 		Details: map[string]any{"session_id": in.SessionID}}
+	technician := in.technicianCode(s)
 	record := func(r *VerifyResult) *VerifyResult {
 		if r.Success {
 			ev.Outcome, ev.Message = OutcomeSuccess, "Second factor accepted"
+			if technician {
+				ev.Message = in.key() + " used by " + r.User.Key()
+			}
 		} else {
 			ev.Message = auditReasons[r.Code]
 			if ev.Message == "" {
@@ -379,9 +407,19 @@ func (a *App) Verify(ctx context.Context, ms *MachineSession, in VerifyInput, ip
 		return r
 	}
 
-	u, err := a.findAccount(ctx, ms, in.Account)
+	var u *store.User
+	var err error
+	if technician {
+		// The account is shared; the second factor is the technician's own.
+		ev.UserName, ev.Details["laps_account"] = strings.TrimSpace(in.Technician), in.key()
+		u, err = a.findTechnician(ctx, ms.Tenant.ID, in.Technician)
+	} else {
+		u, err = a.findAccount(ctx, ms, in.Account)
+	}
 	var cf *ClientFailure
 	switch {
+	case errors.Is(err, store.ErrNotFound) && technician:
+		return record(res.fail("TECHNICIAN_NOT_FOUND", `DoubleCheck does not know this user name. Enter your own, for example CORP\jsmith.`)), nil
 	case errors.Is(err, store.ErrNotFound):
 		return record(res.fail("USER_NOT_FOUND", "This account has no second factor set up.")), nil
 	case errors.As(err, &cf):
@@ -399,11 +437,18 @@ func (a *App) Verify(ctx context.Context, ms *MachineSession, in VerifyInput, ip
 		return record(res.fail("ACCOUNT_LOCKED", "Too many wrong codes. Try again later or ask your administrator.")), nil
 	}
 
-	candidates, err := a.candidateMethods(ctx, ms.Tenant.ID, u.ID, s, in)
+	p, err := a.userPolicy(ctx, s, u)
+	if err != nil {
+		return nil, err
+	}
+	candidates, err := a.candidateMethods(ctx, ms.Tenant.ID, u.ID, p, in)
 	if err != nil {
 		return nil, err
 	}
 	if len(candidates) == 0 {
+		if technician {
+			return record(res.fail("METHOD_NOT_REGISTERED", "You need a second factor of your own to use this account.")), nil
+		}
 		return record(res.fail("METHOD_NOT_REGISTERED", "No second factor is registered for this account.")), nil
 	}
 	c, err := a.tenantCipher(ms.Tenant)
@@ -455,16 +500,53 @@ func (a *App) Verify(ctx context.Context, ms *MachineSession, in VerifyInput, ip
 	res.Success, res.Method = true, matched
 	record(res)
 
-	if in.RequestOfflineSecret {
-		a.provisionOffline(ctx, ms, s, u, matched, in.TPMAvailable || ms.Machine.TPMAvailable, res, ip)
+	if in.RequestOfflineSecret && !technician {
+		a.provisionOffline(ctx, ms, p, u, matched, in.TPMAvailable || ms.Machine.TPMAvailable, res, ip)
 	}
 	return res, nil
+}
+
+// findTechnician finds the user a technician names at a LAPS sign-in:
+// DOMAIN\name, name@domain or a bare name that only one user has. Local
+// accounts cannot vouch for a LAPS-managed account.
+func (a *App) findTechnician(ctx context.Context, tenantID, name string) (*store.User, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, clientFail("TECHNICIAN_REQUIRED", "Enter your own user name and a code of your second factor to use this account.")
+	}
+	var users []store.User
+	var err error
+	if domain, username, ok := strings.Cut(name, `\`); ok {
+		users, err = a.Store.FindUsersByName(ctx, tenantID, username, domain)
+	} else {
+		if username, domain, ok := strings.Cut(name, "@"); ok {
+			if users, err = a.Store.FindUsersByName(ctx, tenantID, username, domain); err != nil {
+				return nil, err
+			}
+			name = username // an Active Directory user's UPN: look for the name before the @
+		}
+		if len(users) == 0 {
+			users, err = a.Store.FindUsersByUsername(ctx, tenantID, name)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch len(users) {
+	case 0:
+		return nil, store.ErrNotFound
+	case 1:
+		return &users[0], nil
+	}
+	return nil, clientFail("ACCOUNT_AMBIGUOUS", `Several users have this name. Enter yours with its domain, for example CORP\jsmith.`)
 }
 
 // auditReasons describe rejected sign-ins for administrators (the client
 // shows its own text to the user).
 var auditReasons = map[string]string{
 	"USER_NOT_FOUND":        "Rejected: account not known to DoubleCheck",
+	"TECHNICIAN_REQUIRED":   "Rejected: nobody named as the user of the LAPS-managed account",
+	"TECHNICIAN_NOT_FOUND":  "Rejected: the named user of the LAPS-managed account is not known to DoubleCheck",
 	"USER_DISABLED":         "Rejected: account disabled",
 	"ACCOUNT_LOCKED":        "Rejected: account locked",
 	"METHOD_NOT_REGISTERED": "Rejected: no second factor enrolled",
@@ -473,7 +555,7 @@ var auditReasons = map[string]string{
 }
 
 // candidateMethods returns the methods a code may belong to, best guess first.
-func (a *App) candidateMethods(ctx context.Context, tenantID, userID string, s Settings, in VerifyInput) ([]store.Method, error) {
+func (a *App) candidateMethods(ctx context.Context, tenantID, userID string, p Policy, in VerifyInput) ([]store.Method, error) {
 	all, err := a.Store.ListActiveMethods(ctx, tenantID, userID)
 	if err != nil {
 		return nil, err
@@ -481,7 +563,7 @@ func (a *App) candidateMethods(ctx context.Context, tenantID, userID string, s S
 	yubico := looksLikeYubicoOTP(in.Code)
 	var first, rest []store.Method
 	for _, m := range all {
-		if !s.MethodAllowed(m.Type) || (m.Type == store.MethodYubiKeyOTP) != yubico {
+		if !p.MethodAllowed(m.Type) || (m.Type == store.MethodYubiKeyOTP) != yubico {
 			continue
 		}
 		switch {
@@ -495,11 +577,11 @@ func (a *App) candidateMethods(ctx context.Context, tenantID, userID string, s S
 }
 
 // provisionOffline hands the method secret to the machine when policy allows.
-func (a *App) provisionOffline(ctx context.Context, ms *MachineSession, s Settings, u *store.User, m *store.Method, tpm bool, res *VerifyResult, ip string) {
-	if !s.Offline.Enabled || !m.AllowOffline || !offlineCapable(m.Type) || u.MFAExempt {
+func (a *App) provisionOffline(ctx context.Context, ms *MachineSession, p Policy, u *store.User, m *store.Method, tpm bool, res *VerifyResult, ip string) {
+	if !p.Offline.Enabled || !m.AllowOffline || !offlineCapable(m.Type) || u.MFAExempt {
 		return
 	}
-	if s.Offline.RequireTPM && !tpm {
+	if p.Offline.RequireTPM && !tpm {
 		return
 	}
 	if g, err := a.Store.GetOfflineGrant(ctx, ms.Tenant.ID, ms.Machine.ID, u.ID); err == nil && g.RevokedAt != nil && g.MethodID == m.ID {
@@ -523,7 +605,7 @@ func (a *App) provisionOffline(ctx context.Context, ms *MachineSession, s Settin
 		a.Log.Error("store offline grant", "err", err)
 		return
 	}
-	res.OfflineSecret, res.OfflineMaxDays = secret, s.Offline.MaxDays
+	res.OfflineSecret, res.OfflineMaxDays = secret, p.Offline.MaxDays
 	a.audit(ctx, ms.Actor(ip), Event{Type: "offline.granted", Outcome: OutcomeInfo,
 		Message: "Offline sign-in enabled on " + ms.Machine.Hostname, UserID: u.ID, UserName: u.Key(),
 		Details: map[string]any{"method_id": m.ID, "tpm": tpm}})
@@ -551,14 +633,27 @@ func (a *App) enrollUser(ctx context.Context, ms *MachineSession, s Settings, in
 	if err := in.normalize(ms); err != nil {
 		return nil, err
 	}
+	if in.LAPSManaged {
+		return nil, clientFail("METHOD_NOT_ALLOWED", "The LAPS-managed account is shared and has no second factor of its own.")
+	}
 	if in.passwordOnly(s) {
 		return nil, clientFail("METHOD_NOT_ALLOWED", "Local accounts sign in with the password only in your organization.")
 	}
-	if !s.MethodAllowed(methodType) {
+	u, err := a.findAccount(ctx, ms, in.Account)
+	unknown := errors.Is(err, store.ErrNotFound)
+	if unknown {
+		u = nil
+	} else if err != nil {
+		return nil, err
+	}
+	p, err := a.userPolicy(ctx, s, u)
+	if err != nil {
+		return nil, err
+	}
+	if !p.MethodAllowed(methodType) {
 		return nil, clientFail("METHOD_NOT_ALLOWED", "This kind of second factor is not allowed by your organization.")
 	}
-	u, err := a.findAccount(ctx, ms, in.Account)
-	if errors.Is(err, store.ErrNotFound) {
+	if unknown {
 		if !s.AutoCreateUsers || !s.SelfEnrollment {
 			return nil, clientFail("USER_NOT_FOUND", "This account is not known to DoubleCheck. Ask your administrator.")
 		}
@@ -572,9 +667,6 @@ func (a *App) enrollUser(ctx context.Context, ms *MachineSession, s Settings, in
 		a.audit(ctx, ms.Actor(ip), Event{Type: "user.created", Outcome: OutcomeInfo,
 			Message: "Created " + u.Key() + " at first sign-in", UserID: u.ID, UserName: u.Key()})
 		return u, nil
-	}
-	if err != nil {
-		return nil, err
 	}
 	if !u.Enabled {
 		return nil, clientFail("USER_DISABLED", "This account is disabled for sign-in.")

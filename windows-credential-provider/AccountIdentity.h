@@ -11,7 +11,8 @@
 //   local   An account of this machine's own account database, including
 //           Microsoft accounts. The server keys it by machine and SID, so the
 //           same name on another machine, or a domain account of the same
-//           name, is a different user.
+//           name, is a different user. The one that Windows LAPS manages is
+//           reported as such (laps_managed).
 //
 // Shared by windows-credential-provider and RegisterUI; header-only.
 //
@@ -33,6 +34,9 @@ struct AccountIdentity {
     std::wstring username;
     std::wstring domain;    // NetBIOS domain; UPN suffix (Entra ID); computer name (local)
     std::wstring sid;       // e.g. S-1-5-21-...-1001
+    // The local account whose password Windows LAPS manages on this machine.
+    // It is shared by technicians and never enrolls a second factor.
+    bool laps_managed = false;
 
     bool IsLocal() const { return type == L"local"; }
 
@@ -108,6 +112,86 @@ inline bool IsMachineAccount(const std::wstring& sid) {
     return LookupSid(sid, name, domain) && _wcsicmp(domain.c_str(), ComputerName().c_str()) == 0;
 }
 
+inline bool PolicyDword(HKEY key, const wchar_t* name, DWORD& value) {
+    DWORD type = 0, data = 0, size = sizeof(data);
+    if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<BYTE*>(&data), &size) != ERROR_SUCCESS || type != REG_DWORD) {
+        return false;
+    }
+    value = data;
+    return true;
+}
+
+inline std::wstring PolicyString(HKEY key, const wchar_t* name) {
+    wchar_t data[256] = {};
+    DWORD type = 0, size = sizeof(data) - sizeof(wchar_t);
+    if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<BYTE*>(data), &size) != ERROR_SUCCESS || type != REG_SZ) {
+        return L"";
+    }
+    return data;
+}
+
+// Whether LAPS manages the password of the local account with this SID and
+// name, according to the LAPS policy on this machine. Windows LAPS reads its
+// policy roots in this order and uses the first one that has any setting;
+// settings missing there take their defaults (see "Windows LAPS policy
+// settings" in the Windows documentation). The last root is legacy Microsoft
+// LAPS.
+inline bool IsLapsManagedAccount(const std::wstring& sid, const std::wstring& username) {
+    static const wchar_t* const roots[] = {
+        L"SOFTWARE\\Microsoft\\Policies\\LAPS",                           // Intune (CSP)
+        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\LAPS",  // Group Policy
+        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\LAPS\\Config",    // local configuration
+        L"SOFTWARE\\Policies\\Microsoft Services\\AdmPwd",                // legacy Microsoft LAPS
+    };
+    const bool builtinAdministrator = sid.size() > 4 && sid.compare(sid.size() - 4, 4, L"-500") == 0;
+    const auto named = [&username](const std::wstring& name) { return _wcsicmp(username.c_str(), name.c_str()) == 0; };
+
+    for (size_t i = 0; i < ARRAYSIZE(roots); ++i) {
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, roots[i], 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) continue;
+        DWORD values = 0;
+        if (RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &values, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS ||
+            values == 0) {
+            RegCloseKey(key);
+            continue; // nothing configured here
+        }
+
+        bool managed = false;
+        if (i == ARRAYSIZE(roots) - 1) {
+            DWORD enabled = 0;
+            if (PolicyDword(key, L"AdmPwdEnabled", enabled) && enabled != 0) {
+                const std::wstring name = PolicyString(key, L"AdminAccountName");
+                managed = name.empty() ? builtinAdministrator : named(name);
+            }
+        } else {
+            DWORD backup = 0; // 0: passwords are not backed up, LAPS manages nothing
+            PolicyDword(key, L"BackupDirectory", backup);
+            if (backup == 1 || backup == 2) {
+                DWORD automatic = 0;
+                PolicyDword(key, L"AutomaticAccountManagementEnabled", automatic);
+                if (automatic != 0) {
+                    DWORD target = 1, randomize = 0; // 1: an account LAPS creates; 0: the built-in Administrator
+                    PolicyDword(key, L"AutomaticAccountManagementTarget", target);
+                    if (target == 0) {
+                        managed = builtinAdministrator;
+                    } else {
+                        std::wstring prefix = PolicyString(key, L"AutomaticAccountManagementNameOrPrefix");
+                        if (prefix.empty()) prefix = L"WLapsAdmin";
+                        PolicyDword(key, L"AutomaticAccountManagementRandomizeName", randomize);
+                        managed = randomize != 0 ? _wcsnicmp(username.c_str(), prefix.c_str(), prefix.size()) == 0 : named(prefix);
+                    }
+                } else {
+                    const std::wstring name = PolicyString(key, L"AdministratorAccountName");
+                    managed = name.empty() ? builtinAdministrator : named(name);
+                }
+            }
+        }
+        RegCloseKey(key);
+        return managed;
+    }
+    return false;
+}
+
 } // namespace AccountIdentityDetail
 
 // Resolves the account with the given SID. qualifiedName is the name Windows
@@ -152,6 +236,7 @@ inline bool ResolveAccountIdentity(const std::wstring& sid, const std::wstring& 
             out.username = name;
             out.domain = ComputerName();
         }
+        out.laps_managed = IsLapsManagedAccount(out.sid, out.username);
         return !out.username.empty();
     }
 

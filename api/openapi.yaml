@@ -333,6 +333,35 @@ paths:
               schema: { $ref: "#/components/schemas/EnrollmentCode" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /users/{userId}/move-methods:
+    parameters:
+      - { $ref: "#/components/parameters/UserId" }
+    post:
+      tags: [users]
+      operationId: moveUserMethods
+      summary: Move this user's second factors to another user
+      description: |
+        For an account that was recreated (new SID) or that a person no longer
+        uses: the other user signs in with the same authenticator app or
+        YubiKey without enrolling again. Offline sign-ins of this user are
+        removed; machines get the secret again at the other user's next online
+        sign-in.
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MoveMethodsRequest" }
+      responses:
+        "200":
+          description: The user that received the second factors
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /users/{userId}/methods:
     parameters:
       - { $ref: "#/components/parameters/UserId" }
@@ -689,6 +718,29 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/DirectoryRun" }
+
+  /directory/groups:
+    get:
+      tags: [directory]
+      operationId: searchDirectoryGroups
+      summary: Search the groups of the configured directory
+      description: |
+        For choosing the groups a policy applies to. Uses the saved directory
+        settings. A group's `id` is the object ID of an Entra ID group or the
+        distinguished name of an Active Directory group.
+      security:
+        - adminSession: []
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 256 } }
+      responses:
+        "200":
+          description: Up to 50 groups
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/DirectoryGroup" }
+        "400": { $ref: "#/components/responses/BadRequest" }
 
   /directory/entra/groups:
     post:
@@ -1351,8 +1403,15 @@ components:
       allOf:
         - $ref: "#/components/schemas/User"
         - type: object
-          required: [methods, offline_grants]
+          required: [methods, offline_grants, policy]
           properties:
+            policy:
+              type: object
+              description: The policy that applies to this user
+              required: [id, name]
+              properties:
+                id: { type: string, description: Empty for the default policy }
+                name: { type: string }
             methods:
               type: array
               items: { $ref: "#/components/schemas/Method" }
@@ -1388,6 +1447,12 @@ components:
         email: { type: string, maxLength: 320 }
         enabled: { type: boolean }
         mfa_exempt: { type: boolean }
+
+    MoveMethodsRequest:
+      type: object
+      required: [target_user_id]
+      properties:
+        target_user_id: { type: string, description: The user that receives the second factors }
 
     EnrollmentCode:
       type: object
@@ -1585,6 +1650,83 @@ components:
         `included`: local accounts follow the same rules as domain and Entra ID accounts.
         `password_only`: local accounts are never asked for a second factor.
 
+    LapsAccountPolicy:
+      type: string
+      enum: [password_only, technician_code]
+      description: |
+        For the local account whose password Windows LAPS manages on a machine.
+        `password_only`: the LAPS password is enough.
+        `technician_code`: the person signing in enters their own user name and a code of
+        their own second factor. When the server cannot be reached, the LAPS password is enough.
+
+    UnlockMode:
+      type: string
+      enum: [always, after_minutes, never]
+      description: |
+        When unlocking a session asks for the second factor again.
+        `always`: at every unlock. `after_minutes`: only when the last second factor on
+        that machine is older than `minutes`. `never`: only at sign-in.
+
+    RemoteDesktopMode:
+      type: string
+      enum: [same, always]
+      description: |
+        `same`: Remote Desktop follows the same rules as a sign-in at the machine.
+        `always`: Remote Desktop always asks for the second factor, also at an unlock.
+
+    OfflineLogin:
+      type: object
+      required: [enabled, require_tpm, max_days]
+      properties:
+        enabled: { type: boolean }
+        require_tpm:
+          type: boolean
+          description: Only provision offline secrets to machines that seal them with a TPM
+        max_days:
+          type: integer
+          minimum: 0
+          maximum: 365
+          description: Offline login stops working after this many days without contact (0 = no limit)
+
+    Unlock:
+      type: object
+      required: [mode, minutes]
+      properties:
+        mode: { $ref: "#/components/schemas/UnlockMode" }
+        minutes: { type: integer, minimum: 1, maximum: 1440, description: "For `after_minutes`" }
+
+    PolicyGroup:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, maxLength: 1024, description: Entra ID group object ID or Active Directory distinguished name }
+        name: { type: string, maxLength: 256 }
+        member_count:
+          type: integer
+          description: Users of this group as of the last directory sync. Set by the server; ignored when saving.
+
+    Policy:
+      type: object
+      description: |
+        Whether, how and how often the second factor is asked, for the members of
+        directory groups. The first policy in the list that matches a user applies;
+        users that match none follow the default policy (the same fields of `Settings`).
+      required: [id, name, groups, enforcement, allowed_methods, offline_login, unlock, remote_desktop]
+      properties:
+        id: { type: string, description: Assigned by the server; send an empty string for a new policy }
+        name: { type: string, minLength: 1, maxLength: 128 }
+        groups:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/PolicyGroup" }
+        enforcement: { $ref: "#/components/schemas/Enforcement" }
+        allowed_methods:
+          type: array
+          items: { $ref: "#/components/schemas/MethodType" }
+        offline_login: { $ref: "#/components/schemas/OfflineLogin" }
+        unlock: { $ref: "#/components/schemas/Unlock" }
+        remote_desktop: { $ref: "#/components/schemas/RemoteDesktopMode" }
+
     Enforcement:
       type: string
       enum: [all_users, enrolled_only, disabled]
@@ -1595,10 +1737,21 @@ components:
 
     Settings:
       type: object
-      required: [enforcement, local_accounts, self_enrollment, auto_create_users, allowed_methods, lockout_threshold, lockout_minutes, offline_login, auto_registration, client_heartbeat_minutes]
+      description: |
+        `enforcement`, `allowed_methods`, `offline_login`, `unlock` and `remote_desktop` are the
+        default policy: they apply to every user that no entry of `policies` matches.
+      required: [enforcement, local_accounts, laps_accounts, self_enrollment, auto_create_users, allowed_methods, lockout_threshold, lockout_minutes, offline_login, unlock, remote_desktop, policies, auto_registration, client_heartbeat_minutes]
       properties:
         enforcement: { $ref: "#/components/schemas/Enforcement" }
         local_accounts: { $ref: "#/components/schemas/LocalAccountPolicy" }
+        laps_accounts: { $ref: "#/components/schemas/LapsAccountPolicy" }
+        unlock: { $ref: "#/components/schemas/Unlock" }
+        remote_desktop: { $ref: "#/components/schemas/RemoteDesktopMode" }
+        policies:
+          type: array
+          maxItems: 50
+          description: Policies for directory groups, in the order they are tried
+          items: { $ref: "#/components/schemas/Policy" }
         self_enrollment:
           type: boolean
           description: Users without an active method may enroll one at the Windows login
@@ -1610,25 +1763,21 @@ components:
           items: { $ref: "#/components/schemas/MethodType" }
         lockout_threshold: { type: integer, minimum: 1, maximum: 100 }
         lockout_minutes: { type: integer, minimum: 1, maximum: 10080 }
-        offline_login:
-          type: object
-          required: [enabled, require_tpm, max_days]
-          properties:
-            enabled: { type: boolean }
-            require_tpm:
-              type: boolean
-              description: Only provision offline secrets to machines that seal them with a TPM
-            max_days:
-              type: integer
-              minimum: 0
-              maximum: 365
-              description: Offline login stops working after this many days without contact (0 = no limit)
+        offline_login: { $ref: "#/components/schemas/OfflineLogin" }
         auto_registration:
           type: boolean
           description: Machines may register without an enrollment token (single mode only)
         client_heartbeat_minutes: { type: integer, minimum: 1, maximum: 1440 }
 
     # ------------------------------------------------------------ directory
+    DirectoryGroup:
+      type: object
+      required: [id, display_name]
+      properties:
+        id: { type: string }
+        display_name: { type: string }
+        description: { type: string }
+
     DirectoryProvider:
       type: string
       enum: [none, ldap, entra]
@@ -1901,6 +2050,11 @@ components:
             Security identifier of the Windows account. Required for local accounts. For domain and
             Entra ID accounts it identifies the account across renames, and a new account that reuses
             a name is not mistaken for the old one.
+        laps_managed:
+          type: boolean
+          description: |
+            The local account whose password Windows LAPS manages on this machine, as the client
+            reads it from the LAPS policy. Such an account is shared and never enrolls.
 
     ClientMethodInfo:
       type: object
@@ -1918,7 +2072,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/ClientResult"
         - type: object
-          required: [user_exists, twofa_enabled, has_registered_method, require_setup, can_enroll, is_locked, enforcement_mode, available_methods, show_otp_field, seamless_auth, primary_method_type, touch_policy, offline_enabled, local_secret_allowed, allowed_method_types]
+          required: [user_exists, twofa_enabled, has_registered_method, require_setup, can_enroll, is_locked, enforcement_mode, available_methods, show_otp_field, seamless_auth, primary_method_type, touch_policy, offline_enabled, local_secret_allowed, allowed_method_types, technician_required, unlock_mode, unlock_minutes, remote_desktop_mode]
           properties:
             user_exists: { type: boolean }
             user_id: { type: string }
@@ -1943,6 +2097,15 @@ components:
             local_secret_allowed:
               type: boolean
               description: This machine may keep an offline secret for this user. When false, delete any stored one.
+            technician_required:
+              type: boolean
+              description: |
+                A LAPS-managed account: ask who is signing in and verify with `technician` and a
+                code of that user's second factor.
+            unlock_mode: { $ref: "#/components/schemas/UnlockMode" }
+            unlock_minutes: { type: integer }
+            remote_desktop_mode: { $ref: "#/components/schemas/RemoteDesktopMode" }
+            policy_name: { type: string, description: The policy that applies to this account }
 
     ClientVerifyRequest:
       type: object
@@ -1959,7 +2122,19 @@ components:
             Security identifier of the Windows account. Required for local accounts. For domain and
             Entra ID accounts it identifies the account across renames, and a new account that reuses
             a name is not mistaken for the old one.
+        laps_managed:
+          type: boolean
+          description: |
+            The local account whose password Windows LAPS manages on this machine, as the client
+            reads it from the LAPS policy. Such an account is shared and never enrolls.
         otp_code: { type: string, minLength: 1, maxLength: 64 }
+        technician:
+          type: string
+          maxLength: 320
+          description: |
+            At a sign-in with a LAPS-managed account in `technician_code` mode: the user name of
+            the person signing in (`CORP\jsmith`, `jsmith@contoso.com` or `jsmith`). `otp_code`
+            is then a code of that user's second factor.
         method_id: { type: string }
         method_type: { type: string, description: Hint which method type produced the code }
         session_id: { type: string, maxLength: 128 }
@@ -1999,6 +2174,11 @@ components:
             Security identifier of the Windows account. Required for local accounts. For domain and
             Entra ID accounts it identifies the account across renames, and a new account that reuses
             a name is not mistaken for the old one.
+        laps_managed:
+          type: boolean
+          description: |
+            The local account whose password Windows LAPS manages on this machine, as the client
+            reads it from the LAPS policy. Such an account is shared and never enrolls.
         device_name: { type: string, minLength: 1, maxLength: 128 }
         method_type:
           type: string
@@ -2033,6 +2213,11 @@ components:
             Security identifier of the Windows account. Required for local accounts. For domain and
             Entra ID accounts it identifies the account across renames, and a new account that reuses
             a name is not mistaken for the old one.
+        laps_managed:
+          type: boolean
+          description: |
+            The local account whose password Windows LAPS manages on this machine, as the client
+            reads it from the LAPS policy. Such an account is shared and never enrolls.
         device_name: { type: string, minLength: 1, maxLength: 128 }
         slot: { type: integer, minimum: 1, maximum: 2 }
         enrollment_code: { type: string }
@@ -2062,6 +2247,11 @@ components:
             Security identifier of the Windows account. Required for local accounts. For domain and
             Entra ID accounts it identifies the account across renames, and a new account that reuses
             a name is not mistaken for the old one.
+        laps_managed:
+          type: boolean
+          description: |
+            The local account whose password Windows LAPS manages on this machine, as the client
+            reads it from the LAPS policy. Such an account is shared and never enrolls.
         method_id: { type: string }
         otp_code: { type: string, minLength: 1, maxLength: 64 }
 

@@ -21,6 +21,7 @@ const AdminsPage = lazy(() => import("@/pages/admins").then((m) => ({ default: m
 const DirectoryPage = lazy(() => import("@/pages/directory").then((m) => ({ default: m.DirectoryPage })))
 const MachineDetailPage = lazy(() => import("@/pages/machines").then((m) => ({ default: m.MachineDetailPage })))
 const MachinesPage = lazy(() => import("@/pages/machines").then((m) => ({ default: m.MachinesPage })))
+const PoliciesPage = lazy(() => import("@/pages/policies").then((m) => ({ default: m.PoliciesPage })))
 const OverviewPage = lazy(() => import("@/pages/overview").then((m) => ({ default: m.OverviewPage })))
 const TenantsPage = lazy(() => import("@/pages/platform").then((m) => ({ default: m.TenantsPage })))
 const SettingsPage = lazy(() => import("@/pages/settings").then((m) => ({ default: m.SettingsPage })))
@@ -92,6 +93,7 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="enrollment-tokens" element={<TokensPage />} />
                 <Route path="activity" element={<ActivityPage />} />
                 <Route path="directory" element={<DirectoryPage />} />
+                <Route path="policies" element={<PoliciesPage />} />
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="admins" element={<AdminsPage />} />
                 <Route path="account" element={<AccountPage />} />

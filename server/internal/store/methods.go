@@ -74,6 +74,26 @@ func (q *Q) DeleteMethod(ctx context.Context, tenantID, userID, id string) error
 	return q.execOne(ctx, `DELETE FROM mfa_methods WHERE tenant_id = ? AND user_id = ? AND id = ?`, tenantID, userID, id)
 }
 
+// MoveMethods gives the methods of one user to another and returns how many
+// moved. Unverified methods of the source are dropped, and so are its offline
+// grants: machines hold those secrets for the source account. When keepPrimary
+// is set the target keeps its own primary method.
+func (q *Q) MoveMethods(ctx context.Context, tenantID, fromID, toID string, keepPrimary bool, now time.Time) (int64, error) {
+	if err := q.DeleteUserPendingMethods(ctx, tenantID, fromID); err != nil {
+		return 0, err
+	}
+	if _, err := q.exec(ctx, `DELETE FROM offline_grants WHERE tenant_id = ? AND user_id = ?`, tenantID, fromID); err != nil {
+		return 0, err
+	}
+	if keepPrimary {
+		if err := q.ClearPrimary(ctx, tenantID, fromID); err != nil {
+			return 0, err
+		}
+	}
+	return q.exec(ctx, `UPDATE mfa_methods SET user_id = ?, updated_at = ? WHERE tenant_id = ? AND user_id = ?`,
+		toID, now, tenantID, fromID)
+}
+
 // DeletePendingMethods removes unverified methods created before cutoff.
 func (q *Q) DeletePendingMethods(ctx context.Context, cutoff time.Time) (int64, error) {
 	return q.exec(ctx, `DELETE FROM mfa_methods WHERE status = ? AND created_at < ?`, MethodPending, cutoff)

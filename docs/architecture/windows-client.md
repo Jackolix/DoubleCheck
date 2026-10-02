@@ -22,20 +22,28 @@ CLSID `{5fd3d285-0dd9-4362-8855-e0abaacd4af6}`.
 | `TOTPGenerator.cpp` | RFC 6238 codes for offline checks |
 | `YubiKeyOATH.cpp`, `YubiKeyOTP.cpp` | PC/SC access to YubiKey OATH and OTP slots |
 | `ConfigService.cpp` | Settings in `HKLM\SOFTWARE\DoubleCheck\2FA` |
-| `AccountIdentity.h` | Which account is signing in (shared with RegisterUI) |
+| `AccountIdentity.h` | Which account is signing in, and whether LAPS manages it (shared with RegisterUI) |
+| `SecondFactorSession.cpp` | When an unlock may skip the second factor |
 
 Sign-in steps, on each submit (`Connect`, then `GetSerialization`):
 
 1. Check the password with Windows (see [Password check](#password-check)).
    Refused → show Windows' message and ask for the password again. Nothing
    below happens without the right password.
-2. `POST /client/users/status`: locked? needs enrollment? primary factor? seamless YubiKey? offline allowed?
+2. `POST /client/users/status`: second factor needed? locked? needs enrollment?
+   primary factor? seamless YubiKey? offline allowed? unlock rule? technician's code?
 3. Locked, or enrollment required but not allowed → refuse with a message.
-4. No factor yet → let the sign-in continue; RegisterUI enrolls before the desktop.
-5. YubiKey OATH primary → read the code from the key and verify without showing a field.
-6. Otherwise show the code field; verify with `POST /client/auth/verify`.
-7. Server unreachable → check the code against the offline secret, if any.
-8. Hand the credential to Windows. If Windows refuses the sign-in
+4. No second factor needed (exempt, not enforced, password-only local or LAPS
+   account), or an unlock that the policy lets through (see
+   [Unlocking](#unlocking)) → step 9.
+5. No factor yet → let the sign-in continue; RegisterUI enrolls before the desktop.
+6. YubiKey OATH primary → read the code from the key and verify without showing a field.
+7. Otherwise show the code field (for a LAPS-managed account in *technician's
+   code* mode also the field for the technician's user name); verify with
+   `POST /client/auth/verify`.
+8. Server unreachable → the LAPS-managed account continues with its password;
+   everyone else needs a code that matches the offline secret, if any.
+9. Hand the credential to Windows. If Windows refuses the sign-in
    (`ReportResult`), the tile goes back to step 1.
 
 The user status is also fetched when a tile is selected, because `Connect`
@@ -161,6 +169,55 @@ The server keys local accounts by machine and SID; see
 [ADR 0002](../adr/0002-account-identity-and-policy-scope.md). YubiKey OATH
 credentials are named `username@domain`.
 
+### LAPS-managed accounts
+
+`AccountIdentity.h` marks a local account as LAPS-managed (`laps_managed` in
+every request) when the machine's LAPS policy says so. It reads the policy
+roots in the order Windows LAPS does and uses the first one that has any
+value:
+
+| Root under `HKLM\SOFTWARE` | Source |
+|---|---|
+| `Microsoft\Policies\LAPS` | Intune (CSP) |
+| `Microsoft\Windows\CurrentVersion\Policies\LAPS` | Group Policy |
+| `Microsoft\Windows\CurrentVersion\LAPS\Config` | Local configuration |
+| `Policies\Microsoft Services\AdmPwd` | Legacy Microsoft LAPS |
+
+With `BackupDirectory` 1 or 2 (legacy: `AdmPwdEnabled` 1) the managed account
+is the one named in `AdministratorAccountName` (legacy: `AdminAccountName`),
+or the built-in Administrator (RID 500) if no name is set. With
+`AutomaticAccountManagementEnabled` it is the built-in Administrator
+(`AutomaticAccountManagementTarget` 0) or the account named by
+`AutomaticAccountManagementNameOrPrefix` (default `WLapsAdmin`; a prefix when
+`AutomaticAccountManagementRandomizeName` is set).
+
+The server decides what that account needs (**Settings → Local accounts**).
+RegisterUI never shows enrollment for it.
+
+### Unlocking
+
+The user status carries the account's policy: `unlock_mode` (`always`,
+`after_minutes`, `never`), `unlock_minutes` and `remote_desktop_mode` (`same`,
+`always`). `SecondFactorSession.cpp` lets an unlock (`CPUS_UNLOCK_WORKSTATION`)
+continue after the password when all of this holds:
+
+- the mode is `never`, or `after_minutes` and the account's last second factor
+  on this machine is at most that old;
+- the account has a session on this machine (found by its SID through
+  `WTSQueryUserToken`), and its last second factor is not older than five
+  minutes before that session's logon: the session began with a second factor,
+  or had one since;
+- the mode for Remote Desktop is `same`, or LogonUI does not run in a remote
+  session.
+
+Otherwise it asks as at a sign-in. `CPUS_LOGON` always asks. Another account
+on the lock screen has no session of its own and is asked too.
+
+The time of each accepted second factor (online, seamless YubiKey or offline)
+and the policy from the server's last answer are kept per SID under
+`HKLM\SOFTWARE\DoubleCheck\2FA\Sessions`. While the server cannot be reached,
+the kept policy decides.
+
 ### RegisterUI
 
 The installer sets `Winlogon\Userinit` to `RegisterUI.exe,`. RegisterUI runs
@@ -191,6 +248,11 @@ The MSI restores the standard `Userinit` value on uninstall.
 `HKLM\SOFTWARE\DoubleCheck\2FA\OfflineSecrets` (SYSTEM and Administrators only):
 one binary value per `domain\user` with the sealed secret, expiry and last used
 time step.
+
+`HKLM\SOFTWARE\DoubleCheck\2FA\Sessions\<SID>`: `LastSecondFactor` (time of the
+account's last accepted second factor on this machine) and `UnlockMode`,
+`UnlockMinutes`, `RemoteDesktopMode` (its policy as of the server's last
+answer). See [Unlocking](#unlocking).
 
 ## Building
 
@@ -244,3 +306,28 @@ them:
 - RDP with Network Level Authentication still asks only for the code. A user
   who may sign in through Remote Desktop but not locally gets in.
 - Selecting another tile and coming back starts with the password again.
+
+Check the unlock rule with a policy that asks *after a while* or *never*:
+
+- Signing in asks for the second factor; locking and unlocking right away
+  needs the password only. With *after 1 minute*, unlocking two minutes later
+  asks again.
+- A wrong password at the unlock is refused as before.
+- On the lock screen, *Other user* with another account asks that account for
+  its second factor.
+- With Remote Desktop *always ask*, unlocking inside a Remote Desktop session
+  asks every time.
+- Without network, the unlock follows the rule the machine last received.
+- A YubiKey with touch is not asked for a touch at an unlock that skips the
+  second factor.
+
+Check LAPS on a machine with a Windows LAPS policy (and one with a custom
+`AdministratorAccountName`):
+
+- *LAPS password only*: the managed account signs in with its password, other
+  local accounts are asked to enroll, RegisterUI shows nothing for the managed
+  account.
+- *Technician's code*: after the password the tile shows the user name and
+  code fields; a technician's name and code sign in, an unknown name or a
+  wrong code do not, and Activity names the technician.
+- Without network the managed account signs in with its password in both modes.

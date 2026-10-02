@@ -26,10 +26,31 @@ machine. Removing a machine also removes its local accounts.
 **Settings → Local accounts** decides whether local accounts need a second
 factor at all:
 
-- **Same as other accounts** (default): the rules under *Who needs a second
-  factor* apply to them too.
+- **Same as other accounts** (default): the default [policy](policies.md)
+  applies to them too.
 - **Password only**: they are never asked. Choose this when your local accounts
-  are break-glass or LAPS-managed accounts.
+  are break-glass accounts.
+
+### The account managed by Windows LAPS
+
+The local administrator whose password Windows LAPS rotates is shared by
+technicians and is the way in when something is broken, so it never enrolls a
+second factor of its own. The Windows client reads the LAPS policy of its
+machine to know which account that is. **Settings → Local accounts → The
+account managed by Windows LAPS** decides what a sign-in with it needs,
+whatever the setting for other local accounts:
+
+- **LAPS password only** (default): LAPS already gives every machine its own
+  password, changes it after use and records who read it.
+- **Technician's code**: after the LAPS password, the sign-in screen asks who
+  is signing in. The technician enters their own user name (`CORP\jsmith`,
+  `jsmith@contoso.com`, or just `jsmith` if only one user has that name) and a
+  code of their own second factor. Activity shows
+  "`PC01\Administrator` used by `CORP\jsmith`". Wrong codes count against the
+  technician. A local account cannot vouch for the LAPS account.
+
+When the server cannot be reached, the LAPS password alone is enough in both
+modes.
 
 ### Names and SIDs
 
@@ -46,6 +67,25 @@ does, but only until the SID is known:
   and can never use the old one. Both users are listed under the same name;
   the user page shows each one's SID. Delete the old one when it is no longer
   needed.
+
+### An account was recreated
+
+A recreated account (deleted and created again, or moved to another domain)
+has a new SID, so it is a new user without a second factor. If the same person
+uses it, give it the old user's second factors instead of enrolling again:
+
+1. Open the **old** user, then **⋯ → Move second factors to another user**.
+2. Search for the new user and select it. It appears after its first sign-in,
+   after a directory sync, or when you add it by hand.
+3. Optionally tick **Delete … afterwards**.
+
+The new user then signs in with the same authenticator app or YubiKey. If it
+already had second factors, it keeps them and its primary one. Offline sign-in
+is set up again at the new user's next online sign-in on each machine.
+
+A YubiKey stores time- and counter-based codes under the account's name
+(`username@domain`). They only work for the new user if it has the same name;
+otherwise enroll the YubiKey again.
 
 The 2.0 Windows client sends no SID. It is matched by name and refused with
 *several accounts with this name* once two users share it; update it.
@@ -87,14 +127,14 @@ user is with you.
 Keep a way to sign in when the server is down and a machine has no offline
 secret, and test it regularly:
 
-- a local administrator per machine, managed by Windows LAPS, with **Settings →
-  Local accounts → Password only**, or
+- a local administrator per machine, managed by Windows LAPS (see
+  [The account managed by Windows LAPS](#the-account-managed-by-windows-laps)), or
 - a domain account that is **exempt** from the second factor, with a long
   password kept in a safe.
 
 A local account cannot be exempted before it has signed in once, because
-DoubleCheck only learns about it then; use the *Password only* setting for
-local break-glass accounts.
+DoubleCheck only learns about it then; use LAPS or the *Password only* setting
+for local break-glass accounts.
 
 The Windows password tile is hidden on protected machines, so these accounts
 sign in on the DoubleCheck tile too; if that tile itself does not work, see
@@ -115,7 +155,7 @@ address, client version and whether it reported a TPM.
 | Role | Can |
 |---|---|
 | Owner | Everything, including managing administrators |
-| Administrator | Users, machines, tokens, directory sync, settings |
+| Administrator | Users, machines, tokens, directory sync, policies, settings |
 | Viewer | Read everything, change nothing (help desk, auditors) |
 
 There is always at least one enabled owner. Changing another administrator's

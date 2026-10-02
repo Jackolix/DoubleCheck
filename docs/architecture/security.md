@@ -61,6 +61,15 @@ copy a known TOTP seed onto another user's row.
   [Offline sign-in](../guides/offline-sign-in.md#what-this-trusts).
 - The client falls back to offline checking only if the server cannot be
   reached at all; a rejection from the server is final.
+- A [policy](../guides/policies.md#unlocking) can let an unlock skip the second
+  factor. The client only does so for the account's own session, when that
+  session began with a second factor on this machine, and records the time of
+  each second factor under `HKLM\SOFTWARE\DoubleCheck\2FA\Sessions`, which only
+  SYSTEM and administrators can write. Signing in always asks.
+- The account that Windows LAPS manages has no second factor of its own. By
+  default its (unique, rotating) password is enough; with *technician's code*
+  the person using it proves who they are with their own second factor, and
+  the sign-in is recorded under their name.
 
 ### Sign-in options
 
@@ -97,7 +106,16 @@ handed to DoubleCheck, which asks only for the second factor.
   where console access is a concern and use an exempt account for recovery.
 - **Local administrators can turn the protection off** (`TwoFAEnabled`,
   `HideOtherProviders`, `AllowedProviders`, uninstall), as they can for any
-  local security software.
+  local security software. They can also change the LAPS policy values the
+  client reads to tell which account LAPS manages, and the recorded time of the
+  last second factor.
+- **The LAPS-managed account signs in with its password alone when the server
+  cannot be reached**, also in *technician's code* mode: it is the break-glass
+  account. Whoever knows the current LAPS password and can keep the machine
+  from reaching the server gets in without a second factor.
+- **An unlock that skips the second factor is protected by the password only.**
+  With *after a while* or *never*, someone who knows the password and reaches
+  the locked machine in time unlocks the session.
 - **Only the sign-in screen is covered.** Other Windows logons check the
   password only: network sign-ins (file shares, WinRM/PowerShell remoting)
   and logons from an existing session (`runas`, UAC credential prompts).

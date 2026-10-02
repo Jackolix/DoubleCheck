@@ -102,6 +102,61 @@ func FetchLDAP(ctx context.Context, cfg LDAPConfig) ([]User, error) {
 	return users, nil
 }
 
+// FetchLDAPGroupMembers returns the ExternalID of every user that is a member
+// of the group, directly or through nested groups.
+func FetchLDAPGroupMembers(ctx context.Context, cfg LDAPConfig, groupDN string) ([]string, error) {
+	conn, err := dialLDAP(cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	filter := strings.TrimSpace(cfg.UserFilter)
+	if filter == "" {
+		filter = DefaultLDAPFilter
+	}
+	filter = "(&" + filter + "(memberOf:1.2.840.113556.1.4.1941:=" + ldap.EscapeFilter(groupDN) + "))"
+	req := ldap.NewSearchRequest(cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false, filter,
+		[]string{"objectGUID"}, nil)
+	res, err := conn.SearchWithPaging(req, 500)
+	if err != nil {
+		return nil, fmt.Errorf("LDAP search for the members of %s: %w", groupDN, err)
+	}
+	ids := make([]string, 0, len(res.Entries))
+	for _, e := range res.Entries {
+		ids = append(ids, guidString(e.GetRawAttributeValue("objectGUID")))
+	}
+	return ids, nil
+}
+
+// SearchLDAPGroups lists groups whose name contains query. A group's ID is its
+// distinguished name.
+func SearchLDAPGroups(ctx context.Context, cfg LDAPConfig, query string) ([]Group, error) {
+	conn, err := dialLDAP(cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	filter := "(objectCategory=group)"
+	if q := strings.TrimSpace(query); q != "" {
+		q = ldap.EscapeFilter(q)
+		filter = "(&" + filter + "(|(cn=*" + q + "*)(sAMAccountName=*" + q + "*)))"
+	}
+	// 50 results are enough for a picker; the administrator narrows the search.
+	req := ldap.NewSearchRequest(cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 50, 0, false, filter,
+		[]string{"cn", "description"}, nil)
+	res, err := conn.Search(req)
+	if err != nil && !ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
+		return nil, fmt.Errorf("LDAP group search: %w", err)
+	}
+	groups := []Group{}
+	if res != nil {
+		for _, e := range res.Entries {
+			groups = append(groups, Group{ID: e.DN, DisplayName: e.GetAttributeValue("cn"), Description: e.GetAttributeValue("description")})
+		}
+	}
+	return groups, nil
+}
+
 func dialLDAP(cfg LDAPConfig) (*ldap.Conn, error) {
 	u, err := url.Parse(cfg.URL)
 	if err != nil || (u.Scheme != "ldap" && u.Scheme != "ldaps") || u.Hostname() == "" {
@@ -179,7 +234,8 @@ type EntraConfig struct {
 	Domain       string   // optional: domain for synced users (see mapEntraUser)
 }
 
-// Group is an Entra ID group.
+// Group is a directory group. ID is the object ID of an Entra ID group or the
+// distinguished name of an Active Directory group.
 type Group struct {
 	ID, DisplayName, Description string
 }
@@ -239,6 +295,33 @@ func FetchEntra(ctx context.Context, client *http.Client, cfg EntraConfig) ([]Us
 		}
 	}
 	return users, nil
+}
+
+// FetchEntraGroupMembers returns the ExternalID (object ID) of every user that
+// is a member of the group, directly or through nested groups.
+func FetchEntraGroupMembers(ctx context.Context, client *http.Client, cfg EntraConfig, groupID string) ([]string, error) {
+	g, err := newGraph(ctx, client, cfg)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	next := graphBase + "/groups/" + url.PathEscape(groupID) + "/transitiveMembers/microsoft.graph.user?$top=999&$select=id"
+	for next != "" {
+		var page struct {
+			Value []struct {
+				ID string `json:"id"`
+			} `json:"value"`
+			NextLink string `json:"@odata.nextLink"`
+		}
+		if err := g.get(ctx, next, &page); err != nil {
+			return nil, err
+		}
+		for _, v := range page.Value {
+			ids = append(ids, v.ID)
+		}
+		next = page.NextLink
+	}
+	return ids, nil
 }
 
 // mapEntraUser maps a Graph user to a Windows account. Hybrid users sign in

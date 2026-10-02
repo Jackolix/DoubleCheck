@@ -28,8 +28,9 @@ msiexec /i DoubleCheck.msi /qn SERVER_ENDPOINT="https://2fa.example.com/api/v1" 
 | `LOGGING_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `SEND_LOGS_TO_SERVER` | `0` | Upload client logs to the server log |
 
-Everything else (who needs a second factor, lockouts, offline sign-in) comes
-from the server's **Settings** and applies without reinstalling.
+Everything else (who needs a second factor, how often, lockouts, offline
+sign-in) comes from the server's **Policies** and **Settings** and applies
+without reinstalling.
 
 ## Sign-in options
 

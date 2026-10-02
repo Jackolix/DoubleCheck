@@ -165,6 +165,13 @@ private:
     // Helper method to check if 2FA is required for current user
     bool Is2FARequiredForUser();
 
+    // Whether this unlock may skip the second factor (see SecondFactorSession.h).
+    // status is the server's answer about the account, or a failed request.
+    bool CanSkipSecondFactor(const UserStatusResponse& status);
+
+    // Remembers that the account passed the second factor now
+    void RecordSecondFactor();
+
     // The account signing in, as the server knows it
     const AccountIdentity& Account();
 

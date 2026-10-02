@@ -39,8 +39,8 @@ func (h *Handler) ClientRegister(ctx context.Context, req api.ClientRegisterRequ
 }
 
 // account reads the Windows account fields of a client request.
-func account(username string, domain *string, typ *api.AccountType, sid *string) app.Account {
-	acc := app.Account{Username: username, Domain: deref(domain), SID: deref(sid)}
+func account(username string, domain *string, typ *api.AccountType, sid *string, lapsManaged *bool) app.Account {
+	acc := app.Account{Username: username, Domain: deref(domain), SID: deref(sid), LAPSManaged: deref(lapsManaged)}
 	if typ != nil {
 		acc.Type = string(*typ)
 	}
@@ -73,7 +73,7 @@ func (h *Handler) ClientConfig(ctx context.Context, _ api.ClientConfigRequestObj
 
 func (h *Handler) ClientUserStatus(ctx context.Context, req api.ClientUserStatusRequestObject) (api.ClientUserStatusResponseObject, error) {
 	b := req.Body
-	st, err := h.app.UserStatus(ctx, machineFrom(ctx), account(b.Username, b.Domain, b.AccountType, b.Sid))
+	st, err := h.app.UserStatus(ctx, machineFrom(ctx), account(b.Username, b.Domain, b.AccountType, b.Sid, b.LapsManaged))
 	if code, msg, ok := clientFailure(err); ok {
 		return api.ClientUserStatus200JSONResponse{Success: false, Error: &code, Message: &msg}, nil
 	}
@@ -82,14 +82,16 @@ func (h *Handler) ClientUserStatus(ctx context.Context, req api.ClientUserStatus
 	}
 	out := api.ClientUserStatus{Success: true, UserExists: st.User != nil, TwofaEnabled: st.TwoFA,
 		HasRegisteredMethod: len(st.Methods) > 0, RequireSetup: st.RequireSetup, CanEnroll: st.CanEnroll,
-		IsLocked: st.Locked, LockedUntil: st.LockedUntil, EnforcementMode: api.Enforcement(st.Enforcement),
+		IsLocked: st.Locked, LockedUntil: st.LockedUntil, EnforcementMode: api.Enforcement(st.Policy.Enforcement),
 		AvailableMethods: []api.ClientMethodInfo{}, AllowedMethodTypes: []api.MethodType{}, ShowOtpField: true,
-		SeamlessAuth: st.SeamlessAuth, TouchPolicy: api.TouchPolicy(st.TouchPolicy), OfflineEnabled: st.OfflineEnabled,
-		LocalSecretAllowed: st.LocalSecretAllowed}
+		SeamlessAuth: st.SeamlessAuth, TouchPolicy: api.TouchPolicy(st.TouchPolicy), OfflineEnabled: st.Policy.Offline.Enabled,
+		LocalSecretAllowed: st.LocalSecretAllowed, TechnicianRequired: st.Technician,
+		UnlockMode: api.UnlockMode(st.Policy.Unlock.Mode), UnlockMinutes: st.Policy.Unlock.Minutes,
+		RemoteDesktopMode: api.RemoteDesktopMode(st.Policy.RemoteDesktop), PolicyName: &st.Policy.Name}
 	if st.User != nil {
 		out.UserId = &st.User.ID
 	}
-	for _, t := range st.AllowedTypes {
+	for _, t := range st.Policy.AllowedMethods {
 		out.AllowedMethodTypes = append(out.AllowedMethodTypes, api.MethodType(t))
 	}
 	for _, m := range st.Methods {
@@ -114,9 +116,10 @@ func (h *Handler) ClientUserStatus(ctx context.Context, req api.ClientUserStatus
 
 func (h *Handler) ClientVerify(ctx context.Context, req api.ClientVerifyRequestObject) (api.ClientVerifyResponseObject, error) {
 	b := req.Body
-	res, err := h.app.Verify(ctx, machineFrom(ctx), app.VerifyInput{Account: account(b.Username, b.Domain, b.AccountType, b.Sid),
+	res, err := h.app.Verify(ctx, machineFrom(ctx), app.VerifyInput{Account: account(b.Username, b.Domain, b.AccountType, b.Sid, b.LapsManaged),
 		Code: b.OtpCode, MethodID: deref(b.MethodId), MethodType: deref(b.MethodType), SessionID: deref(b.SessionId),
-		RequestOfflineSecret: deref(b.RequestOfflineSecret), TPMAvailable: deref(b.TpmAvailable)}, info(ctx).IP)
+		RequestOfflineSecret: deref(b.RequestOfflineSecret), TPMAvailable: deref(b.TpmAvailable),
+		Technician: deref(b.Technician)}, info(ctx).IP)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +147,7 @@ func (h *Handler) ClientVerify(ctx context.Context, req api.ClientVerifyRequestO
 
 func (h *Handler) ClientEnrollOtp(ctx context.Context, req api.ClientEnrollOtpRequestObject) (api.ClientEnrollOtpResponseObject, error) {
 	b := req.Body
-	in := app.EnrollInput{Account: account(b.Username, b.Domain, b.AccountType, b.Sid), DeviceName: b.DeviceName,
+	in := app.EnrollInput{Account: account(b.Username, b.Domain, b.AccountType, b.Sid, b.LapsManaged), DeviceName: b.DeviceName,
 		MethodType: deref(b.MethodType), EnrollmentCode: deref(b.EnrollmentCode)}
 	if b.TouchPolicy != nil {
 		in.TouchPolicy = strings.ToUpper(string(*b.TouchPolicy))
@@ -167,7 +170,7 @@ func (h *Handler) ClientEnrollOtp(ctx context.Context, req api.ClientEnrollOtpRe
 
 func (h *Handler) ClientEnrollYubikeyOtp(ctx context.Context, req api.ClientEnrollYubikeyOtpRequestObject) (api.ClientEnrollYubikeyOtpResponseObject, error) {
 	b := req.Body
-	p, err := h.app.EnrollYubico(ctx, machineFrom(ctx), app.EnrollInput{Account: account(b.Username, b.Domain, b.AccountType, b.Sid),
+	p, err := h.app.EnrollYubico(ctx, machineFrom(ctx), app.EnrollInput{Account: account(b.Username, b.Domain, b.AccountType, b.Sid, b.LapsManaged),
 		DeviceName: b.DeviceName, Slot: deref(b.Slot), EnrollmentCode: deref(b.EnrollmentCode)}, info(ctx).IP)
 	if code, msg, ok := clientFailure(err); ok {
 		return api.ClientEnrollYubikeyOtp200JSONResponse{Success: false, Error: &code, Message: &msg}, nil
@@ -181,7 +184,7 @@ func (h *Handler) ClientEnrollYubikeyOtp(ctx context.Context, req api.ClientEnro
 
 func (h *Handler) ClientEnrollVerify(ctx context.Context, req api.ClientEnrollVerifyRequestObject) (api.ClientEnrollVerifyResponseObject, error) {
 	b := req.Body
-	err := h.app.EnrollVerify(ctx, machineFrom(ctx), account(b.Username, b.Domain, b.AccountType, b.Sid), b.MethodId,
+	err := h.app.EnrollVerify(ctx, machineFrom(ctx), account(b.Username, b.Domain, b.AccountType, b.Sid, b.LapsManaged), b.MethodId,
 		b.OtpCode, info(ctx).IP)
 	if code, msg, ok := clientFailure(err); ok {
 		return api.ClientEnrollVerify200JSONResponse{Success: false, Error: &code, Message: &msg}, nil

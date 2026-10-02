@@ -105,24 +105,59 @@ func toAuditEvents(es []store.AuditEvent) []api.AuditEvent {
 	return out
 }
 
-func toSettings(s app.Settings) api.Settings {
-	out := api.Settings{Enforcement: api.Enforcement(s.Enforcement), LocalAccounts: api.LocalAccountPolicy(s.LocalAccounts),
-		SelfEnrollment: s.SelfEnrollment, AutoCreateUsers: s.AutoCreateUsers, LockoutThreshold: s.LockoutThreshold, LockoutMinutes: s.LockoutMinutes,
-		AutoRegistration: s.AutoRegistration, ClientHeartbeatMinutes: s.ClientHeartbeatMinutes}
-	for _, m := range s.AllowedMethods {
-		out.AllowedMethods = append(out.AllowedMethods, api.MethodType(m))
+// toSettings converts settings for the console. members holds the number of
+// users per directory group (see app.GroupKey) as of the last sync.
+func toSettings(s app.Settings, members map[string]int) api.Settings {
+	def := toPolicy(s.DefaultPolicy(), nil)
+	out := api.Settings{Enforcement: def.Enforcement, AllowedMethods: def.AllowedMethods, OfflineLogin: def.OfflineLogin,
+		Unlock: def.Unlock, RemoteDesktop: def.RemoteDesktop, Policies: []api.Policy{},
+		LocalAccounts: api.LocalAccountPolicy(s.LocalAccounts), LapsAccounts: api.LapsAccountPolicy(s.LAPSAccounts),
+		SelfEnrollment: s.SelfEnrollment, AutoCreateUsers: s.AutoCreateUsers, LockoutThreshold: s.LockoutThreshold,
+		LockoutMinutes: s.LockoutMinutes, AutoRegistration: s.AutoRegistration, ClientHeartbeatMinutes: s.ClientHeartbeatMinutes}
+	for _, p := range s.Policies {
+		out.Policies = append(out.Policies, toPolicy(p, members))
 	}
-	out.OfflineLogin.Enabled, out.OfflineLogin.RequireTpm, out.OfflineLogin.MaxDays = s.Offline.Enabled, s.Offline.RequireTPM, s.Offline.MaxDays
 	return out
 }
 
-func fromSettings(in api.Settings) app.Settings {
-	s := app.Settings{Enforcement: string(in.Enforcement), LocalAccounts: string(in.LocalAccounts), SelfEnrollment: in.SelfEnrollment,
-		AutoCreateUsers: in.AutoCreateUsers, LockoutThreshold: in.LockoutThreshold, LockoutMinutes: in.LockoutMinutes,
-		AutoRegistration: in.AutoRegistration, ClientHeartbeatMinutes: in.ClientHeartbeatMinutes,
-		Offline: app.OfflineSettings{Enabled: in.OfflineLogin.Enabled, RequireTPM: in.OfflineLogin.RequireTpm, MaxDays: in.OfflineLogin.MaxDays}}
+func toPolicy(p app.Policy, members map[string]int) api.Policy {
+	out := api.Policy{Id: p.ID, Name: p.Name, Groups: []api.PolicyGroup{}, Enforcement: api.Enforcement(p.Enforcement),
+		AllowedMethods: []api.MethodType{},
+		OfflineLogin:   api.OfflineLogin{Enabled: p.Offline.Enabled, RequireTpm: p.Offline.RequireTPM, MaxDays: p.Offline.MaxDays},
+		Unlock:         api.Unlock{Mode: api.UnlockMode(p.Unlock.Mode), Minutes: p.Unlock.Minutes},
+		RemoteDesktop:  api.RemoteDesktopMode(p.RemoteDesktop)}
+	for _, m := range p.AllowedMethods {
+		out.AllowedMethods = append(out.AllowedMethods, api.MethodType(m))
+	}
+	for _, g := range p.Groups {
+		out.Groups = append(out.Groups, api.PolicyGroup{Id: g.ID, Name: g.Name, MemberCount: ptr(members[app.GroupKey(g.ID)])})
+	}
+	return out
+}
+
+func fromPolicy(in api.Policy) app.Policy {
+	p := app.Policy{ID: in.Id, Name: in.Name, Enforcement: string(in.Enforcement),
+		Offline:       app.OfflineSettings{Enabled: in.OfflineLogin.Enabled, RequireTPM: in.OfflineLogin.RequireTpm, MaxDays: in.OfflineLogin.MaxDays},
+		Unlock:        app.UnlockSettings{Mode: string(in.Unlock.Mode), Minutes: in.Unlock.Minutes},
+		RemoteDesktop: string(in.RemoteDesktop)}
 	for _, m := range in.AllowedMethods {
-		s.AllowedMethods = append(s.AllowedMethods, string(m))
+		p.AllowedMethods = append(p.AllowedMethods, string(m))
+	}
+	for _, g := range in.Groups {
+		p.Groups = append(p.Groups, app.PolicyGroup{ID: g.Id, Name: g.Name})
+	}
+	return p
+}
+
+func fromSettings(in api.Settings) app.Settings {
+	def := fromPolicy(api.Policy{Enforcement: in.Enforcement, AllowedMethods: in.AllowedMethods, OfflineLogin: in.OfflineLogin,
+		Unlock: in.Unlock, RemoteDesktop: in.RemoteDesktop})
+	s := app.Settings{Enforcement: def.Enforcement, AllowedMethods: def.AllowedMethods, Offline: def.Offline, Unlock: def.Unlock,
+		RemoteDesktop: def.RemoteDesktop, LocalAccounts: string(in.LocalAccounts), LAPSAccounts: string(in.LapsAccounts),
+		SelfEnrollment: in.SelfEnrollment, AutoCreateUsers: in.AutoCreateUsers, LockoutThreshold: in.LockoutThreshold,
+		LockoutMinutes: in.LockoutMinutes, AutoRegistration: in.AutoRegistration, ClientHeartbeatMinutes: in.ClientHeartbeatMinutes}
+	for _, p := range in.Policies {
+		s.Policies = append(s.Policies, fromPolicy(p))
 	}
 	return s
 }

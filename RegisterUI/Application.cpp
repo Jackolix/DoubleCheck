@@ -69,6 +69,16 @@ bool Application::Initialize(HINSTANCE hInstance) {
     }
     logger.LogInfo("Current user: " + account.Display() + " (" + account.type + ")", "Application");
 
+    // The LAPS-managed account is shared and never enrolls. It is also the way
+    // in when the server cannot be reached, so do not ask the server first.
+    if (account.laps_managed) {
+        logger.LogInfo("LAPS-managed account - no enrollment. Exiting without UI.", "Application");
+        NotifyShellReady();
+        launchexplorer();
+        logger.Flush();
+        return false;
+    }
+
     // Check if user already has 2FA methods registered
     NetworkService& networkService = NetworkService::GetInstance();
     if (!networkService.Initialize()) {

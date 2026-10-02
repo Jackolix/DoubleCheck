@@ -264,3 +264,13 @@ func enrollTOTP(t *testing.T, s *testServer, m *client, user, domain string) str
 	s.Clock.Advance(30 * time.Second) // the enrollment code's time step is used up
 	return secret
 }
+
+// tenantID returns the ID of the only tenant of a single-mode server.
+func (s *testServer) tenantID(t *testing.T) string {
+	t.Helper()
+	tenant, err := s.App.Store.GetTenantByKind(context.Background(), store.TenantDefault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tenant.ID
+}

@@ -9,6 +9,7 @@ import { ActivityList } from "@/components/activity"
 import { CopyValue, Empty, ErrorNote, Facts, LoadingRows, Page, Section, Tag } from "@/components/common"
 import { useConfirm } from "@/components/confirm"
 import { EnrollDialog } from "@/components/enroll-dialog"
+import { MoveMethodsDialog } from "@/components/move-methods-dialog"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
@@ -31,6 +32,7 @@ export function UserDetailPage() {
   const { canWrite } = useRole()
   const [ask, confirmDialog] = useConfirm()
   const [enrolling, setEnrolling] = useState(false)
+  const [moving, setMoving] = useState(false)
   const [code, setCode] = useState<Schemas["EnrollmentCode"] | null>(null)
 
   const user = useQuery({
@@ -156,6 +158,9 @@ export function UserDetailPage() {
                 >
                   {u.mfa_exempt ? "Require the second factor" : "Exempt from the second factor"}
                 </DropdownMenuItem>
+                {u.methods.length > 0 && (
+                  <DropdownMenuItem onSelect={() => setMoving(true)}>Move second factors to another user</DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   variant="destructive"
@@ -334,6 +339,12 @@ export function UserDetailPage() {
           items={[
             ["Windows account", <span className="font-mono">{key}</span>],
             ["Account type", accountTypeName(u)],
+            [
+              "Policy",
+              <Link to="/policies" className="hover:underline">
+                {u.policy.name}
+              </Link>,
+            ],
             ...(u.sid ? ([["SID", <span className="font-mono break-all">{u.sid}</span>]] as [string, ReactNode][]) : []),
             ...(u.entra_sid
               ? ([["Entra ID SID", <span className="font-mono break-all">{u.entra_sid}</span>]] as [string, ReactNode][])
@@ -355,6 +366,7 @@ export function UserDetailPage() {
       </Section>
 
       <EnrollDialog userId={id} open={enrolling} onOpenChange={setEnrolling} />
+      <MoveMethodsDialog from={u} open={moving} onOpenChange={setMoving} />
       <Dialog open={!!code} onOpenChange={(o) => !o && setCode(null)}>
         <DialogContent>
           <DialogHeader>

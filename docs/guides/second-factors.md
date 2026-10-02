@@ -1,7 +1,8 @@
 # Second factors
 
-Which types are allowed is set under **Settings → Enrollment → Allowed second
-factors**. A user can have several; the *primary* one is asked for first.
+Which types are allowed is set in the [policy](policies.md) that applies to
+the user (**Policies → Allowed second factors**). A user can have several; the
+*primary* one is asked for first.
 
 | Type | How the user signs in | Offline sign-in |
 |---|---|---|

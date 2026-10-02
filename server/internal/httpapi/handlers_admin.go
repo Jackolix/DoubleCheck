@@ -71,6 +71,7 @@ func (h *Handler) GetUser(ctx context.Context, req api.GetUserRequestObject) (ap
 		Source: u.Source, Enabled: u.Enabled, MfaExempt: u.MfaExempt, Enrolled: u.Enrolled, MethodCount: u.MethodCount,
 		FailedAttempts: u.FailedAttempts, LockedUntil: u.LockedUntil, LastLoginAt: u.LastLoginAt, CreatedAt: u.CreatedAt,
 		UpdatedAt: u.UpdatedAt, Methods: []api.Method{}, OfflineGrants: []api.OfflineGrant{}}
+	out.Policy.Id, out.Policy.Name = d.Policy.ID, d.Policy.Name
 	for i := range d.Methods {
 		out.Methods = append(out.Methods, toMethod(&d.Methods[i]))
 	}
@@ -113,6 +114,14 @@ func (h *Handler) CreateUserEnrollmentCode(ctx context.Context, req api.CreateUs
 		return nil, err
 	}
 	return api.CreateUserEnrollmentCode200JSONResponse{Code: code, ExpiresAt: exp}, nil
+}
+
+func (h *Handler) MoveUserMethods(ctx context.Context, req api.MoveUserMethodsRequestObject) (api.MoveUserMethodsResponseObject, error) {
+	u, err := h.app.MoveUserMethods(ctx, actor(ctx), req.UserId, req.Body.TargetUserId)
+	if err != nil {
+		return nil, err
+	}
+	return api.MoveUserMethods200JSONResponse(toUser(u)), nil
 }
 
 func (h *Handler) CreateUserOtpMethod(ctx context.Context, req api.CreateUserOtpMethodRequestObject) (api.CreateUserOtpMethodResponseObject, error) {
@@ -260,7 +269,16 @@ func (h *Handler) GetSettings(ctx context.Context, _ api.GetSettingsRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	return api.GetSettings200JSONResponse(toSettings(s)), nil
+	return api.GetSettings200JSONResponse(toSettings(s, h.groupMembers(ctx))), nil
+}
+
+// groupMembers returns the number of synced users per policy group.
+func (h *Handler) groupMembers(ctx context.Context) map[string]int {
+	members, err := h.app.Store.CountGroupMembers(ctx, actor(ctx).TenantID)
+	if err != nil {
+		h.log.Error("count group members", "err", err)
+	}
+	return members
 }
 
 func (h *Handler) UpdateSettings(ctx context.Context, req api.UpdateSettingsRequestObject) (api.UpdateSettingsResponseObject, error) {
@@ -272,7 +290,7 @@ func (h *Handler) UpdateSettings(ctx context.Context, req api.UpdateSettingsRequ
 	if err != nil {
 		return nil, err
 	}
-	return api.UpdateSettings200JSONResponse(toSettings(s)), nil
+	return api.UpdateSettings200JSONResponse(toSettings(s, h.groupMembers(ctx))), nil
 }
 
 // ------------------------------------------------------------- directory
@@ -322,6 +340,18 @@ func (h *Handler) ListDirectoryRuns(ctx context.Context, req api.ListDirectoryRu
 	out := make(api.ListDirectoryRuns200JSONResponse, len(runs))
 	for i := range runs {
 		out[i] = toDirectoryRun(&runs[i])
+	}
+	return out, nil
+}
+
+func (h *Handler) SearchDirectoryGroups(ctx context.Context, req api.SearchDirectoryGroupsRequestObject) (api.SearchDirectoryGroupsResponseObject, error) {
+	groups, err := h.app.SearchDirectoryGroups(ctx, actor(ctx), deref(req.Params.Q))
+	if err != nil {
+		return nil, err
+	}
+	out := make(api.SearchDirectoryGroups200JSONResponse, len(groups))
+	for i, g := range groups {
+		out[i] = api.DirectoryGroup{Id: g.ID, DisplayName: g.DisplayName, Description: strPtr(g.Description)}
 	}
 	return out, nil
 }

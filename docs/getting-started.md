@@ -43,14 +43,20 @@ TLS on the server directly. See [Configuration](reference/configuration.md#tls).
 
 ## 3. Decide the rules
 
-Under **Settings**:
+Under **Policies**, edit the default policy:
 
 - **Who needs a second factor:** start with *Enrolled users only* while you
   roll out. Switch to *Everyone* when all users are enrolled.
-- **Users enroll at the Windows sign-in:** leave this on. Users without a
-  second factor set one up right after entering their password.
 - **Offline sign-in:** turn it on if laptops must work without reaching the
   server. See [Offline sign-in](guides/offline-sign-in.md).
+
+Under **Settings**:
+
+- **Users enroll at the Windows sign-in:** leave this on. Users without a
+  second factor set one up right after entering their password.
+
+Groups of users can get rules of their own later; see
+[Policies](guides/policies.md).
 
 ## 4. Protect a machine
 

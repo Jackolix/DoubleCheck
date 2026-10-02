@@ -41,6 +41,16 @@ func (q *Q) FindUsersByName(ctx context.Context, tenantID, username, domain stri
 	return us, err
 }
 
+// FindUsersByUsername returns the domain and Entra ID users with this user
+// name in any domain, oldest first.
+func (q *Q) FindUsersByUsername(ctx context.Context, tenantID, username string) ([]User, error) {
+	var us []User
+	err := q.sel(ctx, &us, `SELECT * FROM users
+		WHERE tenant_id = ? AND username_norm = ? AND machine_id IS NULL ORDER BY created_at, id`,
+		tenantID, NormalizeName(username))
+	return us, err
+}
+
 // FindUserBySID returns the domain or Entra ID user with this SID (a Windows
 // SID, or the SID of an Entra ID account).
 func (q *Q) FindUserBySID(ctx context.Context, tenantID, sid string) (*User, error) {

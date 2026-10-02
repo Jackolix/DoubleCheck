@@ -25,7 +25,8 @@ machine), that answer is final.
 
 ## Settings
 
-**Settings → Offline sign-in:**
+**Policies → Default → Offline sign-in** (a [policy](policies.md) for a
+directory group has the same settings for its members):
 
 | Setting | Effect |
 |---|---|

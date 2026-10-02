@@ -231,18 +231,36 @@ func (e Enforcement) Valid() bool {
 	}
 }
 
+// Defines values for LapsAccountPolicy.
+const (
+	LapsAccountPolicyPasswordOnly   LapsAccountPolicy = "password_only"
+	LapsAccountPolicyTechnicianCode LapsAccountPolicy = "technician_code"
+)
+
+// Valid indicates whether the value is a known member of the LapsAccountPolicy enum.
+func (e LapsAccountPolicy) Valid() bool {
+	switch e {
+	case LapsAccountPolicyPasswordOnly:
+		return true
+	case LapsAccountPolicyTechnicianCode:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LocalAccountPolicy.
 const (
-	Included     LocalAccountPolicy = "included"
-	PasswordOnly LocalAccountPolicy = "password_only"
+	LocalAccountPolicyIncluded     LocalAccountPolicy = "included"
+	LocalAccountPolicyPasswordOnly LocalAccountPolicy = "password_only"
 )
 
 // Valid indicates whether the value is a known member of the LocalAccountPolicy enum.
 func (e LocalAccountPolicy) Valid() bool {
 	switch e {
-	case Included:
+	case LocalAccountPolicyIncluded:
 		return true
-	case PasswordOnly:
+	case LocalAccountPolicyPasswordOnly:
 		return true
 	default:
 		return false
@@ -333,6 +351,24 @@ func (e OtpMethodType) Valid() bool {
 	}
 }
 
+// Defines values for RemoteDesktopMode.
+const (
+	RemoteDesktopModeAlways RemoteDesktopMode = "always"
+	RemoteDesktopModeSame   RemoteDesktopMode = "same"
+)
+
+// Valid indicates whether the value is a known member of the RemoteDesktopMode enum.
+func (e RemoteDesktopMode) Valid() bool {
+	switch e {
+	case RemoteDesktopModeAlways:
+		return true
+	case RemoteDesktopModeSame:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantKind.
 const (
 	TenantKindCustomer TenantKind = "customer"
@@ -387,6 +423,27 @@ func (e TouchPolicy) Valid() bool {
 	case ALWAYS:
 		return true
 	case NEVER:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UnlockMode.
+const (
+	UnlockModeAfterMinutes UnlockMode = "after_minutes"
+	UnlockModeAlways       UnlockMode = "always"
+	UnlockModeNever        UnlockMode = "never"
+)
+
+// Valid indicates whether the value is a known member of the UnlockMode enum.
+func (e UnlockMode) Valid() bool {
+	switch e {
+	case UnlockModeAfterMinutes:
+		return true
+	case UnlockModeAlways:
+		return true
+	case UnlockModeNever:
 		return true
 	default:
 		return false
@@ -567,6 +624,10 @@ type ClientEnrollOtpRequest struct {
 	// EnrollmentCode Required when the user already has an active method
 	EnrollmentCode *string `json:"enrollment_code,omitempty"`
 
+	// LapsManaged The local account whose password Windows LAPS manages on this machine, as the client
+	// reads it from the LAPS policy. Such an account is shared and never enrolls.
+	LapsManaged *bool `json:"laps_managed,omitempty"`
+
 	// MethodType `totp` (authenticator app), `yubikey_totp` or `yubikey_hotp`
 	MethodType *string `json:"method_type,omitempty"`
 
@@ -604,8 +665,12 @@ type ClientEnrollVerifyRequest struct {
 	// signed in on that machine); a separate user per machine.
 	AccountType *AccountType `json:"account_type,omitempty"`
 	Domain      *string      `json:"domain,omitempty"`
-	MethodId    string       `json:"method_id"`
-	OtpCode     string       `json:"otp_code"`
+
+	// LapsManaged The local account whose password Windows LAPS manages on this machine, as the client
+	// reads it from the LAPS policy. Such an account is shared and never enrolls.
+	LapsManaged *bool  `json:"laps_managed,omitempty"`
+	MethodId    string `json:"method_id"`
+	OtpCode     string `json:"otp_code"`
 
 	// Sid Security identifier of the Windows account. Required for local accounts. For domain and
 	// Entra ID accounts it identifies the account across renames, and a new account that reuses
@@ -624,6 +689,10 @@ type ClientEnrollYubikeyOtpRequest struct {
 	DeviceName     string       `json:"device_name"`
 	Domain         *string      `json:"domain,omitempty"`
 	EnrollmentCode *string      `json:"enrollment_code,omitempty"`
+
+	// LapsManaged The local account whose password Windows LAPS manages on this machine, as the client
+	// reads it from the LAPS policy. Such an account is shared and never enrolls.
+	LapsManaged *bool `json:"laps_managed,omitempty"`
 
 	// Sid Security identifier of the Windows account. Required for local accounts. For domain and
 	// Entra ID accounts it identifies the account across renames, and a new account that reuses
@@ -721,6 +790,10 @@ type ClientUserRef struct {
 	AccountType *AccountType `json:"account_type,omitempty"`
 	Domain      *string      `json:"domain,omitempty"`
 
+	// LapsManaged The local account whose password Windows LAPS manages on this machine, as the client
+	// reads it from the LAPS policy. Such an account is shared and never enrolls.
+	LapsManaged *bool `json:"laps_managed,omitempty"`
+
 	// Sid Security identifier of the Windows account. Required for local accounts. For domain and
 	// Entra ID accounts it identifies the account across renames, and a new account that reuses
 	// a name is not mistaken for the old one.
@@ -751,21 +824,38 @@ type ClientUserStatus struct {
 	LockedUntil        *time.Time `json:"locked_until,omitempty"`
 	Message            *string    `json:"message,omitempty"`
 	OfflineEnabled     bool       `json:"offline_enabled"`
-	PrimaryMethodType  string     `json:"primary_method_type"`
+
+	// PolicyName The policy that applies to this account
+	PolicyName        *string `json:"policy_name,omitempty"`
+	PrimaryMethodType string  `json:"primary_method_type"`
+
+	// RemoteDesktopMode `same`: Remote Desktop follows the same rules as a sign-in at the machine.
+	// `always`: Remote Desktop always asks for the second factor, also at an unlock.
+	RemoteDesktopMode RemoteDesktopMode `json:"remote_desktop_mode"`
 
 	// RequireSetup Must enroll a method before the login can complete
 	RequireSetup bool `json:"require_setup"`
 
 	// SeamlessAuth Read the code from the YubiKey automatically
-	SeamlessAuth bool        `json:"seamless_auth"`
-	ShowOtpField bool        `json:"show_otp_field"`
-	Success      bool        `json:"success"`
-	TouchPolicy  TouchPolicy `json:"touch_policy"`
+	SeamlessAuth bool `json:"seamless_auth"`
+	ShowOtpField bool `json:"show_otp_field"`
+	Success      bool `json:"success"`
+
+	// TechnicianRequired A LAPS-managed account: ask who is signing in and verify with `technician` and a
+	// code of that user's second factor.
+	TechnicianRequired bool        `json:"technician_required"`
+	TouchPolicy        TouchPolicy `json:"touch_policy"`
 
 	// TwofaEnabled This user must pass a second factor
-	TwofaEnabled bool    `json:"twofa_enabled"`
-	UserExists   bool    `json:"user_exists"`
-	UserId       *string `json:"user_id,omitempty"`
+	TwofaEnabled  bool `json:"twofa_enabled"`
+	UnlockMinutes int  `json:"unlock_minutes"`
+
+	// UnlockMode When unlocking a session asks for the second factor again.
+	// `always`: at every unlock. `after_minutes`: only when the last second factor on
+	// that machine is older than `minutes`. `never`: only at sign-in.
+	UnlockMode UnlockMode `json:"unlock_mode"`
+	UserExists bool       `json:"user_exists"`
+	UserId     *string    `json:"user_id,omitempty"`
 }
 
 // ClientVerifyRequest defines model for ClientVerifyRequest.
@@ -776,7 +866,11 @@ type ClientVerifyRequest struct {
 	// signed in on that machine); a separate user per machine.
 	AccountType *AccountType `json:"account_type,omitempty"`
 	Domain      *string      `json:"domain,omitempty"`
-	MethodId    *string      `json:"method_id,omitempty"`
+
+	// LapsManaged The local account whose password Windows LAPS manages on this machine, as the client
+	// reads it from the LAPS policy. Such an account is shared and never enrolls.
+	LapsManaged *bool   `json:"laps_managed,omitempty"`
+	MethodId    *string `json:"method_id,omitempty"`
 
 	// MethodType Hint which method type produced the code
 	MethodType *string `json:"method_type,omitempty"`
@@ -789,7 +883,12 @@ type ClientVerifyRequest struct {
 	// Sid Security identifier of the Windows account. Required for local accounts. For domain and
 	// Entra ID accounts it identifies the account across renames, and a new account that reuses
 	// a name is not mistaken for the old one.
-	Sid          *string `json:"sid,omitempty"`
+	Sid *string `json:"sid,omitempty"`
+
+	// Technician At a sign-in with a LAPS-managed account in `technician_code` mode: the user name of
+	// the person signing in (`CORP\jsmith`, `jsmith@contoso.com` or `jsmith`). `otp_code`
+	// is then a code of that user's second factor.
+	Technician   *string `json:"technician,omitempty"`
 	TpmAvailable *bool   `json:"tpm_available,omitempty"`
 	Username     string  `json:"username"`
 }
@@ -905,6 +1004,13 @@ type DirectoryConfigInput struct {
 	Secret *string `json:"secret,omitempty"`
 }
 
+// DirectoryGroup defines model for DirectoryGroup.
+type DirectoryGroup struct {
+	Description *string `json:"description,omitempty"`
+	DisplayName string  `json:"display_name"`
+	Id          string  `json:"id"`
+}
+
 // DirectoryProvider defines model for DirectoryProvider.
 type DirectoryProvider string
 
@@ -1003,6 +1109,12 @@ type Error struct {
 		Message string `json:"message"`
 	} `json:"error"`
 }
+
+// LapsAccountPolicy For the local account whose password Windows LAPS manages on a machine.
+// `password_only`: the LAPS password is enough.
+// `technician_code`: the person signing in enters their own user name and a code of
+// their own second factor. When the server cannot be reached, the LAPS password is enough.
+type LapsAccountPolicy string
 
 // LdapConfig defines model for LdapConfig.
 type LdapConfig struct {
@@ -1115,6 +1227,12 @@ type MethodStatus string
 // MethodType defines model for MethodType.
 type MethodType string
 
+// MoveMethodsRequest defines model for MoveMethodsRequest.
+type MoveMethodsRequest struct {
+	// TargetUserId The user that receives the second factors
+	TargetUserId string `json:"target_user_id"`
+}
+
 // OfflineGrant defines model for OfflineGrant.
 type OfflineGrant struct {
 	GrantedAt       time.Time  `json:"granted_at"`
@@ -1124,6 +1242,17 @@ type OfflineGrant struct {
 	MethodId        string     `json:"method_id"`
 	RevokedAt       *time.Time `json:"revoked_at,omitempty"`
 	TpmProtected    *bool      `json:"tpm_protected,omitempty"`
+}
+
+// OfflineLogin defines model for OfflineLogin.
+type OfflineLogin struct {
+	Enabled bool `json:"enabled"`
+
+	// MaxDays Offline login stops working after this many days without contact (0 = no limit)
+	MaxDays int `json:"max_days"`
+
+	// RequireTpm Only provision offline secrets to machines that seal them with a TPM
+	RequireTpm bool `json:"require_tpm"`
 }
 
 // OtpMethodType defines model for OtpMethodType.
@@ -1142,7 +1271,45 @@ type PendingOtpMethod struct {
 	Secret      string `json:"secret"`
 }
 
-// Settings defines model for Settings.
+// Policy Whether, how and how often the second factor is asked, for the members of
+// directory groups. The first policy in the list that matches a user applies;
+// users that match none follow the default policy (the same fields of `Settings`).
+type Policy struct {
+	AllowedMethods []MethodType `json:"allowed_methods"`
+
+	// Enforcement `all_users`: everyone needs a second factor; users without one must enroll at login.
+	// `enrolled_only`: only users with an active method are asked.
+	// `disabled`: nobody is asked (maintenance / rollout).
+	Enforcement Enforcement   `json:"enforcement"`
+	Groups      []PolicyGroup `json:"groups"`
+
+	// Id Assigned by the server; send an empty string for a new policy
+	Id           string       `json:"id"`
+	Name         string       `json:"name"`
+	OfflineLogin OfflineLogin `json:"offline_login"`
+
+	// RemoteDesktop `same`: Remote Desktop follows the same rules as a sign-in at the machine.
+	// `always`: Remote Desktop always asks for the second factor, also at an unlock.
+	RemoteDesktop RemoteDesktopMode `json:"remote_desktop"`
+	Unlock        Unlock            `json:"unlock"`
+}
+
+// PolicyGroup defines model for PolicyGroup.
+type PolicyGroup struct {
+	// Id Entra ID group object ID or Active Directory distinguished name
+	Id string `json:"id"`
+
+	// MemberCount Users of this group as of the last directory sync. Set by the server; ignored when saving.
+	MemberCount *int   `json:"member_count,omitempty"`
+	Name        string `json:"name"`
+}
+
+// RemoteDesktopMode `same`: Remote Desktop follows the same rules as a sign-in at the machine.
+// `always`: Remote Desktop always asks for the second factor, also at an unlock.
+type RemoteDesktopMode string
+
+// Settings `enforcement`, `allowed_methods`, `offline_login`, `unlock` and `remote_desktop` are the
+// default policy: they apply to every user that no entry of `policies` matches.
 type Settings struct {
 	AllowedMethods []MethodType `json:"allowed_methods"`
 
@@ -1158,23 +1325,29 @@ type Settings struct {
 	// `disabled`: nobody is asked (maintenance / rollout).
 	Enforcement Enforcement `json:"enforcement"`
 
+	// LapsAccounts For the local account whose password Windows LAPS manages on a machine.
+	// `password_only`: the LAPS password is enough.
+	// `technician_code`: the person signing in enters their own user name and a code of
+	// their own second factor. When the server cannot be reached, the LAPS password is enough.
+	LapsAccounts LapsAccountPolicy `json:"laps_accounts"`
+
 	// LocalAccounts `included`: local accounts follow the same rules as domain and Entra ID accounts.
 	// `password_only`: local accounts are never asked for a second factor.
 	LocalAccounts    LocalAccountPolicy `json:"local_accounts"`
 	LockoutMinutes   int                `json:"lockout_minutes"`
 	LockoutThreshold int                `json:"lockout_threshold"`
-	OfflineLogin     struct {
-		Enabled bool `json:"enabled"`
+	OfflineLogin     OfflineLogin       `json:"offline_login"`
 
-		// MaxDays Offline login stops working after this many days without contact (0 = no limit)
-		MaxDays int `json:"max_days"`
+	// Policies Policies for directory groups, in the order they are tried
+	Policies []Policy `json:"policies"`
 
-		// RequireTpm Only provision offline secrets to machines that seal them with a TPM
-		RequireTpm bool `json:"require_tpm"`
-	} `json:"offline_login"`
+	// RemoteDesktop `same`: Remote Desktop follows the same rules as a sign-in at the machine.
+	// `always`: Remote Desktop always asks for the second factor, also at an unlock.
+	RemoteDesktop RemoteDesktopMode `json:"remote_desktop"`
 
 	// SelfEnrollment Users without an active method may enroll one at the Windows login
-	SelfEnrollment bool `json:"self_enrollment"`
+	SelfEnrollment bool   `json:"self_enrollment"`
+	Unlock         Unlock `json:"unlock"`
 }
 
 // SetupRequest defines model for SetupRequest.
@@ -1257,6 +1430,22 @@ type TotpSetup struct {
 
 // TouchPolicy defines model for TouchPolicy.
 type TouchPolicy string
+
+// Unlock defines model for Unlock.
+type Unlock struct {
+	// Minutes For `after_minutes`
+	Minutes int `json:"minutes"`
+
+	// Mode When unlocking a session asks for the second factor again.
+	// `always`: at every unlock. `after_minutes`: only when the last second factor on
+	// that machine is older than `minutes`. `never`: only at sign-in.
+	Mode UnlockMode `json:"mode"`
+}
+
+// UnlockMode When unlocking a session asks for the second factor again.
+// `always`: at every unlock. `after_minutes`: only when the last second factor on
+// that machine is older than `minutes`. `never`: only at sign-in.
+type UnlockMode string
 
 // UpdateAdminRequest defines model for UpdateAdminRequest.
 type UpdateAdminRequest struct {
@@ -1376,6 +1565,13 @@ type UserDetail struct {
 	MfaExempt     bool           `json:"mfa_exempt"`
 	OfflineGrants []OfflineGrant `json:"offline_grants"`
 
+	// Policy The policy that applies to this user
+	Policy struct {
+		// Id Empty for the default policy
+		Id   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"policy"`
+
 	// Sid Windows SID of the account; empty until known (from directory sync or the first sign-in)
 	Sid       string     `json:"sid"`
 	Source    UserSource `json:"source"`
@@ -1438,6 +1634,11 @@ type ListAuditEventsParams struct {
 	Until     *time.Time    `form:"until,omitempty" json:"until,omitempty"`
 	Page      *Page         `form:"page,omitempty" json:"page,omitempty"`
 	PageSize  *PageSize     `form:"page_size,omitempty" json:"page_size,omitempty"`
+}
+
+// SearchDirectoryGroupsParams defines parameters for SearchDirectoryGroups.
+type SearchDirectoryGroupsParams struct {
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
 }
 
 // ListDirectoryRunsParams defines parameters for ListDirectoryRuns.
@@ -1553,6 +1754,9 @@ type UpdateUserMethodJSONRequestBody = UpdateMethodRequest
 // VerifyUserMethodJSONRequestBody defines body for VerifyUserMethod for application/json ContentType.
 type VerifyUserMethodJSONRequestBody = CodeRequest
 
+// MoveUserMethodsJSONRequestBody defines body for MoveUserMethods for application/json ContentType.
+type MoveUserMethodsJSONRequestBody = MoveMethodsRequest
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 
@@ -1630,6 +1834,9 @@ type ServerInterface interface {
 	// SearchEntraGroups Search Entra ID groups with the given (or saved) credentials
 	// (POST /directory/entra/groups)
 	SearchEntraGroups(w http.ResponseWriter, r *http.Request)
+	// SearchDirectoryGroups Search the groups of the configured directory
+	// (GET /directory/groups)
+	SearchDirectoryGroups(w http.ResponseWriter, r *http.Request, params SearchDirectoryGroupsParams)
 
 	// (GET /directory/runs)
 	ListDirectoryRuns(w http.ResponseWriter, r *http.Request, params ListDirectoryRunsParams)
@@ -1729,6 +1936,9 @@ type ServerInterface interface {
 	// VerifyUserMethod Activate a pending method, or test an active one
 	// (POST /users/{userId}/methods/{methodId}/verify)
 	VerifyUserMethod(w http.ResponseWriter, r *http.Request, userId UserId, methodId MethodId)
+	// MoveUserMethods Move this user's second factors to another user
+	// (POST /users/{userId}/move-methods)
+	MoveUserMethods(w http.ResponseWriter, r *http.Request, userId UserId)
 	// RevokeOfflineGrant Revoke offline login for this user on one machine
 	// (DELETE /users/{userId}/offline-grants/{grantId})
 	RevokeOfflineGrant(w http.ResponseWriter, r *http.Request, userId UserId, grantId string)
@@ -2221,6 +2431,39 @@ func (siw *ServerInterfaceWrapper) SearchEntraGroups(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SearchEntraGroups(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SearchDirectoryGroups operation middleware
+func (siw *ServerInterfaceWrapper) SearchDirectoryGroups(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchDirectoryGroupsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchDirectoryGroups(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3033,6 +3276,32 @@ func (siw *ServerInterfaceWrapper) VerifyUserMethod(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// MoveUserMethods operation middleware
+func (siw *ServerInterfaceWrapper) MoveUserMethods(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "userId" -------------
+	var userId UserId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "userId", r.PathValue("userId"), &userId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "userId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MoveUserMethods(w, r, userId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RevokeOfflineGrant operation middleware
 func (siw *ServerInterfaceWrapper) RevokeOfflineGrant(w http.ResponseWriter, r *http.Request) {
 
@@ -3232,6 +3501,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/users/{userId}", wrapper.UpdateUser)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/users/{userId}/unlock", wrapper.UnlockUser)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/users/{userId}/enrollment-code", wrapper.CreateUserEnrollmentCode)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/users/{userId}/move-methods", wrapper.MoveUserMethods)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/users/{userId}/methods", wrapper.CreateUserOtpMethod)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/users/{userId}/methods/{methodId}", wrapper.DeleteUserMethod)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/users/{userId}/methods/{methodId}", wrapper.UpdateUserMethod)
@@ -3253,6 +3523,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/directory/test", wrapper.TestDirectoryConfig)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/directory/sync", wrapper.RunDirectorySync)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/directory/runs", wrapper.ListDirectoryRuns)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/directory/groups", wrapper.SearchDirectoryGroups)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/directory/entra/groups", wrapper.SearchEntraGroups)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admins", wrapper.ListAdmins)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admins", wrapper.CreateAdmin)
@@ -4242,6 +4513,42 @@ func (response SearchEntraGroups200JSONResponse) VisitSearchEntraGroupsResponse(
 type SearchEntraGroups400JSONResponse struct{ BadRequestJSONResponse }
 
 func (response SearchEntraGroups400JSONResponse) VisitSearchEntraGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchDirectoryGroupsRequestObject struct {
+	Params SearchDirectoryGroupsParams
+}
+
+type SearchDirectoryGroupsResponseObject interface {
+	VisitSearchDirectoryGroupsResponse(w http.ResponseWriter) error
+}
+
+type SearchDirectoryGroups200JSONResponse []DirectoryGroup
+
+func (response SearchDirectoryGroups200JSONResponse) VisitSearchDirectoryGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchDirectoryGroups400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SearchDirectoryGroups400JSONResponse) VisitSearchDirectoryGroupsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -5380,6 +5687,57 @@ func (response VerifyUserMethod404JSONResponse) VisitVerifyUserMethodResponse(w 
 	return err
 }
 
+type MoveUserMethodsRequestObject struct {
+	UserId UserId `json:"userId"`
+	Body   *MoveUserMethodsJSONRequestBody
+}
+
+type MoveUserMethodsResponseObject interface {
+	VisitMoveUserMethodsResponse(w http.ResponseWriter) error
+}
+
+type MoveUserMethods200JSONResponse User
+
+func (response MoveUserMethods200JSONResponse) VisitMoveUserMethodsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MoveUserMethods400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response MoveUserMethods400JSONResponse) VisitMoveUserMethodsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MoveUserMethods404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response MoveUserMethods404JSONResponse) VisitMoveUserMethodsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RevokeOfflineGrantRequestObject struct {
 	UserId  UserId `json:"userId"`
 	GrantId string `json:"grantId"`
@@ -5524,6 +5882,9 @@ type StrictServerInterface interface {
 	// SearchEntraGroups Search Entra ID groups with the given (or saved) credentials
 	// (POST /directory/entra/groups)
 	SearchEntraGroups(ctx context.Context, request SearchEntraGroupsRequestObject) (SearchEntraGroupsResponseObject, error)
+	// SearchDirectoryGroups Search the groups of the configured directory
+	// (GET /directory/groups)
+	SearchDirectoryGroups(ctx context.Context, request SearchDirectoryGroupsRequestObject) (SearchDirectoryGroupsResponseObject, error)
 
 	// (GET /directory/runs)
 	ListDirectoryRuns(ctx context.Context, request ListDirectoryRunsRequestObject) (ListDirectoryRunsResponseObject, error)
@@ -5623,6 +5984,9 @@ type StrictServerInterface interface {
 	// VerifyUserMethod Activate a pending method, or test an active one
 	// (POST /users/{userId}/methods/{methodId}/verify)
 	VerifyUserMethod(ctx context.Context, request VerifyUserMethodRequestObject) (VerifyUserMethodResponseObject, error)
+	// MoveUserMethods Move this user's second factors to another user
+	// (POST /users/{userId}/move-methods)
+	MoveUserMethods(ctx context.Context, request MoveUserMethodsRequestObject) (MoveUserMethodsResponseObject, error)
 	// RevokeOfflineGrant Revoke offline login for this user on one machine
 	// (DELETE /users/{userId}/offline-grants/{grantId})
 	RevokeOfflineGrant(ctx context.Context, request RevokeOfflineGrantRequestObject) (RevokeOfflineGrantResponseObject, error)
@@ -6388,6 +6752,32 @@ func (sh *strictHandler) SearchEntraGroups(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SearchEntraGroupsResponseObject); ok {
 		if err := validResponse.VisitSearchEntraGroupsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SearchDirectoryGroups operation middleware
+func (sh *strictHandler) SearchDirectoryGroups(w http.ResponseWriter, r *http.Request, params SearchDirectoryGroupsParams) {
+	var request SearchDirectoryGroupsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SearchDirectoryGroups(ctx, request.(SearchDirectoryGroupsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SearchDirectoryGroups")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchDirectoryGroupsResponseObject); ok {
+		if err := validResponse.VisitSearchDirectoryGroupsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -7326,6 +7716,39 @@ func (sh *strictHandler) VerifyUserMethod(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// MoveUserMethods operation middleware
+func (sh *strictHandler) MoveUserMethods(w http.ResponseWriter, r *http.Request, userId UserId) {
+	var request MoveUserMethodsRequestObject
+
+	request.UserId = userId
+
+	var body MoveUserMethodsJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.MoveUserMethods(ctx, request.(MoveUserMethodsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MoveUserMethods")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MoveUserMethodsResponseObject); ok {
+		if err := validResponse.VisitMoveUserMethodsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // RevokeOfflineGrant operation middleware
 func (sh *strictHandler) RevokeOfflineGrant(w http.ResponseWriter, r *http.Request, userId UserId, grantId string) {
 	var request RevokeOfflineGrantRequestObject
@@ -7384,153 +7807,176 @@ func (sh *strictHandler) UnlockUser(w http.ResponseWriter, r *http.Request, user
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"AP//",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

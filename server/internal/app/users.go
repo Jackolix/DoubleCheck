@@ -61,6 +61,7 @@ type UserDetail struct {
 	User    *store.UserWithCounts
 	Methods []store.Method
 	Grants  []store.OfflineGrant
+	Policy  Policy // the policy that applies to the user
 }
 
 // GetUser returns a user with its methods.
@@ -74,6 +75,13 @@ func (a *App) GetUser(ctx context.Context, actor Actor, id string) (*UserDetail,
 		return nil, err
 	}
 	if d.Grants, err = a.Store.ListUserOfflineGrants(ctx, actor.TenantID, id); err != nil {
+		return nil, err
+	}
+	s, err := a.GetSettings(ctx, actor.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	if d.Policy, err = a.userPolicy(ctx, s, &u.User); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -209,8 +217,12 @@ func (a *App) StartUserOTPMethod(ctx context.Context, actor Actor, userID, typ, 
 	if err != nil {
 		return nil, notFound(err, "user")
 	}
-	if !parseSettings(tenant.Settings).MethodAllowed(typ) {
-		return nil, Invalid("method type %s is not allowed by the settings", typ)
+	policy, err := a.userPolicy(ctx, parseSettings(tenant.Settings), u)
+	if err != nil {
+		return nil, err
+	}
+	if !policy.MethodAllowed(typ) {
+		return nil, Invalid("method type %s is not allowed by the policy of this user (%s)", typ, policy.Name)
 	}
 	p, err := a.startOTPMethod(ctx, tenant, u, typ, name, touch, "admin:"+actor.ID)
 	if err != nil {
@@ -349,6 +361,53 @@ func (a *App) DeleteUserMethod(ctx context.Context, actor Actor, userID, methodI
 	a.audit(ctx, actor, Event{Type: "method.deleted", Outcome: OutcomeInfo, Message: "Removed " + m.Name + " from " + u.Key(),
 		UserID: u.ID, UserName: u.Key(), Details: map[string]any{"method_id": m.ID, "type": m.Type}})
 	return nil
+}
+
+// MoveUserMethods gives the second factors of one user to another, for an
+// account that was recreated (a new SID is a new user) or handed over. It
+// returns the user that received them.
+func (a *App) MoveUserMethods(ctx context.Context, actor Actor, fromID, toID string) (*store.UserWithCounts, error) {
+	if err := actor.requireWrite(); err != nil {
+		return nil, err
+	}
+	if fromID == toID {
+		return nil, Invalid("choose another user to move the second factors to")
+	}
+	from, err := a.Store.GetUser(ctx, actor.TenantID, fromID)
+	if err != nil {
+		return nil, notFound(err, "user")
+	}
+	to, err := a.Store.GetUser(ctx, actor.TenantID, toID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, Invalid("the user to move the second factors to does not exist")
+	} else if err != nil {
+		return nil, err
+	}
+	var moved int64
+	err = a.Store.Tx(ctx, func(q *store.Q) error {
+		mine, err := q.ListMethods(ctx, actor.TenantID, to.ID, false)
+		if err != nil {
+			return err
+		}
+		keepPrimary := false
+		for _, m := range mine {
+			keepPrimary = keepPrimary || m.IsPrimary
+		}
+		moved, err = q.MoveMethods(ctx, actor.TenantID, from.ID, to.ID, keepPrimary, a.now())
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if moved == 0 {
+		return nil, Invalid("%s has no second factors to move", from.Key())
+	}
+	details := map[string]any{"from_user_id": from.ID, "from": from.Key(), "to_user_id": to.ID, "to": to.Key(), "methods": moved}
+	a.audit(ctx, actor, Event{Type: "user.methods_moved", Outcome: OutcomeInfo,
+		Message: "Moved the second factors of " + from.Key() + " to " + to.Key(), UserID: from.ID, UserName: from.Key(), Details: details})
+	a.audit(ctx, actor, Event{Type: "user.methods_moved", Outcome: OutcomeInfo,
+		Message: "Received the second factors of " + from.Key(), UserID: to.ID, UserName: to.Key(), Details: details})
+	return a.Store.GetUserWithCounts(ctx, actor.TenantID, to.ID)
 }
 
 // RevokeOfflineGrant stops a machine from verifying a user offline.

@@ -228,3 +228,122 @@ func domainAccountsBySID(t *testing.T, s *testServer) {
 		t.Fatalf("malformed SID: %v", r)
 	}
 }
+
+func TestMoveMethods(t *testing.T) {
+	for name, dbURL := range databases(t) {
+		t.Run(name, func(t *testing.T) { moveMethods(t, newServer(t, dbURL(t), config.ModeSingle)) })
+	}
+}
+
+// moveMethods checks that an administrator can give the second factors of a
+// recreated account's old user to the new one.
+func moveMethods(t *testing.T, s *testServer) {
+	owner := setupSingle(t, s)
+	settings := owner.must(200, "GET", "/api/v1/settings", nil).m(t)
+	settings["offline_login"] = map[string]any{"enabled": true, "require_tpm": false, "max_days": 7}
+	owner.must(200, "PUT", "/api/v1/settings", settings)
+	pc := registerMachine(t, s, owner, "PC01")
+	const oldSID, newSID = "S-1-5-21-10-20-30-1104", "S-1-5-21-10-20-30-2208"
+	account := func(sid string, extra map[string]any) map[string]any {
+		m := map[string]any{"username": "jdoe", "domain": "CORP", "account_type": "domain", "sid": sid}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	enroll := func(sid string) string {
+		t.Helper()
+		e := pc.must(200, "POST", "/api/v1/client/enroll/otp", account(sid, map[string]any{"device_name": "Phone"})).m(t)
+		if e["success"] != true {
+			t.Fatalf("enroll: %v", e)
+		}
+		secret := e["secret"].(string)
+		if v := pc.must(200, "POST", "/api/v1/client/enroll/verify", account(sid, map[string]any{"method_id": e["method_id"],
+			"otp_code": totpNow(t, secret, s.Clock.Now())})).m(t); v["success"] != true {
+			t.Fatalf("enroll verify: %v", v)
+		}
+		s.Clock.Advance(30 * time.Second)
+		return secret
+	}
+	signIn := func(sid, secret string) map[string]any {
+		t.Helper()
+		defer s.Clock.Advance(30 * time.Second)
+		return pc.must(200, "POST", "/api/v1/client/auth/verify", account(sid, map[string]any{
+			"otp_code": totpNow(t, secret, s.Clock.Now()), "request_offline_secret": true})).m(t)
+	}
+	userID := func(sid string) string {
+		t.Helper()
+		st := pc.must(200, "POST", "/api/v1/client/users/status", account(sid, nil)).m(t)
+		id, _ := st["user_id"].(string)
+		return id
+	}
+	move := func(status int, from, to string) response {
+		t.Helper()
+		return owner.must(status, "POST", "/api/v1/users/"+from+"/move-methods", map[string]any{"target_user_id": to})
+	}
+
+	// The old account enrolls and gets offline sign-in on PC01.
+	secret := enroll(oldSID)
+	oldID := userID(oldSID)
+	if v := signIn(oldSID, secret); v["success"] != true || v["offline_secret"] != secret {
+		t.Fatalf("sign-in of the old account: %v", v)
+	}
+
+	// The account is recreated: the new user is added by hand and has no second factor.
+	newID := owner.must(201, "POST", "/api/v1/users", map[string]any{"username": "jdoe2", "domain": "CORP"}).m(t)["id"].(string)
+	move(400, newID, oldID) // nothing to move
+	move(400, oldID, oldID)
+	const nobody = "00000000-0000-7000-8000-000000000000"
+	move(400, oldID, nobody)
+	move(404, nobody, newID)
+
+	moved := move(200, oldID, newID).m(t)
+	if moved["id"] != newID || moved["enrolled"] != true || moved["method_count"] != float64(1) {
+		t.Fatalf("user after the move: %v", moved)
+	}
+	old := owner.must(200, "GET", "/api/v1/users/"+oldID, nil).m(t)
+	if old["enrolled"] != false || len(old["methods"].([]any)) != 0 || len(old["offline_grants"].([]any)) != 0 {
+		t.Fatalf("old user after the move: %v", old)
+	}
+	detail := owner.must(200, "GET", "/api/v1/users/"+newID, nil).m(t)
+	if ms := detail["methods"].([]any); len(ms) != 1 || ms[0].(map[string]any)["primary"] != true {
+		t.Fatalf("moved method: %v", detail["methods"])
+	}
+
+	// The old account can no longer use the code; the new one can, and its
+	// machine gets the offline secret again.
+	if v := signIn(oldSID, secret); v["success"] != false || v["error"] != "METHOD_NOT_REGISTERED" {
+		t.Fatalf("old account after the move: %v", v)
+	}
+	owner.must(200, "PATCH", "/api/v1/users/"+newID, map[string]any{"display_name": "John Doe"})
+	jdoe2 := map[string]any{"username": "jdoe2", "domain": "CORP", "account_type": "domain", "sid": newSID,
+		"otp_code": totpNow(t, secret, s.Clock.Now()), "request_offline_secret": true}
+	if v := pc.must(200, "POST", "/api/v1/client/auth/verify", jdoe2).m(t); v["success"] != true || v["offline_secret"] != secret {
+		t.Fatalf("new account with the moved second factor: %v", v)
+	}
+	s.Clock.Advance(30 * time.Second)
+
+	// Moving to a user that has a second factor keeps that user's primary one.
+	other := enroll(oldSID)
+	if got := move(200, oldID, newID).m(t); got["method_count"] != float64(2) {
+		t.Fatalf("second move: %v", got)
+	}
+	primaries := 0
+	for _, m := range owner.must(200, "GET", "/api/v1/users/"+newID, nil).m(t)["methods"].([]any) {
+		if m.(map[string]any)["primary"] == true {
+			primaries++
+		}
+	}
+	if primaries != 1 {
+		t.Fatalf("%d primary methods after the second move", primaries)
+	}
+	jdoe2["otp_code"] = totpNow(t, other, s.Clock.Now())
+	if v := pc.must(200, "POST", "/api/v1/client/auth/verify", jdoe2).m(t); v["success"] != true {
+		t.Fatalf("sign-in with the second moved factor: %v", v)
+	}
+
+	events := owner.must(200, "GET", "/api/v1/audit-events?type=user.methods_moved", nil).m(t)
+	if events["total"] != float64(4) {
+		t.Fatalf("audit events for the moves: %v", events["total"])
+	}
+}

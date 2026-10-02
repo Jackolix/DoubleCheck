@@ -294,6 +294,9 @@ std::string NetworkService::AccountJson(const AccountRef& account) {
     if (!account.sid.empty()) {
         json += ",\"sid\":\"" + EscapeJsonString(account.sid) + "\"";
     }
+    if (account.laps_managed) {
+        json += ",\"laps_managed\":true";
+    }
     return json;
 }
 

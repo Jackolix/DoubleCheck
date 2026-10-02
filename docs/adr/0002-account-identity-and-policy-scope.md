@@ -1,8 +1,7 @@
 # ADR 0002: Account identity and the scope of policies
 
-- **Status:** Accepted. Account identity (including matching by SID) and the
-  local account setting are implemented; LAPS support and group policies are
-  planned.
+- **Status:** Accepted and implemented. LAPS support, policies and moving
+  second factors to another user were added on 2026-10-02.
 - **Date:** 2026-09-26
 
 ## Context
@@ -116,33 +115,59 @@ One tenant setting, **Local accounts**:
 - **Password only**: local accounts are never asked for a second factor. For
   organizations whose local accounts are break-glass or LAPS accounts.
 
-### LAPS (planned)
+### LAPS
 
 The LAPS-managed administrator is shared by technicians, its password changes
-after use, and it is the way in when DoubleCheck itself is broken. Plan:
+after use, and it is the way in when DoubleCheck itself is broken.
 
-- The client reads the Windows LAPS policy to learn which local account LAPS
-  manages and reports it.
-- Setting **LAPS-managed accounts:** *password only* (LAPS already provides a
-  unique, rotating password with audited retrieval) or *technician's code*.
+- The client reads the LAPS policy of its machine (Windows LAPS from Intune,
+  Group Policy or local configuration, and legacy Microsoft LAPS) to learn
+  which local account LAPS manages, and reports it with `laps_managed`.
+- Tenant setting **The account managed by Windows LAPS**, independent of the
+  setting for other local accounts: *LAPS password only* (the default: LAPS
+  already provides a unique, rotating password with audited retrieval) or
+  *technician's code*.
 - **Technician's code:** at a LAPS sign-in DoubleCheck asks who is signing in;
-  the technician enters their own DoubleCheck username and code. Activity
-  records "`PC01\Administrator` used by `CORP\jsmith`". Online only; when the
-  server cannot be reached the LAPS password alone is enough.
+  the technician enters their own DoubleCheck user name and code. Activity
+  records "`PC01\Administrator` used by `CORP\jsmith`", and wrong codes count
+  against the technician. Online only; when the server cannot be reached the
+  LAPS password alone is enough.
+- The LAPS-managed account never enrolls a second factor, in either mode.
 
-### Policies (planned)
+### Policies
 
 A policy has a handful of settings:
 
-1. Second factor required or not
+1. Who needs a second factor: everyone, enrolled users only, or nobody
 2. Allowed second factors
-3. Offline sign-in allowed, and for how many days
+3. Offline sign-in allowed, only with a TPM, and for how many days
 4. Ask again when unlocking: always, after *N* minutes, or never
-5. Remote Desktop: same as local sign-in, or always ask
+5. Remote Desktop: same as at the machine, or always ask
 
-Today's settings become the **default policy**. Directory groups (Active
-Directory or Entra ID, from directory sync) can have their own policy; the
-first matching one wins. Machine groups may follow. There is no rule builder.
+The tenant's settings of the same names are the **default policy**. Directory
+groups (Active Directory or Entra ID) can have their own policy; the list is
+ordered and the first matching one wins. Machine groups may follow. There is no
+rule builder.
+
+- Policies are stored with the tenant's settings (no extra query per sign-in
+  for tenants without policies). Directory sync stores the members of the
+  groups that policies name (`user_groups`); a sign-in of a known user reads
+  that user's groups and picks the policy.
+- Accounts that directory sync does not manage (unknown accounts, local
+  accounts, users added by hand) follow the default policy.
+- The unlock and Remote Desktop rules are applied by the Windows client, which
+  gets them with the user status. An unlock skips the second factor only for
+  the account's own session and only if that session began with a second
+  factor on that machine; a sign-in always asks. The client keeps the last
+  rule it received for while the server cannot be reached.
+- Enrollment, lockout and the local account settings stay tenant-wide.
+
+### Moving second factors
+
+An administrator can move the second factors of one user to another
+(**Move second factors to another user**), for an account that was recreated
+with a new SID. Secrets are bound to the method, not to the user, so they move
+as they are; offline grants of the old user are dropped.
 
 ## Consequences
 
@@ -155,11 +180,16 @@ first matching one wins. Machine groups may follow. There is no rule builder.
 - Hybrid users on Entra-joined devices match their `CORP\sam` user through the
   cloud SID when Entra ID sync is used. With Active Directory sync only, the
   cloud SID is unknown and they become a separate Entra ID user.
-- A recreated account (new SID) is a new user and enrolls again. There is no
-  way yet to move an old user's second factors to a new account; deleting the
-  old user and enrolling is the path.
+- A recreated account (new SID) is a new user. It enrolls again, or an
+  administrator moves the old user's second factors to it. YubiKey OATH
+  credentials are stored on the key under the account's name, so they only
+  keep working if the name is the same.
 - Two users can share a name. The console shows the SID on the user page to
   tell them apart.
 - The account resolution was checked with a test program on a domain-joined
   machine. Sign-in on real machines (domain-joined, workgroup, Entra-joined,
   with a Microsoft account) still needs testing.
+- The client side of LAPS detection, the technician's code prompt and the
+  unlock rules compiles and passed a smoke test without a LAPS policy, but was
+  not run on a sign-in screen yet. Test it in a virtual machine before a
+  rollout (see [Testing](../architecture/windows-client.md#testing)).

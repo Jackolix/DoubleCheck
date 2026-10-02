@@ -46,6 +46,7 @@ client must trust the certificate.
 
 ## Tenant settings
 
-Policy (who needs a second factor, lockouts, offline sign-in, allowed factor
-types, automatic registration) is set per tenant in the console under
-**Settings**, not in the server configuration.
+Who needs a second factor, allowed factor types, unlocking and offline sign-in
+are set per tenant in the console under **Policies**; local accounts, lockouts,
+enrollment and automatic registration under **Settings**. None of it is in the
+server configuration.

@@ -44,11 +44,26 @@ body regardless of status. Authentication failures are HTTP 401.
 Requests about a user carry the Windows account: `username`, `domain`,
 `account_type` (`domain`, `entra` or `local`) and `sid`. The server finds the
 user by SID; see [ADR 0002](../adr/0002-account-identity-and-policy-scope.md).
+A local account that Windows LAPS manages is sent with `laps_managed: true`.
+
+`/client/users/status` answers with the account's policy: besides whether a
+second factor is needed and which, `unlock_mode`, `unlock_minutes` and
+`remote_desktop_mode` (when an unlock may skip the second factor), and
+`technician_required` for a LAPS-managed account in *technician's code* mode.
+The client then sends the technician's user name as `technician` with
+`/client/auth/verify`.
 
 ## Console endpoints
 
 Grouped by tag in the OpenAPI file: `auth`, `users`, `machines`, `enrollment`,
 `audit`, `settings`, `directory`, `admins`, `platform`, `system`.
+
+Policies are part of the settings document: `GET` / `PUT /settings` carries
+the default policy (`enforcement`, `allowed_methods`, `offline_login`, `unlock`,
+`remote_desktop`) and `policies`, the ordered list of policies for directory
+groups. `GET /directory/groups?q=` searches the groups to choose from, and
+`POST /users/{userId}/move-methods` gives a user's second factors to another
+user.
 
 Browse them with any OpenAPI viewer, for example:
 

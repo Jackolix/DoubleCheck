@@ -69,6 +69,22 @@ With **Sync automatically** on, the sync runs every *N* minutes (at least 15)
 in the background. **Sync now** starts one immediately. In a cloud deployment
 with several replicas, each tenant's sync still runs only once at a time.
 
+## Groups for policies
+
+A [policy](policies.md) applies to the members of directory groups. For every
+group that a policy names, each sync also reads the group's members (members
+of nested groups count) and stores which DoubleCheck users are among them.
+Saving a policy with a new group starts a sync.
+
+- **Active Directory:** a group is identified by its distinguished name. If the
+  group is renamed or moved, pick it again in the policy.
+- **Entra ID:** a group is identified by its object ID; the app registration's
+  `GroupMember.Read.All` permission covers it.
+- A group that cannot be read (deleted, no permission) is listed under the
+  sync's errors; its members stay as they were at the last successful read.
+- The groups you sync users from and the groups of policies are independent: a
+  policy group can be any group, but only synced users count as its members.
+
 ## Existing users
 
 Sync finds existing users by the directory's object ID, then by SID, then by

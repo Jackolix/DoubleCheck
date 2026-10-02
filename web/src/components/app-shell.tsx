@@ -11,6 +11,7 @@ import {
   Moon,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Sun,
   SunMoon,
   UserCog,
@@ -51,6 +52,7 @@ const tenantNav: NavItem[] = [
   { to: "/enrollment-tokens", label: "Enrollment tokens", icon: KeyRound },
   { to: "/activity", label: "Activity", icon: Activity },
   { to: "/directory", label: "Directory sync", icon: FolderSync },
+  { to: "/policies", label: "Policies", icon: SlidersHorizontal },
   { to: "/settings", label: "Settings", icon: Settings },
   { to: "/admins", label: "Administrators", icon: UserCog },
 ]

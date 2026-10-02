@@ -232,7 +232,10 @@ bool NetworkService::CheckUserStatus(const UserStatusRequest& request, UserStatu
     std::wstring debugMsg = L"[2FA-DEBUG] Checking user status for: " + request.account.Display() + L"\n";
     OutputDebugStringW(debugMsg.c_str());
     
-    if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
+    lastStatusCode_ = 0;
+    const bool ok = SendHttpRequest(path, jsonRequest, jsonResponse);
+    response.reached_server = lastStatusCode_ != 0;
+    if (ok) {
         return ParseUserStatusResponse(jsonResponse, response);
     } else {
         response.success = false;
@@ -301,6 +304,9 @@ std::wstring NetworkService::AccountJson(const AccountIdentity& account) {
     }
     if (!account.sid.empty()) {
         json += L",\"sid\":\"" + EscapeJsonString(account.sid) + L"\"";
+    }
+    if (account.laps_managed) {
+        json += L",\"laps_managed\":true";
     }
     return json;
 }
@@ -615,8 +621,11 @@ std::wstring NetworkService::CreateJsonFromAuthRequest(const AuthRequest& reques
     json << L"{"
          << L"\"machine_guid\":\"" << EscapeJsonString(request.machine_guid) << L"\","
          << AccountJson(request.account) << L","
-         << L"\"otp_code\":\"" << EscapeJsonString(request.otp_code) << L"\","
-         << L"\"method_type\":\"" << EscapeJsonString(request.method_type) << L"\","
+         << L"\"otp_code\":\"" << EscapeJsonString(request.otp_code) << L"\",";
+    if (!request.technician.empty()) {
+        json << L"\"technician\":\"" << EscapeJsonString(request.technician) << L"\",";
+    }
+    json << L"\"method_type\":\"" << EscapeJsonString(request.method_type) << L"\","
          << L"\"session_id\":\"" << EscapeJsonString(request.session_id) << L"\","
          << L"\"request_offline_secret\":" << (request.request_offline_secret ? L"true" : L"false") << L","
          << L"\"tpm_available\":" << (request.tpm_available ? L"true" : L"false")
@@ -983,6 +992,19 @@ bool NetworkService::ParseUserStatusResponse(const std::wstring& jsonResponse, U
         response.can_enroll = jsonResponse.find(L"\"can_enroll\":true") != std::wstring::npos;
         response.is_locked = jsonResponse.find(L"\"is_locked\":true") != std::wstring::npos;
         response.message = JsonStringValue(jsonResponse, L"message");
+
+        // LAPS-managed account, and the policy for unlocking and Remote Desktop.
+        // Servers that do not send them ask at every unlock, as before.
+        response.technician_required = jsonResponse.find(L"\"technician_required\":true") != std::wstring::npos;
+        const std::wstring unlockMode = JsonStringValue(jsonResponse, L"unlock_mode");
+        if (!unlockMode.empty()) {
+            response.unlock_mode = unlockMode;
+        }
+        response.unlock_minutes = JsonIntValue(jsonResponse, L"unlock_minutes", 0);
+        const std::wstring remoteDesktopMode = JsonStringValue(jsonResponse, L"remote_desktop_mode");
+        if (!remoteDesktopMode.empty()) {
+            response.remote_desktop_mode = remoteDesktopMode;
+        }
 
         // Extract available_methods array
         size_t methodsArrayStart = jsonResponse.find(L"\"available_methods\":[");
