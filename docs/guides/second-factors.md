@@ -23,6 +23,14 @@ RegisterUI programs an OATH credential onto the YubiKey during enrollment. At
 sign-in the credential provider reads the code from the key over PC/SC, so the
 user does not type anything.
 
+If the key is not connected at sign-in, Windows shows *Connect your YubiKey to
+sign in* and continues as soon as it is there. *Cancel* leads to a code field:
+connect the key and press Enter, or type a code of another second factor of
+the account (an authenticator app, for example).
+
+A YubiKey has no clock. The client asks it for the code at the server's time,
+so a PC with a wrong clock still enrolls and signs in.
+
 **Touch policy:**
 
 - `NEVER`: the code is read without touching the key (fastest).

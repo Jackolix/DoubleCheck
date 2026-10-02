@@ -27,6 +27,12 @@ Client endpoints answer business outcomes with HTTP 200 and
 `ACCOUNT_LOCKED`, `ENROLLMENT_CODE_REQUIRED`, `ACCOUNT_AMBIGUOUS`), because the client reads the
 body regardless of status. Authentication failures are HTTP 401.
 
+Every response carries `X-Server-Time`, the server's clock in Unix seconds.
+Codes are checked against that clock, so the Windows client asks a YubiKey
+for codes at the server's time. The client sends `X-Client-Time` (the PC's
+clock) with every request; the difference is the machine's
+`clock_skew_seconds`.
+
 ## Client protocol
 
 | Endpoint | Purpose |

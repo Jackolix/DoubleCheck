@@ -1,4 +1,5 @@
 #include "YubiKeyOATH.h"
+#include "../windows-credential-provider/ServerClock.h"
 #include <sstream>
 #include <iomanip>
 #include <random>
@@ -842,9 +843,9 @@ std::string YubiKeyInterface::CalculateOTP(const std::string& name) {
 }
 
 std::string YubiKeyInterface::CalculateTOTP(const std::string& name) {
-    // Use current system time for TOTP calculation
-    time_t currentTime = std::time(nullptr);
-    return CalculateTOTPWithTime(name, currentTime);
+    // The server checks the code against its own clock, so the key gets the
+    // server's time and not the PC's (see ServerClock.h)
+    return CalculateTOTPWithTime(name, ServerClock::Now());
 }
 
 std::string YubiKeyInterface::CalculateTOTPWithTime(const std::string& name, time_t timestamp) {

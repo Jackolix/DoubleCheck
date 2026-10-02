@@ -276,6 +276,7 @@ private:
     std::wstring AccountJson(const AccountIdentity& account);
     std::wstring GetMachineGuid();
     void LogNetworkRequest(const std::wstring& method, const std::wstring& path, const std::wstring& status);
+    void LearnServerTime(HINTERNET hRequest);
 
     // Member variables
     HINTERNET hSession_ = nullptr;
@@ -287,4 +288,5 @@ private:
     bool initialized_ = false;
     bool useHttps_ = false;
     DWORD lastStatusCode_ = 0; // HTTP status of the last request, 0 if the server was not reached
+    long long loggedClockOffset_ = 0; // the clock difference that was last written to the log
 };

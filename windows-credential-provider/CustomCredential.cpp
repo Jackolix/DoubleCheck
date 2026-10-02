@@ -72,6 +72,7 @@ CustomCredential::CustomCredential() :
     _hYubiKeyThread(nullptr),
     _threadComplete(false),
     _threadSuccess(false),
+    _fYubiKeyWaitCancelled(false),
     _hwndParent(nullptr)
 {
     DllAddRef();
@@ -773,6 +774,7 @@ void CustomCredential::ResetToPasswordStep(bool fForgetRemotePassword)
     _fOtpStep = false;
     _fPasswordChecked = false;
     _fPasswordAccepted = false;
+    _fYubiKeyWaitCancelled = false;
 
     for (DWORD dwFieldID : { SFI_PASSWORD, SFI_TECHNICIAN, SFI_OTP_CODE })
     {
@@ -887,6 +889,10 @@ HRESULT CustomCredential::SwitchToSmartOtpStep()
         if (_smartLoginFlow.primary_method_type == L"yubikey_otp") {
             instructionText = L"Press your YubiKey button to auto-type the code";
         }
+        if (_smartLoginFlow.seamless_auth) {
+            // The client reads the key itself; this step is shown when it could not
+            instructionText = L"Connect your YubiKey and press Enter. If you have another second factor, enter its code instead.";
+        }
 
         // LAPS-managed account: the account is shared, so the person signing in
         // names themselves and enters a code of their own second factor.
@@ -922,57 +928,115 @@ HRESULT CustomCredential::SwitchToSmartOtpStep()
     return hr;
 }
 
+// Whether a YubiKey is connected (its smart card reader is there).
+static bool IsYubiKeyConnected()
+{
+    YubiKeyOATH::YubiKeyInterface yubikey;
+    return yubikey.Initialize() && yubikey.IsYubiKeyPresent();
+}
+
+// Whether the user typed a code in the code step.
+bool CustomCredential::HasTypedCode() const
+{
+    return _fOtpStep && _rgFieldStrings[SFI_OTP_CODE] && _rgFieldStrings[SFI_OTP_CODE][0] != L'\0';
+}
+
+// Seamless sign-in needs the YubiKey. While it is not connected, asks for it
+// and waits like Windows waits for a smart card: until the key is there, the
+// user cancels, or two minutes have passed. Returns whether the key is there.
+bool CustomCredential::WaitForYubiKey(IQueryContinueWithStatus* pqcws)
+{
+    if (IsYubiKeyConnected())
+    {
+        return true;
+    }
+
+    ApplicationLogger::GetInstance().LogInfo(L"YubiKey not connected - waiting for it", L"CustomCredential");
+    pqcws->SetStatusMessage(L"Connect your YubiKey to sign in.");
+
+    const ULONGLONG deadline = GetTickCount64() + 2 * 60 * 1000;
+    while (GetTickCount64() < deadline)
+    {
+        if (pqcws->QueryContinue() != S_OK)
+        {
+            ApplicationLogger::GetInstance().LogInfo(L"Waiting for the YubiKey was cancelled", L"CustomCredential");
+            return false;
+        }
+        Sleep(250);
+        if (IsYubiKeyConnected())
+        {
+            pqcws->SetStatusMessage(L"Reading your YubiKey...");
+            return true;
+        }
+    }
+
+    ApplicationLogger::GetInstance().LogInfo(L"No YubiKey was connected within two minutes", L"CustomCredential");
+    return false;
+}
+
+// The YubiKey could not be used for this sign-in. Shows the code step, where
+// the user connects the key and submits again, or types a code of another
+// second factor (GetSerialization checks a typed code with ValidateOtpCode).
+// pszStatus is shown as a message first; without it, the text on the tile
+// says what to do. The sign-in is not finished: the result is never S_OK.
+HRESULT CustomCredential::AskForCodeInstead(PCWSTR pszStatus,
+                                            CREDENTIAL_PROVIDER_STATUS_ICON icon,
+                                            CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+                                            PWSTR* ppwszOptionalStatusText,
+                                            CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
+{
+    *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+
+    HRESULT hr = SwitchToSmartOtpStep();
+    if (SUCCEEDED(hr) && pszStatus)
+    {
+        hr = SHStrDupW(pszStatus, ppwszOptionalStatusText);
+        *pcpsiOptionalStatusIcon = icon;
+    }
+    return SUCCEEDED(hr) ? S_FALSE : hr;
+}
+
+// Signs in with a code that the client reads from the user's YubiKey.
+//
+// S_OK only when the server accepted the code. In every other case the
+// sign-in is not finished (see AskForCodeInstead): GetSerialization must
+// return without a credential, or the user would be signed in without a
+// second factor.
 HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
                                                      PWSTR* ppwszOptionalStatusText,
                                                      CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
 {
     OutputDebugStringW(L"[2FA-DEBUG] PerformSeamlessYubiKeyAuth called\n");
 
-    // The account signing in
+    const std::wstring who = _pszQualifiedUserName ? _pszQualifiedUserName : L"";
     const AccountIdentity& account = Account();
+    const bool touch = _smartLoginFlow.touch_policy == L"ALWAYS";
+
+    // The code step offers the key again, with its wait (see Connect)
+    _fYubiKeyWaitCancelled = false;
 
     std::wstring otpCode;
-
-    // If touch_policy is ALWAYS, the Connect() method already generated the code
-    // Otherwise, generate it directly here
-    if (_smartLoginFlow.touch_policy == L"ALWAYS")
+    if (touch)
     {
-        OutputDebugStringW(L"[2FA-DEBUG] Touch policy is ALWAYS, using code from Connect() method\n");
-
-        // Get the OTP code that was generated in Connect()
+        // Connect() asked for the touch and read the code. A code is used once.
         EnterCriticalSection(&_csThreadData);
-        otpCode = _threadOtpCode;
-        bool success = _threadSuccess;
-        LeaveCriticalSection(&_csThreadData);
-
-        if (!success || otpCode.empty())
+        if (_threadSuccess)
         {
-            OutputDebugStringW(L"[2FA-DEBUG] No OTP code available from Connect() - this shouldn't happen\n");
-            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-            SHStrDupW(L"YubiKey authentication failed.", ppwszOptionalStatusText);
-            *pcpsiOptionalStatusIcon = CPSI_ERROR;
-            return S_FALSE;
+            otpCode = _threadOtpCode;
         }
-
-        OutputDebugStringW((L"[2FA-DEBUG] Using OTP code from Connect(): " + otpCode + L"\n").c_str());
+        _threadComplete = false;
+        _threadSuccess = false;
+        _threadOtpCode.clear();
+        LeaveCriticalSection(&_csThreadData);
     }
     else
     {
-        OutputDebugStringW(L"[2FA-DEBUG] Touch policy is NEVER, generating code directly\n");
+        // No touch needed: read the code here. The YubiKey OATH credential is
+        // named username@domain (see AccountIdentity.h).
+        const std::string credentialName = WideStringToString(account.OathCredentialName());
 
-        // The YubiKey OATH credential is named username@domain (see AccountIdentity.h)
-        const std::wstring oathName = account.OathCredentialName();
-        int len = WideCharToMultiByte(CP_UTF8, 0, oathName.c_str(), -1, NULL, 0, NULL, NULL);
-        std::string credentialName(len, 0);
-        WideCharToMultiByte(CP_UTF8, 0, oathName.c_str(), -1, &credentialName[0], len, NULL, NULL);
-        if (!credentialName.empty() && credentialName.back() == '\0') {
-            credentialName.pop_back();
-        }
-
-        // Initialize YubiKey and generate code directly (no touch required)
         YubiKeyOATH::YubiKeyInterface yubikey;
         std::string otpCodeNarrow;
-
         if (yubikey.Initialize() && yubikey.IsYubiKeyPresent() && yubikey.Connect())
         {
             otpCodeNarrow = yubikey.CalculateTOTP(credentialName);
@@ -981,77 +1045,62 @@ HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SER
                 otpCodeNarrow = yubikey.CalculateHOTP(credentialName);
             }
         }
-
-        if (otpCodeNarrow.empty())
-        {
-            OutputDebugStringW(L"[2FA-DEBUG] Failed to generate YubiKey code\n");
-            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-            SHStrDupW(L"Failed to read YubiKey.", ppwszOptionalStatusText);
-            *pcpsiOptionalStatusIcon = CPSI_ERROR;
-            return S_FALSE;
-        }
-
-        // Convert to wide string
-        len = MultiByteToWideChar(CP_UTF8, 0, otpCodeNarrow.c_str(), -1, NULL, 0);
-        otpCode.resize(len);
-        MultiByteToWideChar(CP_UTF8, 0, otpCodeNarrow.c_str(), -1, &otpCode[0], len);
-        if (otpCode.back() == L'\0') otpCode.pop_back();
-
-        OutputDebugStringW((L"[2FA-DEBUG] Generated OTP code directly: " + otpCode + L"\n").c_str());
+        otpCode.assign(otpCodeNarrow.begin(), otpCodeNarrow.end()); // digits
     }
 
-    // Create seamless auth request with generated code
+    if (otpCode.empty())
+    {
+        if (!IsYubiKeyConnected())
+        {
+            // The user cancelled waiting for the key, or pulled it out
+            CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, false, L"YubiKey not connected");
+            return AskForCodeInstead(nullptr, CPSI_NONE, pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+        }
+
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, false, L"The YubiKey gave no code");
+        ApplicationLogger::GetInstance().LogWarning(L"The YubiKey gave no code for " + account.OathCredentialName(), L"CustomCredential");
+        return AskForCodeInstead(
+            touch ? L"The YubiKey gave no code. Touch it when it blinks. If this is not the key registered for your account, "
+                    L"use that one or enter a code from another second factor."
+                  : L"The YubiKey gave no code. If this is not the key registered for your account, "
+                    L"use that one or enter a code from another second factor.",
+            CPSI_WARNING, pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+    }
+
     SeamlessAuthRequest request;
     request.account = account;
     request.otp_code = otpCode;
 
-    // Call the seamless authentication API
-    NetworkService& networkService = NetworkService::GetInstance();
     AuthResponse response;
-
-    bool success = networkService.SeamlessYubiKeyAuth(request, response);
-
-    if (success && response.success)
+    if (NetworkService::GetInstance().SeamlessYubiKeyAuth(request, response) && response.success)
     {
-        OutputDebugStringW(L"[2FA-DEBUG] Seamless YubiKey authentication successful - proceeding with login\n");
-        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Seamless YubiKey authentication successful");
+        OutputDebugStringW(L"[2FA-DEBUG] Seamless YubiKey authentication successful\n");
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, true, L"Seamless YubiKey authentication successful");
         RecordSecondFactor();
-
-        // Clear the stored OTP code after successful use
-        EnterCriticalSection(&_csThreadData);
-        _threadComplete = false;
-        _threadSuccess = false;
-        _threadOtpCode.clear();
-        LeaveCriticalSection(&_csThreadData);
-
-        // Authentication successful - allow flow to continue to credential serialization
-        OutputDebugStringW(L"[2FA-DEBUG] Seamless authentication complete - returning to main flow for credential serialization\n");
         return S_OK;
+    }
+
+    // The server refused the code or did not answer: no sign-in without a second factor
+    const std::wstring reason = !response.reached_server ? L"the server cannot be reached"
+        : response.error.empty() ? response.message : response.error + L": " + response.message;
+    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, false, L"Seamless YubiKey authentication failed - " + reason);
+    ApplicationLogger::GetInstance().LogWarning(L"The YubiKey's code was not accepted: " + reason, L"CustomCredential");
+
+    std::wstring status;
+    if (!response.reached_server)
+    {
+        status = L"The DoubleCheck server cannot be reached. Enter a code from your second factor.";
+    }
+    else if (response.error == L"INVALID_CODE" || response.message.empty())
+    {
+        status = L"The code from your YubiKey was not accepted. If this is not the key registered for your account, "
+                 L"use that one or enter a code from another second factor.";
     }
     else
     {
-        OutputDebugStringW(L"[2FA-DEBUG] Seamless YubiKey authentication failed - falling back to manual OTP\n");
-        std::wstring errorMsg = L"YubiKey authentication failed. Please enter your verification code manually.";
-
-        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", false, L"Seamless YubiKey authentication failed");
-
-        // Clear the stored OTP code after failed use
-        EnterCriticalSection(&_csThreadData);
-        _threadComplete = false;
-        _threadSuccess = false;
-        _threadOtpCode.clear();
-        LeaveCriticalSection(&_csThreadData);
-
-        // Fall back to showing OTP field
-        HRESULT hr = SwitchToSmartOtpStep();
-        if (SUCCEEDED(hr))
-        {
-            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-            hr = SHStrDupW(errorMsg.c_str(), ppwszOptionalStatusText);
-            *pcpsiOptionalStatusIcon = CPSI_WARNING;
-        }
-        return hr;
+        status = response.message;
     }
+    return AskForCodeInstead(status.c_str(), CPSI_ERROR, pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
 }
 
 // Initializes one credential with the field information passed in.
@@ -1594,7 +1643,8 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                             OutputDebugStringW(L"[2FA-DEBUG] Seamless auth enabled - performing automatic YubiKey authentication\n");
                             hr = PerformSeamlessYubiKeyAuth(pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
                             if (hr != S_OK) {
-                                return hr;  // Return on any non-success result
+                                // Not finished: the tile asks for the key or a code
+                                return SUCCEEDED(hr) ? S_OK : hr;
                             }
                             // On success, continue to credential serialization below
                             OutputDebugStringW(L"[2FA-DEBUG] Seamless auth succeeded - continuing to credential serialization\n");
@@ -1636,11 +1686,12 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
             // Password already validated - check if we should attempt seamless auth again
             OutputDebugStringW(L"[2FA-DEBUG] Step 3: Password already validated, checking for seamless auth\n");
             
-            // Re-check user status for seamless auth possibility
+            // Re-check user status for seamless auth possibility. A code typed in
+            // the code step is of another second factor and is checked below.
             ConfigService& config = ConfigService::GetInstance();
             NetworkService& networkService = NetworkService::GetInstance();
             
-            if (networkService.Initialize()) {
+            if (!HasTypedCode() && networkService.Initialize()) {
                 // The account signing in
                 const AccountIdentity& account = Account();
                 
@@ -1655,7 +1706,8 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                         OutputDebugStringW(L"[2FA-DEBUG] Seamless auth enabled on repeat attempt - performing automatic YubiKey authentication\n");
                         hr = PerformSeamlessYubiKeyAuth(pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
                         if (hr != S_OK) {
-                            return hr;  // Return on failure, continue on success
+                            // Not finished: the tile asks for the key or a code
+                            return SUCCEEDED(hr) ? S_OK : hr;
                         }
                         // On success, continue to credential serialization below
                         OutputDebugStringW(L"[2FA-DEBUG] Repeat seamless auth succeeded - continuing to credential serialization\n");
@@ -2318,6 +2370,12 @@ HRESULT CustomCredential::ConvertBase64ToBitmap(const std::string& base64Data, H
 // password (CheckPassword). Without the right password it does nothing else,
 // and GetSerialization() reports the refusal.
 //
+// A user whose second factor is a YubiKey that the client reads (seamless
+// sign-in) needs the key now. If it is not connected, Connect() asks for it
+// and waits (WaitForYubiKey), like Windows waits for a smart card. Cancelling
+// leads to the code step, where the user can type a code of another second
+// factor instead.
+//
 // Flow for YubiKey with touch_policy="ALWAYS":
 //   1. SetSelected() pre-fetches user status (including touch_policy) into _smartLoginFlow
 //   2. Connect() is called, checks the password and then _smartLoginFlow.touch_policy
@@ -2368,7 +2426,28 @@ HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
         return S_OK;
     }
 
-    // Only handle YubiKey authentication if touch is required
+    // Only a sign-in with a YubiKey that the client reads itself needs anything here
+    if (!_smartLoginFlow.success || !_smartLoginFlow.seamless_auth || !_smartLoginFlow.requires_2fa || _smartLoginFlow.is_locked)
+    {
+        return S_OK;
+    }
+
+    // Code step with a code typed in: the user signs in with another second factor
+    if (HasTypedCode())
+    {
+        return S_OK;
+    }
+
+    // The key is not connected: ask for it and wait. When the user cancels,
+    // GetSerialization shows the code step; a submit that follows a cancel does
+    // not wait again, so that the code step is reached in any case.
+    if (!IsYubiKeyConnected() && (_fYubiKeyWaitCancelled || !WaitForYubiKey(pqcws)))
+    {
+        _fYubiKeyWaitCancelled = true;
+        return S_OK;
+    }
+
+    // Without touch, GetSerialization reads the code
     if (_smartLoginFlow.touch_policy != L"ALWAYS")
     {
         OutputDebugStringW(L"[2FA-DEBUG] Touch policy not ALWAYS, skipping Connect handling\n");
@@ -2485,9 +2564,9 @@ HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
 
     if (!success || otpCode.empty())
     {
+        // GetSerialization says why and shows the code step (PerformSeamlessYubiKeyAuth)
         OutputDebugStringW(L"[2FA-DEBUG] YubiKey thread failed to generate code\n");
-        pqcws->SetStatusMessage(L"Failed to read YubiKey.");
-        return E_FAIL;
+        return S_OK;
     }
 
     OutputDebugStringW((L"[2FA-DEBUG] YubiKey code generated successfully: " + otpCode + L"\n").c_str());

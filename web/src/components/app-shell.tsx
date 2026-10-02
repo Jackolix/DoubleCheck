@@ -21,6 +21,7 @@ import { useState, type ComponentType } from "react"
 import { NavLink, Outlet, useNavigate } from "react-router"
 
 import { api, call } from "@/api/client"
+import { ClockWarning } from "@/components/clock-warning"
 import { Logo } from "@/components/double-check"
 import { Button } from "@/components/ui/button"
 import {
@@ -192,6 +193,7 @@ export function AppShell({ platform }: { platform?: boolean }) {
         <span className="font-semibold">DoubleCheck</span>
       </div>
       <main className="min-w-0">
+        <ClockWarning className="border-b border-locked/30 px-6" />
         <Outlet />
       </main>
     </div>

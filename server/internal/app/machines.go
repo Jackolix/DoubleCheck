@@ -304,3 +304,24 @@ func (a *App) AuthenticateMachine(ctx context.Context, credential string) (*Mach
 	}
 	return &MachineSession{Machine: m, Tenant: t}, nil
 }
+
+// clockSkewJitter is how much a machine's reported clock may move without
+// being stored again (network delay, whole seconds).
+const clockSkewJitter = 2
+
+// ReportMachineClock records how far the machine's clock (Unix seconds, as
+// the client sent it with a request) is from the server's. The server checks
+// codes against its own clock and the client asks a YubiKey for codes at the
+// server's time, so a machine that is off still signs in online; codes
+// checked on the machine itself (offline sign-in) depend on its clock.
+func (a *App) ReportMachineClock(ctx context.Context, ms *MachineSession, clientUnix int64) {
+	skew := clientUnix - a.now().Unix()
+	if cur := ms.Machine.ClockSkewSeconds; cur != nil && *cur-skew <= clockSkewJitter && skew-*cur <= clockSkewJitter {
+		return
+	}
+	if err := a.Store.SetMachineClockSkew(ctx, ms.Machine.TenantID, ms.Machine.ID, skew); err != nil {
+		a.Log.Warn("store machine clock skew", "machine", ms.Machine.Hostname, "err", err)
+		return
+	}
+	ms.Machine.ClockSkewSeconds = &skew
+}

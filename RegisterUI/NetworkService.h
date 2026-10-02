@@ -159,6 +159,7 @@ private:
     std::string EscapeJsonString(const std::string& str);
     std::string AccountJson(const AccountRef& account);
     void LogNetworkRequest(const std::string& method, const std::string& path, const std::string& status);
+    void LearnServerTime(HINTERNET hRequest);
 
     // Member variables
     HINTERNET hSession_ = nullptr;
@@ -169,4 +170,5 @@ private:
     DWORD timeoutMs_;
     bool initialized_ = false;
     bool useHttps_;
+    long long loggedClockOffset_ = 0; // the clock difference that was last written to the log
 };

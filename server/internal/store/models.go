@@ -222,6 +222,7 @@ type Machine struct {
 	RegisteredVia     string     `db:"registered_via"`
 	EnrollmentTokenID *string    `db:"enrollment_token_id"`
 	TPMAvailable      bool       `db:"tpm_available"`
+	ClockSkewSeconds  *int64     `db:"clock_skew_seconds"` // machine clock minus server clock; nil until the client reports its time
 	LastSeenAt        *time.Time `db:"last_seen_at"`
 	CreatedAt         time.Time  `db:"created_at"`
 	UpdatedAt         time.Time  `db:"updated_at"`

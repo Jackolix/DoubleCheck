@@ -4,6 +4,7 @@ import { useState, type FormEvent, type ReactNode } from "react"
 import { Navigate, useNavigate, useSearchParams } from "react-router"
 
 import { api, call, errorMessage, type Me } from "@/api/client"
+import { ClockWarning } from "@/components/clock-warning"
 import { Logo } from "@/components/double-check"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -33,6 +34,7 @@ function AuthFrame({ children, aside }: { children: ReactNode; aside: ReactNode 
             <Logo className="text-primary" />
             <span className="text-base font-semibold">DoubleCheck</span>
           </div>
+          <ClockWarning className="mb-6 rounded-md px-3" />
           {children}
         </div>
       </div>

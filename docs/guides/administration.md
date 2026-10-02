@@ -145,6 +145,13 @@ sign in on the DoubleCheck tile too; if that tile itself does not work, see
 **Machines** lists every registered Windows client with its last contact, IP
 address, client version and whether it reported a TPM.
 
+A machine whose clock is more than 30 seconds from the server's is marked
+(*Clock 2 minutes behind*). Signing in online works regardless, because codes
+are checked against the server's clock; offline sign-in needs the machine's
+clock to be right. If the console itself warns that the server's clock differs
+from your computer's, check the server first: a server with a wrong clock
+rejects the codes of every authenticator app.
+
 - **Block machine:** the server rejects the machine's requests; users there
   cannot pass the second factor online. Use it for lost or stolen devices.
 - **Remove:** deletes the machine, its credential and its local accounts with

@@ -72,6 +72,11 @@ func (q *Q) TouchMachine(ctx context.Context, tenantID, id string, now time.Time
 	return err
 }
 
+func (q *Q) SetMachineClockSkew(ctx context.Context, tenantID, id string, seconds int64) error {
+	_, err := q.exec(ctx, `UPDATE machines SET clock_skew_seconds = ? WHERE tenant_id = ? AND id = ?`, seconds, tenantID, id)
+	return err
+}
+
 func (q *Q) DeleteMachine(ctx context.Context, tenantID, id string) error {
 	return q.execOne(ctx, `DELETE FROM machines WHERE tenant_id = ? AND id = ?`, tenantID, id)
 }

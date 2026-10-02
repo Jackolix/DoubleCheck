@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,14 @@ const (
 	csrfHeader   = "X-Requested-With"
 	csrfValue    = "doublecheck"
 	maxBodyBytes = 1 << 20
+
+	// Clocks, in Unix seconds. Every API response carries the server's time:
+	// the server checks codes against it, so the Windows client asks a YubiKey
+	// for codes at that time instead of the PC's, and the console compares it
+	// with the browser's. The Windows client sends the PC's time with every
+	// request, so that the console can show machines whose clock is off.
+	serverTimeHeader = "X-Server-Time"
+	clientTimeHeader = "X-Client-Time"
 )
 
 // Handler implements api.StrictServerInterface.
@@ -217,6 +226,9 @@ func (h *Handler) requestInfo(next http.Handler) http.Handler {
 				ri.Host = fh
 			}
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set(serverTimeHeader, strconv.FormatInt(h.app.Now().Unix(), 10))
+		}
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: 200}
 		ri.Writer = sw
@@ -339,6 +351,9 @@ func (h *Handler) authenticate(f api.StrictHandlerFunc, operationID string) api.
 				}
 				if err := h.limits.allowMachine(operationID, ms.Machine.ID); err != nil {
 					return nil, err
+				}
+				if t, err := strconv.ParseInt(r.Header.Get(clientTimeHeader), 10, 64); err == nil {
+					h.app.ReportMachineClock(ctx, ms, t)
 				}
 				return f(context.WithValue(ctx, machineKey, ms), w, r, request)
 			case "adminSession", "platformSession":

@@ -12,11 +12,18 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
-import { dateTime, relative } from "@/lib/format"
+import { clockTolerance, dateTime, duration, relative } from "@/lib/format"
 import { useRole } from "@/lib/session"
 
 function seenRecently(m: Machine) {
   return m.last_seen_at && Date.now() - new Date(m.last_seen_at).getTime() < 24 * 3600_000
+}
+
+/** How far the machine's clock is from the server's, when that is worth a warning. */
+function clockOff(m: Machine): string | null {
+  const s = m.clock_skew_seconds
+  if (s == null || Math.abs(s) <= clockTolerance) return null
+  return `${duration(s)} ${s > 0 ? "ahead" : "behind"}`
 }
 
 function MachineState({ m }: { m: Machine }) {
@@ -92,7 +99,10 @@ export function MachinesPage() {
                   <TableRow key={m.id} className="cursor-pointer" onClick={() => navigate(`/machines/${m.id}`)}>
                     <TableCell className="font-medium">{m.hostname}</TableCell>
                     <TableCell>
-                      <MachineState m={m} />
+                      <span className="flex flex-wrap gap-1">
+                        <MachineState m={m} />
+                        {clockOff(m) && <Tag tone="locked">Clock {clockOff(m)}</Tag>}
+                      </span>
                     </TableCell>
                     <TableCell className="text-muted-foreground">{relative(m.last_seen_at)}</TableCell>
                     <TableCell className="font-mono text-xs">{m.ip_address}</TableCell>
@@ -198,6 +208,12 @@ export function MachineDetailPage() {
           This machine is blocked: the server rejects its requests, so users there cannot pass the second factor online.
         </p>
       )}
+      {clockOff(m) && (
+        <p className="mb-6 rounded-lg border border-locked/30 bg-locked-soft px-4 py-3">
+          This machine's clock is {clockOff(m)} the server's. Signing in online still works. Offline sign-in does not: the
+          machine then checks codes against its own clock. Correct the time on the machine.
+        </p>
+      )}
       <Section title="Details">
         <Facts
           items={[
@@ -207,6 +223,14 @@ export function MachineDetailPage() {
             ["IP address", <span className="font-mono">{m.ip_address || "unknown"}</span>],
             ["TPM", m.tpm_available ? "Available: offline secrets are sealed with the TPM" : "Not reported"],
             ["Registered", `${dateTime(m.created_at)} with ${m.registered_via === "automatic" ? "automatic registration" : `token "${m.registered_via}"`}`],
+            [
+              "Clock",
+              m.clock_skew_seconds == null
+                ? "Not reported"
+                : clockOff(m)
+                  ? `${clockOff(m)} the server's`
+                  : "In step with the server's",
+            ],
             ["Last seen", relative(m.last_seen_at)],
           ]}
         />

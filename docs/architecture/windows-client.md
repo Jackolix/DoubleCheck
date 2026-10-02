@@ -37,7 +37,12 @@ Sign-in steps, on each submit (`Connect`, then `GetSerialization`):
    account), or an unlock that the policy lets through (see
    [Unlocking](#unlocking)) → step 9.
 5. No factor yet → let the sign-in continue; RegisterUI enrolls before the desktop.
-6. YubiKey OATH primary → read the code from the key and verify without showing a field.
+6. YubiKey OATH primary → read the code from the key and verify without
+   showing a field. If the key is not connected, `Connect` asks for it and
+   waits (up to two minutes, with *Cancel*). Cancelling, a key that gives no
+   code, or a code that the server refuses lead to the code field, where the
+   user connects the key and submits again, or types a code of another second
+   factor. The sign-in never continues without an accepted code.
 7. Otherwise show the code field (for a LAPS-managed account in *technician's
    code* mode also the field for the technician's user name); verify with
    `POST /client/auth/verify`.
@@ -49,6 +54,19 @@ Sign-in steps, on each submit (`Connect`, then `GetSerialization`):
 The user status is also fetched when a tile is selected, because `Connect`
 needs the YubiKey touch policy. Nothing of it is shown or acted on before
 step 1 has passed.
+
+### Clocks
+
+A YubiKey has no clock: the client gives it the time for a time-based code,
+and the server checks the code against its own clock. So the client uses the
+server's time, which every API answer carries (`X-Server-Time`, see
+`ServerClock.h`), in the credential provider and in RegisterUI. A PC whose
+clock is off still enrolls a key and signs in with it.
+
+The client sends its own time with every request (`X-Client-Time`). The
+console shows machines that are more than 30 seconds off, and the client logs
+a warning. Codes that the machine checks itself while the server cannot be
+reached (offline sign-in) use the PC's clock, so there the clock matters.
 
 ### Password check
 
@@ -123,8 +141,10 @@ password alone. The same goes for every other credential provider.
 
 **`Filter`** runs for every sign-in screen. For `CPUS_LOGON` and
 `CPUS_UNLOCK_WORKSTATION` it hides every provider except DoubleCheck and those
-in `AllowedProviders` (default: smart card and FIDO2 providers). It changes
-nothing when:
+in `AllowedProviders` (default: the FIDO2 provider; the smart card providers
+are left out because a YubiKey is a smart card reader too, and Windows would
+switch to its smart card tile when the key is connected). It changes nothing
+when:
 
 | Condition | Why |
 |---|---|
@@ -241,7 +261,7 @@ The MSI restores the standard `Userinit` value on uninstall.
 | `MachineClientSecret` | Client | Machine credential `dcm_...` |
 | `TwoFAEnabled`, `TwoFARequireForRdp` | MSI | Local switches; the filter follows them too |
 | `HideOtherProviders` | MSI (`HIDE_OTHER_PROVIDERS`) | 1: the filter hides the other sign-in options; 0: exemption |
-| `AllowedProviders` | Administrator (REG_MULTI_SZ) | Provider CLSIDs that stay available; replaces the default list (smart card and FIDO2) |
+| `AllowedProviders` | Administrator (REG_MULTI_SZ) | Provider CLSIDs that stay available; replaces the default list (FIDO2) |
 | `SafeModeBreakGlass` | MSI (`SAFE_MODE_BREAK_GLASS`) | 1: the filter does nothing in Safe Mode |
 | `LoggingLevel`, `LoggingLocalFile`, `LoggingSendToServer` | MSI | Logging |
 
@@ -281,8 +301,9 @@ For a development machine, `register.reg` registers provider and filter
 
 Check with the filter on:
 
-- Sign-in and unlock show only DoubleCheck (and smart card/FIDO2, if
-  present); *Sign-in options* has no key icon.
+- Sign-in and unlock show only DoubleCheck (and FIDO2, if present);
+  *Sign-in options* has no key icon, and connecting a YubiKey does not switch
+  to a smart card tile.
 - *Other user* accepts `DOMAIN\user`, `user@domain` and `.\user`.
 - RDP with Network Level Authentication asks only for the code; with
   `TwoFARequireForRdp` = 0 it signs in as before.

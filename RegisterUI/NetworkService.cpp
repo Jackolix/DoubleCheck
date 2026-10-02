@@ -1,6 +1,7 @@
 #include "NetworkService.h"
 #include "ConfigService.h"
 #include "FileLogger.h"
+#include "../windows-credential-provider/ServerClock.h"
 #include <iostream>
 #include <sstream>
 #include <vector>
@@ -239,6 +240,9 @@ bool NetworkService::SendHttpRequest(const std::string& path, const std::string&
         }
     }
 
+    // The PC's clock, so that the console can show machines whose clock is off
+    headers += L"X-Client-Time: " + std::to_wstring(static_cast<long long>(time(nullptr))) + L"\r\n";
+
     // Set timeout
     WinHttpSetTimeouts(hRequest, timeoutMs_, timeoutMs_, timeoutMs_, timeoutMs_);
 
@@ -259,6 +263,7 @@ bool NetworkService::SendHttpRequest(const std::string& path, const std::string&
         WinHttpCloseHandle(hRequest);
         return false;
     }
+    LearnServerTime(hRequest);
 
     // Read response data
     DWORD dwSize = 0;
@@ -282,6 +287,31 @@ bool NetworkService::SendHttpRequest(const std::string& path, const std::string&
     FileLogger::GetInstance().LogInfo("Response received: " + std::to_string(response.size()) + " bytes", "NetworkService");
     WinHttpCloseHandle(hRequest);
     return true;
+}
+
+// Reads the server's clock from an answer (X-Server-Time, see ServerClock.h)
+// and logs when the PC's clock is off.
+void NetworkService::LearnServerTime(HINTERNET hRequest) {
+    WCHAR szServerTime[32] = {};
+    DWORD cbServerTime = sizeof(szServerTime);
+    if (!WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_CUSTOM, L"X-Server-Time", szServerTime, &cbServerTime, WINHTTP_NO_HEADER_INDEX)) {
+        return; // a server before X-Server-Time: the key gets the PC's time
+    }
+    const long long serverTime = _wtoi64(szServerTime);
+    if (serverTime <= 0) {
+        return;
+    }
+    ServerClock::Learn(serverTime);
+
+    // Once per difference, not with every request
+    const long long offset = ServerClock::OffsetSeconds();
+    const bool off = offset > ServerClock::ToleranceSeconds || offset < -ServerClock::ToleranceSeconds;
+    if (off && (offset > loggedClockOffset_ + 5 || offset < loggedClockOffset_ - 5)) {
+        loggedClockOffset_ = offset;
+        FileLogger::GetInstance().LogWarning("This PC's clock is " + std::to_string(offset > 0 ? offset : -offset) +
+            (offset > 0 ? " seconds behind" : " seconds ahead of") + " the server's. YubiKey codes use the server's time; "
+            "offline sign-in needs the PC's clock to be right.", "NetworkService");
+    }
 }
 
 // The account fields of every request about a user (see ClientUserRef in api/openapi.yaml).

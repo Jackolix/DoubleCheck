@@ -9,7 +9,7 @@
 //   TwoFARequireForRdp  0: show everything in Remote Desktop sessions
 //   HideOtherProviders  0: show everything (exemption for this machine)
 //   AllowedProviders    REG_MULTI_SZ of CLSIDs that stay available; replaces
-//                       the default list (smart cards and FIDO2 security keys)
+//                       the default list (FIDO2 security keys)
 //   SafeModeBreakGlass  1 (default): show everything in Safe Mode
 
 #include "CustomFilter.h"
@@ -26,15 +26,21 @@ namespace
     const wchar_t c_szSettingsKey[] = L"SOFTWARE\\DoubleCheck\\2FA";
     const wchar_t c_szComponent[] = L"CustomFilter";
 
-    // Used when AllowedProviders is not set. A smart card or FIDO2 security
-    // key is a second factor of its own (the card or key plus its PIN) and
-    // never signs in with the Windows password.
+    // Used when AllowedProviders is not set. A FIDO2 security key is a second
+    // factor of its own (the key plus its PIN) and never signs in with the
+    // Windows password.
+    //
+    // The smart card providers are not in the list, although a smart card is
+    // a second factor of its own too: a YubiKey is also a smart card reader,
+    // so Windows switches to its smart card tile and tries to read
+    // certificates from the key as soon as a user connects it for DoubleCheck.
+    // Machines that sign in with smart cards name them in AllowedProviders:
+    //   {8FD7E19C-3BF7-489B-A72C-846AB3678C96}  Smartcard Credential Provider
+    //   {1b283861-754f-4022-ad47-a5eaaa618894}  Smartcard Reader Selection Provider
+    //   {1ee7337f-85ac-45e2-a23c-37c753209769}  Smartcard WinRT Provider
+    //   {94596c7e-3744-41ce-893e-bbf09122f76a}  Smartcard Pin Provider
     const PCWSTR c_rgszDefaultAllowedProviders[] =
     {
-        L"{8FD7E19C-3BF7-489B-A72C-846AB3678C96}", // Smartcard Credential Provider
-        L"{1b283861-754f-4022-ad47-a5eaaa618894}", // Smartcard Reader Selection Provider
-        L"{1ee7337f-85ac-45e2-a23c-37c753209769}", // Smartcard WinRT Provider
-        L"{94596c7e-3744-41ce-893e-bbf09122f76a}", // Smartcard Pin Provider
         L"{F8A1793B-7873-4046-B2A7-1F318747F427}", // FIDO Credential Provider
     };
 

@@ -155,9 +155,16 @@ private:
     HRESULT SwitchToOtpStep();
     HRESULT SwitchToSmartOtpStep();
     void ResetToPasswordStep(bool fForgetRemotePassword);
-    HRESULT PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr, 
-                                       PWSTR* ppwszOptionalStatusText, 
+    HRESULT PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+                                       PWSTR* ppwszOptionalStatusText,
                                        CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
+    HRESULT AskForCodeInstead(PCWSTR pszStatus,
+                              CREDENTIAL_PROVIDER_STATUS_ICON icon,
+                              CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+                              PWSTR* ppwszOptionalStatusText,
+                              CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
+    bool WaitForYubiKey(IQueryContinueWithStatus* pqcws);
+    bool HasTypedCode() const;
 
     // Post-login helper
     void SetPostLogin2FARequired();
@@ -242,6 +249,9 @@ private:
     std::wstring                            _threadOtpCode;
     bool                                    _threadComplete;
     bool                                    _threadSuccess;
+
+    // The user cancelled waiting for the YubiKey (see Connect)
+    bool                                    _fYubiKeyWaitCancelled;
 
     // Parent window handle for dialogs
     HWND                                    _hwndParent;

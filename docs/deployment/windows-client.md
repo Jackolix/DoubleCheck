@@ -23,7 +23,7 @@ msiexec /i DoubleCheck.msi /qn SERVER_ENDPOINT="https://2fa.example.com/api/v1" 
 | `ENROLLMENT_TOKEN` | none | Token from **Enrollment tokens** in the console. The machine registers with it at the next sign-in screen, then deletes it. Not written to MSI logs. |
 | `TWOFA_ENABLED` | `1` | `0` turns DoubleCheck off on this machine (plain Windows sign-in) |
 | `REQUIRE_FOR_RDP` | `1` | Ask for the second factor on RDP sign-ins. `0` also leaves the Windows password tile available in RDP sessions |
-| `HIDE_OTHER_PROVIDERS` | `1` | Hide the sign-in options that would skip the second factor. `0` is an exemption that leaves them available (the Windows password tile then bypasses DoubleCheck) |
+| `HIDE_OTHER_PROVIDERS` | `1` | Hide the other sign-in options (see [Sign-in options](#sign-in-options)). `0` is an exemption that leaves them available (the Windows password tile then bypasses DoubleCheck) |
 | `SAFE_MODE_BREAK_GLASS` | `1` | Show all sign-in options in Safe Mode as a break-glass path. `0` protects Safe Mode too |
 | `LOGGING_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `SEND_LOGS_TO_SERVER` | `0` | Upload client logs to the server log |
@@ -34,12 +34,19 @@ without reinstalling.
 
 ## Sign-in options
 
-With the defaults, the sign-in and unlock screens offer DoubleCheck plus smart
-cards and FIDO2 security keys, if the machine uses them. The Windows password,
-Windows Hello PIN/face/fingerprint, picture password, web sign-in and
-third-party sign-in options are hidden. Each of them would sign in without
-DoubleCheck. See [Security model](../architecture/security.md#sign-in-options)
-for why Windows Hello is not accepted as a second factor by default.
+With the defaults, the sign-in and unlock screens offer DoubleCheck plus FIDO2
+security keys, if the machine uses them. The Windows password, Windows Hello
+PIN/face/fingerprint, picture password, web sign-in, smart cards and
+third-party sign-in options are hidden. See
+[Security model](../architecture/security.md#sign-in-options) for why Windows
+Hello is not accepted as a second factor by default.
+
+Smart cards are hidden for another reason than the rest: a YubiKey is also a
+smart card reader. With the smart card option available, Windows switches to
+it and tries to read certificates from the key as soon as a user connects the
+key for DoubleCheck. If your machines sign in with smart cards, allow them
+again (below); users with a YubiKey for DoubleCheck then have to switch back
+to the DoubleCheck option after connecting the key.
 
 - **Other user:** where Windows shows an *Other user* tile (domain-joined
   machines, *Don't display last signed-in*), DoubleCheck shows its own with a
@@ -52,8 +59,13 @@ for why Windows Hello is not accepted as a second factor by default.
 
 To keep other providers available, set `AllowedProviders` (REG_MULTI_SZ) under
 `HKLM\SOFTWARE\DoubleCheck\2FA` to their CLSIDs. The list replaces the
-default (smart card and FIDO2), so include those if you want to keep them. For
-example, with Windows Hello for Business (PIN, face, fingerprint) added:
+default (FIDO2), so include it if you want to keep it. With smart cards added:
+
+```bat
+reg add HKLM\SOFTWARE\DoubleCheck\2FA /v AllowedProviders /t REG_MULTI_SZ /f /d "{8FD7E19C-3BF7-489B-A72C-846AB3678C96}\0{1b283861-754f-4022-ad47-a5eaaa618894}\0{1ee7337f-85ac-45e2-a23c-37c753209769}\0{94596c7e-3744-41ce-893e-bbf09122f76a}\0{F8A1793B-7873-4046-B2A7-1F318747F427}"
+```
+
+With smart cards and Windows Hello for Business (PIN, face, fingerprint) added:
 
 ```bat
 reg add HKLM\SOFTWARE\DoubleCheck\2FA /v AllowedProviders /t REG_MULTI_SZ /f /d "{8FD7E19C-3BF7-489B-A72C-846AB3678C96}\0{1b283861-754f-4022-ad47-a5eaaa618894}\0{1ee7337f-85ac-45e2-a23c-37c753209769}\0{94596c7e-3744-41ce-893e-bbf09122f76a}\0{F8A1793B-7873-4046-B2A7-1F318747F427}\0{D6886603-9D2F-4EB2-B667-1971041FA96B}\0{8AF662BF-65A0-4D0A-A540-A338A999D36F}\0{BEC09223-B018-416D-A0AC-523971B639F5}"
@@ -168,4 +180,6 @@ is not acceptable (shared or unattended machines), install with
 - Credential provider: `C:\ProgramData\DoubleCheck\logs\credprov.log`
 - Filter decisions (which sign-in options were hidden, or why none): component `CustomFilter` in `C:\ProgramData\DoubleCheck\logs\application.log`
 - RegisterUI: `C:\ProgramData\DoubleCheck\logs\registerui.log`
+- A PC whose clock is more than 30 seconds off writes a warning with the
+  difference to these logs, and the console shows it under **Machines**.
 - Debug output: `OutputDebugString` with the prefix `[2FA-DEBUG]` (view with DebugView as administrator)

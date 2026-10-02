@@ -49,3 +49,16 @@ export function methodTypeName(t: string): string {
 export function plural(n: number, one: string, many = one + "s"): string {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`
 }
+
+/** A time span in words: "45 seconds", "2 minutes", "3 hours". */
+export function duration(seconds: number): string {
+  const s = Math.abs(Math.round(seconds))
+  if (s < 90) return plural(s, "second")
+  if (s < 90 * 60) return plural(Math.round(s / 60), "minute")
+  if (s < 36 * 3600) return plural(Math.round(s / 3600), "hour")
+  return plural(Math.round(s / 86400), "day")
+}
+
+/** Clocks that differ by more than this many seconds get a warning: a code
+ * is valid for 30 seconds, and the one before and the one after are accepted. */
+export const clockTolerance = 30

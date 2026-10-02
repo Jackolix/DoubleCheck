@@ -18,6 +18,7 @@
 #include "NetworkService.h"
 #include "ApplicationLogger.h"
 #include "ConfigService.h"
+#include "ServerClock.h"
 #include <sstream>
 
 #pragma comment(lib, "gdiplus.lib")
@@ -254,8 +255,11 @@ bool NetworkService::SeamlessYubiKeyAuth(const SeamlessAuthRequest& request, Aut
     
     std::wstring path = serverPath_ + L"/client/auth/verify";
     std::wstring responseStr;
-    
-    if (SendHttpRequest(path, jsonData, responseStr)) {
+
+    lastStatusCode_ = 0;
+    const bool ok = SendHttpRequest(path, jsonData, responseStr);
+    response.reached_server = lastStatusCode_ != 0;
+    if (ok) {
         OutputDebugStringW((L"[2FA-DEBUG] Seamless auth response (" + std::to_wstring(responseStr.length()) + L" chars)\n").c_str());
         return ParseAuthResponse(responseStr, response);
     } else {
@@ -548,7 +552,10 @@ bool NetworkService::SendHttpRequest(const std::wstring& path, const std::wstrin
     } else {
         OutputDebugStringW(L"[2FA-DEBUG] No machine GUID available - skipping X-Machine-GUID header\n");
     }
-    
+
+    // The PC's clock, so that the console can show machines whose clock is off
+    headers += L"X-Client-Time: " + std::to_wstring(static_cast<long long>(time(nullptr))) + L"\r\n";
+
     // Convert JSON data to UTF-8
     int utf8Length = WideCharToMultiByte(CP_UTF8, 0, jsonData.c_str(), -1, nullptr, 0, nullptr, nullptr);
     std::unique_ptr<char[]> utf8Data(new char[utf8Length]);
@@ -566,6 +573,7 @@ bool NetworkService::SendHttpRequest(const std::wstring& path, const std::wstrin
             
             lastStatusCode_ = statusCode;
             LogNetworkRequest(L"POST", path, std::to_wstring(statusCode));
+            LearnServerTime(hRequest);
 
             // Read response data - handle large responses by reading in chunks
             std::string responseData;
@@ -1283,6 +1291,31 @@ cleanup:
     OutputDebugStringW(debugMsg.c_str());
     
     return resultIP;
+}
+
+// Reads the server's clock from an answer (X-Server-Time, see ServerClock.h)
+// and logs when the PC's clock is off.
+void NetworkService::LearnServerTime(HINTERNET hRequest) {
+    WCHAR szServerTime[32] = {};
+    DWORD cbServerTime = sizeof(szServerTime);
+    if (!WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_CUSTOM, L"X-Server-Time", szServerTime, &cbServerTime, WINHTTP_NO_HEADER_INDEX)) {
+        return; // a server before X-Server-Time: the key gets the PC's time
+    }
+    const long long serverTime = _wtoi64(szServerTime);
+    if (serverTime <= 0) {
+        return;
+    }
+    ServerClock::Learn(serverTime);
+
+    // Once per difference, not with every request
+    const long long offset = ServerClock::OffsetSeconds();
+    const bool off = offset > ServerClock::ToleranceSeconds || offset < -ServerClock::ToleranceSeconds;
+    if (off && (offset > loggedClockOffset_ + 5 || offset < loggedClockOffset_ - 5)) {
+        loggedClockOffset_ = offset;
+        ApplicationLogger::GetInstance().LogWarning(L"This PC's clock is " + std::to_wstring(offset > 0 ? offset : -offset) +
+            (offset > 0 ? L" seconds behind" : L" seconds ahead of") + L" the server's. YubiKey codes use the server's time; "
+            L"offline sign-in needs the PC's clock to be right.", L"NetworkService");
+    }
 }
 
 void NetworkService::LogNetworkRequest(const std::wstring& method, const std::wstring& path, const std::wstring& status) {

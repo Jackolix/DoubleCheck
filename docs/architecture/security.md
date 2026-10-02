@@ -76,13 +76,13 @@ copy a known TOTP seed onto another user's row.
 Every credential provider on the sign-in screen is a separate way in. Windows'
 own password provider stays available under *Sign-in options* next to a
 third-party provider and signs in with the password alone. So the client
-installs a credential provider filter that, at sign-in and unlock, leaves only
-the options that need something besides the password:
+installs a credential provider filter that, at sign-in and unlock, hides the
+options that need nothing besides the password:
 
 | Sign-in option | Second factor? | Default |
 |---|---|---|
 | DoubleCheck | Yes | Shown |
-| Smart card, including virtual smart cards and PIV keys | Yes: the card and its PIN, no password involved | Shown |
+| Smart card, including virtual smart cards and PIV keys | Yes: the card and its PIN, no password involved | Hidden, because a YubiKey is a smart card reader too: Windows would switch to this option when a user connects the key for DoubleCheck. Allow it with `AllowedProviders` where smart cards are used |
 | FIDO2 security key (Microsoft Entra accounts) | Yes: the key and its PIN or fingerprint | Shown |
 | Windows Hello PIN, face, fingerprint | Not in general: a PIN on a local account can be reset on the sign-in screen with the account password, and a convenience PIN only unlocks the stored password | Hidden |
 | Windows password, picture password, web sign-in, other third-party providers | No, or not DoubleCheck's | Hidden |

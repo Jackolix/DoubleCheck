@@ -28,6 +28,32 @@ export const api = createClient<paths>({
   headers: { "X-Requested-With": "doublecheck" },
 })
 
+/** The server's clock minus this computer's, in seconds, from the
+ * X-Server-Time header of the latest answer; null before the first one. */
+let clockOffset: number | null = null
+const clockListeners = new Set<() => void>()
+
+export const serverClock = {
+  offset: () => clockOffset,
+  subscribe(listener: () => void) {
+    clockListeners.add(listener)
+    return () => void clockListeners.delete(listener)
+  },
+}
+
+api.use({
+  onResponse({ response }) {
+    const serverTime = Number(response.headers.get("X-Server-Time"))
+    if (!serverTime) return
+    const offset = Math.round(serverTime - Date.now() / 1000)
+    // The header has whole seconds and the answer took a moment: ignore jitter.
+    if (clockOffset === null || Math.abs(offset - clockOffset) > 2) {
+      clockOffset = offset
+      clockListeners.forEach((l) => l())
+    }
+  },
+})
+
 export class ApiError extends Error {
   status: number
   code: string

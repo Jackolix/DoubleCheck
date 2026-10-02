@@ -145,6 +145,7 @@ type client struct {
 	bearer string
 	host   string
 	noCSRF bool
+	header map[string]string // extra request headers
 }
 
 func (s *testServer) browser() *client {
@@ -159,6 +160,7 @@ func (s *testServer) machine(token string) *client {
 type response struct {
 	Status int
 	Body   []byte
+	Header http.Header
 }
 
 func (r response) json(t *testing.T, v any) {
@@ -195,13 +197,16 @@ func (c *client) do(method, path string, body any) response {
 	if c.host != "" {
 		req.Host = c.host
 	}
+	for k, v := range c.header {
+		req.Header.Set(k, v)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		c.t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
-	return response{Status: resp.StatusCode, Body: b}
+	return response{Status: resp.StatusCode, Body: b, Header: resp.Header}
 }
 
 // must performs a request and fails the test unless the status matches.

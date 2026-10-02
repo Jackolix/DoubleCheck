@@ -7,8 +7,8 @@
   SERVER_ENDPOINT        DoubleCheck server API, ending in /api/v1
   ENROLLMENT_TOKEN       registers the machine on first start (created in the console under Enrollment tokens);
                          removed from the registry after registration
-  HIDE_OTHER_PROVIDERS   1 (default): at sign-in and unlock only DoubleCheck, smart cards and FIDO2 keys are
-                         offered; 0 leaves the Windows password tile under "Sign-in options" (bypasses DoubleCheck)
+  HIDE_OTHER_PROVIDERS   1 (default): at sign-in and unlock only DoubleCheck and FIDO2 keys are offered;
+                         0 leaves the Windows password tile under "Sign-in options" (bypasses DoubleCheck)
   SAFE_MODE_BREAK_GLASS  1 (default): all sign-in options in Safe Mode; 0 protects Safe Mode too
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">

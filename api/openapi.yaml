@@ -13,6 +13,12 @@ info:
       (`Authorization: Bearer dcm_...`). Business outcomes are reported with
       HTTP 200 and `success: false` plus an `error` code, because the client
       parses the body regardless of status.
+
+    **Clocks.** Every response carries `X-Server-Time`, the server's clock in
+    Unix seconds. One-time codes are checked against that clock, so the Windows
+    client asks a YubiKey for codes at the server's time, not the PC's. The
+    client sends `X-Client-Time` (the PC's clock, Unix seconds) with every
+    request; the difference is reported as `clock_skew_seconds` of the machine.
   license:
     name: GPL-3.0
 servers:
@@ -1547,6 +1553,13 @@ components:
           type: string
           description: Name of the enrollment token, or `automatic`
         tpm_available: { type: boolean }
+        clock_skew_seconds:
+          type: integer
+          format: int64
+          nullable: true
+          description: |
+            The machine's clock minus the server's at its last request, in seconds (positive: the
+            machine is ahead). Null until the client has reported its time.
         last_seen_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
 

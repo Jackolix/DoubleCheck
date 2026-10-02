@@ -23,6 +23,11 @@ A machine only falls back to offline checking when it **cannot reach the
 server at all**. If the server answers (wrong code, locked account, blocked
 machine), that answer is final.
 
+Offline, the machine checks the code against **its own clock**. A clock that
+is more than about 30 seconds off rejects the codes of an authenticator app.
+**Machines** in the console shows how far each machine's clock is from the
+server's; correct the time on machines that are marked there.
+
 ## Settings
 
 **Policies → Default → Offline sign-in** (a [policy](policies.md) for a
