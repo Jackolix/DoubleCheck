@@ -44,8 +44,7 @@ private:
     FileLogger& operator=(const FileLogger&) = delete;
 
     // Configuration loading
-    bool LoadConfigFromRegistry();
-    void CreateDefaultRegistryConfig();
+    void LoadConfigFromRegistry();
     bool ReadRegistryString(HKEY hKey, const std::string& valueName, std::string& result, const std::string& defaultValue = "");
     LogLevel StringToLogLevel(const std::string& levelStr);
     std::string LogLevelToString(LogLevel level);
@@ -60,7 +59,7 @@ private:
     bool initialized_ = false;
     LogLevel minLogLevel_ = LogLevel::Info;
     bool fileOutputEnabled_ = true;
-    std::string logFilePath_ = "C:\\ProgramData\\DoubleCheck\\logs\\registerui.log";
+    std::wstring logFilePath_; // registerui-<DOMAIN>_<user>.log, set in Initialize
 
     // Thread safety
     std::mutex logMutex_;

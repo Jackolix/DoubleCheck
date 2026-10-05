@@ -1,4 +1,8 @@
+#ifndef SECURITY_WIN32
+#define SECURITY_WIN32
+#endif
 #include "FileLogger.h"
+#include <security.h>
 #include <iostream>
 #include <sstream>
 #include <iomanip>
@@ -7,7 +11,38 @@
 #include <algorithm>
 #include <cctype>
 
+#pragma comment(lib, "secur32.lib")
+
 const std::string FileLogger::REGISTRY_KEY_PATH = "SOFTWARE\\DoubleCheck\\2FA";
+
+namespace {
+
+const wchar_t* const kLogDirectory = L"C:\\ProgramData\\DoubleCheck\\logs";
+
+std::string Utf8(const std::wstring& w) {
+    if (w.empty()) return std::string();
+    const int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(len, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), &s[0], len, nullptr, nullptr);
+    return s;
+}
+
+// The account this process runs as, as part of a file name: DOMAIN_name.
+std::wstring AccountFileNamePart() {
+    wchar_t name[512] = {};
+    ULONG len = ARRAYSIZE(name);
+    if (!GetUserNameExW(NameSamCompatible, name, &len)) {
+        DWORD size = ARRAYSIZE(name);
+        if (!GetUserNameW(name, &size)) return L"unknown";
+    }
+    std::wstring part(name);
+    for (wchar_t& c : part) {
+        if (c < 32 || wcschr(L"\\/:*?\"<>|", c)) c = L'_';
+    }
+    return part.empty() ? L"unknown" : part;
+}
+
+} // namespace
 
 FileLogger& FileLogger::GetInstance() {
     static FileLogger instance;
@@ -24,10 +59,12 @@ bool FileLogger::Initialize() {
     if (initialized_) return true;
 
     // Load configuration from registry
-    if (!LoadConfigFromRegistry()) {
-        // If registry read fails, create default configuration
-        CreateDefaultRegistryConfig();
-    }
+    LoadConfigFromRegistry();
+
+    // One file per Windows account: a log file can only be written by the
+    // account that created it (and by administrators), so a shared file would
+    // log the first user of the PC and nobody else.
+    logFilePath_ = std::wstring(kLogDirectory) + L"\\registerui-" + AccountFileNamePart() + L".log";
 
     // Ensure log directory exists
     EnsureLogDirectoryExists();
@@ -37,7 +74,9 @@ bool FileLogger::Initialize() {
     if (!logFile_.is_open()) {
         // If we can't open the file, just disable file logging
         fileOutputEnabled_ = false;
-        std::cout << "[FileLogger] Warning: Could not open log file: " << logFilePath_ << std::endl;
+        const std::string warning = "[FileLogger] Warning: Could not open log file: " + Utf8(logFilePath_);
+        std::cout << warning << std::endl;
+        OutputDebugStringA((warning + "\n").c_str());
     }
 
     initialized_ = true;
@@ -45,7 +84,7 @@ bool FileLogger::Initialize() {
     // Log initialization (these calls will now work because initialized_ = true)
     LogInfo("FileLogger initialized", "FileLogger");
     LogInfo("Log level: " + LogLevelToString(minLogLevel_), "FileLogger");
-    LogInfo("Log file: " + logFilePath_, "FileLogger");
+    LogInfo("Log file: " + Utf8(logFilePath_), "FileLogger");
 
     return true;
 }
@@ -103,58 +142,25 @@ void FileLogger::Flush() {
     }
 }
 
-bool FileLogger::LoadConfigFromRegistry() {
+void FileLogger::LoadConfigFromRegistry() {
     HKEY hKey;
     LONG result = RegOpenKeyExA(HKEY_LOCAL_MACHINE, REGISTRY_KEY_PATH.c_str(), 0, KEY_READ, &hKey);
 
     if (result != ERROR_SUCCESS) {
         std::cout << "[FileLogger] Registry key not found: " << REGISTRY_KEY_PATH << std::endl;
-        return false;
+        return;
     }
 
-    // Read log level
+    // The level the installer sets (LOGGING_LEVEL); the credential provider reads the same value
     std::string levelStr;
-    if (ReadRegistryString(hKey, "LogLevel", levelStr, "info")) {
+    if (ReadRegistryString(hKey, "LoggingLevel", levelStr, "info")) {
         minLogLevel_ = StringToLogLevel(levelStr);
     }
-
-    // Read log file path
-    ReadRegistryString(hKey, "LogFile", logFilePath_, "C:\\ProgramData\\DoubleCheck\\logs\\registerui.log");
 
     RegCloseKey(hKey);
 
     std::cout << "[FileLogger] Configuration loaded from registry" << std::endl;
     std::cout << "[FileLogger] Log level: " << LogLevelToString(minLogLevel_) << std::endl;
-    std::cout << "[FileLogger] Log file: " << logFilePath_ << std::endl;
-
-    return true;
-}
-
-void FileLogger::CreateDefaultRegistryConfig() {
-    HKEY hKey;
-    DWORD disposition;
-    LONG result = RegCreateKeyExA(HKEY_LOCAL_MACHINE, REGISTRY_KEY_PATH.c_str(), 0, nullptr,
-                                 REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hKey, &disposition);
-
-    if (result == ERROR_SUCCESS) {
-        // Set default log level to "info"
-        std::string defaultLevel = "info";
-        RegSetValueExA(hKey, "LogLevel", 0, REG_SZ,
-                      reinterpret_cast<const BYTE*>(defaultLevel.c_str()),
-                      static_cast<DWORD>(defaultLevel.size() + 1));
-
-        // Set default log file path
-        std::string defaultPath = "C:\\ProgramData\\DoubleCheck\\logs\\registerui.log";
-        RegSetValueExA(hKey, "LogFile", 0, REG_SZ,
-                      reinterpret_cast<const BYTE*>(defaultPath.c_str()),
-                      static_cast<DWORD>(defaultPath.size() + 1));
-
-        RegCloseKey(hKey);
-
-        std::cout << "[FileLogger] Created default registry configuration" << std::endl;
-    } else {
-        std::cout << "[FileLogger] Failed to create registry configuration, using defaults" << std::endl;
-    }
 }
 
 bool FileLogger::ReadRegistryString(HKEY hKey, const std::string& valueName, std::string& result, const std::string& defaultValue) {
@@ -253,28 +259,12 @@ std::string FileLogger::GetTimestamp() {
 }
 
 void FileLogger::EnsureLogDirectoryExists() {
-    // Extract directory path from log file path
-    size_t lastSlash = logFilePath_.find_last_of("\\/");
-    if (lastSlash == std::string::npos) {
-        return; // No directory component
-    }
-
-    std::string logDir = logFilePath_.substr(0, lastSlash);
-
-    // Use SHCreateDirectoryEx to create the full directory path
-    std::wstring wideLogDir;
-    int wideLen = MultiByteToWideChar(CP_UTF8, 0, logDir.c_str(), -1, nullptr, 0);
-    if (wideLen > 0) {
-        wideLogDir.resize(wideLen - 1);
-        MultiByteToWideChar(CP_UTF8, 0, logDir.c_str(), -1, &wideLogDir[0], wideLen);
-
-        // Create directory recursively
-        DWORD attrs = GetFileAttributesW(wideLogDir.c_str());
-        if (attrs == INVALID_FILE_ATTRIBUTES) {
-            // Directory doesn't exist, try to create it
-            if (SHCreateDirectoryExW(nullptr, wideLogDir.c_str(), nullptr) != ERROR_SUCCESS) {
-                std::cout << "[FileLogger] Warning: Failed to create log directory: " << logDir << std::endl;
-            }
+    // Create directory recursively
+    DWORD attrs = GetFileAttributesW(kLogDirectory);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        // Directory doesn't exist, try to create it
+        if (SHCreateDirectoryExW(nullptr, kLogDirectory, nullptr) != ERROR_SUCCESS) {
+            std::cout << "[FileLogger] Warning: Failed to create log directory: " << Utf8(kLogDirectory) << std::endl;
         }
     }
 }

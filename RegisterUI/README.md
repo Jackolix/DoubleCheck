@@ -38,7 +38,8 @@ The screens offer the second factors that the account's policy allows
 (`allowed_method_types` of the user status) and that they can set up: `totp`
 and `yubikey_totp`.
 
-Log: `C:\ProgramData\DoubleCheck\logs\registerui.log`.
+Log: `C:\ProgramData\DoubleCheck\logs\registerui-<DOMAIN>_<user>.log`, one file
+per Windows account, at the level of the registry value `LoggingLevel`.
 
 ## Working on the screens
 

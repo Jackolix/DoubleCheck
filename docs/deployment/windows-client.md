@@ -179,7 +179,11 @@ is not acceptable (shared or unattended machines), install with
 
 - Credential provider: `C:\ProgramData\DoubleCheck\logs\credprov.log`
 - Filter decisions (which sign-in options were hidden, or why none): component `CustomFilter` in `C:\ProgramData\DoubleCheck\logs\application.log`
-- RegisterUI: `C:\ProgramData\DoubleCheck\logs\registerui.log`
+- RegisterUI: one file per Windows account,
+  `C:\ProgramData\DoubleCheck\logs\registerui-<DOMAIN>_<user>.log` (for a local
+  account, `<DOMAIN>` is the computer name). RegisterUI runs as the signed-in
+  user, and a log file can only be written by the account that created it.
+  `LOGGING_LEVEL` applies to these files too.
 - A PC whose clock is more than 30 seconds off writes a warning with the
   difference to these logs, and the console shows it under **Machines**.
 - Debug output: `OutputDebugString` with the prefix `[2FA-DEBUG]` (view with DebugView as administrator)
