@@ -7,7 +7,7 @@ the user (**Policies → Allowed second factors**). A user can have several; the
 | Type | How the user signs in | Offline sign-in |
 |---|---|---|
 | Authenticator app | Types the 6-digit code from Microsoft Authenticator, Google Authenticator, 1Password, etc. | Yes |
-| YubiKey (time-based) | The client reads the code from the YubiKey automatically (OATH-TOTP) | Yes |
+| YubiKey (time-based) | The client reads the code from the YubiKey automatically (OATH-TOTP) | Yes, as the user's primary second factor |
 | YubiKey (counter) | The client reads the code from the YubiKey automatically (OATH-HOTP) | No |
 | YubiKey (touch) | Touches the YubiKey; it types a Yubico OTP into the code field | No |
 
@@ -30,6 +30,15 @@ the account (an authenticator app, for example).
 
 A YubiKey has no clock. The client asks it for the code at the server's time,
 so a PC with a wrong clock still enrolls and signs in.
+
+**Without the server:** a time-based YubiKey that is the user's primary second
+factor also signs in while the server cannot be reached, on machines where the
+user has signed in with the key online before and the policy allows
+[offline sign-in](offline-sign-in.md). The sign-in looks the same: connect the
+key, touch it if it asks. The machine checks the code itself, at its own
+clock's time, so a wrong clock does not matter here either. The code field
+then only takes the key (connect it and press Enter); a code of another second
+factor is not accepted offline. Counter-based keys need the server.
 
 **Touch policy:**
 

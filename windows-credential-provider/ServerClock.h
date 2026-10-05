@@ -8,7 +8,9 @@
 // API answer carries (X-Server-Time, Unix seconds).
 //
 // Codes that this machine checks itself while the server cannot be reached
-// (offline sign-in, LocalSecretManager) keep the PC's clock.
+// (offline sign-in, LocalSecretManager) keep the PC's clock. A YubiKey that
+// signs in offline is therefore asked for the code at the PC's time
+// (CalculateTOTPWithTime), whatever this process learned from the server.
 //
 // Shared by windows-credential-provider and RegisterUI; header-only.
 //

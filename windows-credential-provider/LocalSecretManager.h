@@ -33,7 +33,8 @@ public:
     // Whether an unexpired secret exists for the user.
     bool HasSecret(const std::string& userKey);
 
-    // Verify a 6-digit code offline. Rejects expired records and reused codes.
+    // Verify a 6-digit code offline, against the PC's clock. Rejects expired
+    // records and reused codes.
     bool ValidateWithLocalSecret(const std::string& userKey, const std::string& code);
 
     // Extend the expiry after a successful online sign-in.

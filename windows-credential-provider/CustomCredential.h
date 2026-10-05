@@ -152,12 +152,21 @@ private:
                                   PWSTR* ppwszOptionalStatusText,
                                   CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
     BOOL ValidateOtpCode(PCWSTR pwzOtpCode);
+    void VerifyCodeWithServer(const std::wstring& otpCode, const std::wstring& methodType,
+                              bool fRequestOfflineSecret, AuthResponse& authResponse);
     HRESULT SwitchToOtpStep();
     HRESULT SwitchToSmartOtpStep();
     void ResetToPasswordStep(bool fForgetRemotePassword);
     HRESULT PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
                                        PWSTR* ppwszOptionalStatusText,
                                        CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
+    HRESULT PerformOfflineYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+                                      PWSTR* ppwszOptionalStatusText,
+                                      CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
+    HRESULT ReadYubiKeyForSubmit(bool fTouch, bool fOffline, std::wstring& otpCode,
+                                 CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+                                 PWSTR* ppwszOptionalStatusText,
+                                 CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
     HRESULT AskForCodeInstead(PCWSTR pszStatus,
                               CREDENTIAL_PROVIDER_STATUS_ICON icon,
                               CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
@@ -175,6 +184,10 @@ private:
     // Whether this unlock may skip the second factor (see SecondFactorSession.h).
     // status is the server's answer about the account, or a failed request.
     bool CanSkipSecondFactor(const UserStatusResponse& status);
+
+    // After a status check: whether the server cannot be reached and this
+    // machine can check the code of the account's YubiKey itself
+    void UpdateOfflineYubiKey(const UserStatusResponse& status);
 
     // Remembers that the account passed the second factor now
     void RecordSecondFactor();
@@ -249,6 +262,12 @@ private:
     std::wstring                            _threadOtpCode;
     bool                                    _threadComplete;
     bool                                    _threadSuccess;
+    bool                                    _fThreadCodeOffline; // the code is for the PC's time (see ReadYubiKeyCode)
+
+    // The server cannot be reached and the account signs in with its YubiKey
+    // against the offline secret (see UpdateOfflineYubiKey)
+    bool                                    _fOfflineYubiKey;
+    bool                                    _fOfflineYubiKeyTouch;
 
     // The user cancelled waiting for the YubiKey (see Connect)
     bool                                    _fYubiKeyWaitCancelled;

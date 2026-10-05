@@ -10,6 +10,9 @@
 // answer from the server (used while the server cannot be reached). Only
 // SYSTEM and administrators can write there.
 //
+// The same key keeps what the account signs in with (PrimaryMethod), so that
+// the client knows to read a YubiKey while the server cannot be reached.
+//
 
 #pragma once
 
@@ -28,6 +31,19 @@ void RememberPolicy(const std::wstring& sid, const Policy& policy);
 
 // The policy as of the last answer from the server; false if there is none.
 bool CachedPolicy(const std::wstring& sid, Policy& policy);
+
+// The account's primary second factor, as the server names it.
+struct PrimaryMethod {
+    std::wstring type;                     // "totp", "yubikey_totp", ...; empty: none
+    std::wstring touch_policy = L"NEVER";  // YubiKey: "NEVER" or "ALWAYS"
+};
+
+// Remembers the primary second factor the server sent for the account.
+void RememberPrimaryMethod(const std::wstring& sid, const PrimaryMethod& method);
+
+// The primary second factor as of the last answer from the server; false if
+// there is none.
+bool CachedPrimaryMethod(const std::wstring& sid, PrimaryMethod& method);
 
 // The account passed the second factor now.
 void RecordSecondFactor(const std::wstring& sid);

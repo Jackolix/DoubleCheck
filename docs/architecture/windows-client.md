@@ -23,7 +23,7 @@ CLSID `{5fd3d285-0dd9-4362-8855-e0abaacd4af6}`.
 | `YubiKeyOATH.cpp`, `YubiKeyOTP.cpp` | PC/SC access to YubiKey OATH and OTP slots |
 | `ConfigService.cpp` | Settings in `HKLM\SOFTWARE\DoubleCheck\2FA` |
 | `AccountIdentity.h` | Which account is signing in, and whether LAPS manages it (shared with RegisterUI) |
-| `SecondFactorSession.cpp` | When an unlock may skip the second factor |
+| `SecondFactorSession.cpp` | When an unlock may skip the second factor; the account's policy and primary second factor as of the server's last answer |
 
 Sign-in steps, on each submit (`Connect`, then `GetSerialization`):
 
@@ -42,18 +42,28 @@ Sign-in steps, on each submit (`Connect`, then `GetSerialization`):
    waits (up to two minutes, with *Cancel*). Cancelling, a key that gives no
    code, or a code that the server refuses lead to the code field, where the
    user connects the key and submits again, or types a code of another second
-   factor. The sign-in never continues without an accepted code.
+   factor. The sign-in never continues without an accepted code. The request
+   is the `POST /client/auth/verify` of step 7, so the key's secret arrives
+   for offline sign-in the same way.
 7. Otherwise show the code field (for a LAPS-managed account in *technician's
    code* mode also the field for the technician's user name); verify with
    `POST /client/auth/verify`.
 8. Server unreachable → the LAPS-managed account continues with its password;
-   everyone else needs a code that matches the offline secret, if any.
+   everyone else needs a code that matches the offline secret, if any. If the
+   server's last answer named a time-based YubiKey as the account's primary
+   factor and the machine holds an offline secret for the account, the client
+   reads the key as in step 6 (wait in `Connect`, touch, code field when it
+   fails) and checks the code against that secret. Otherwise it shows the
+   code field.
 9. Hand the credential to Windows. If Windows refuses the sign-in
    (`ReportResult`), the tile goes back to step 1.
 
 The user status is also fetched when a tile is selected, because `Connect`
 needs the YubiKey touch policy. Nothing of it is shown or acted on before
-step 1 has passed.
+step 1 has passed. Each status request, answered or not, decides anew whether
+the YubiKey is read for the server or for the offline secret
+(`UpdateOfflineYubiKey`). If that changes between a touch in `Connect` and
+`GetSerialization`, the code is dropped and the tile asks for the touch again.
 
 ### Clocks
 
@@ -66,7 +76,13 @@ clock is off still enrolls a key and signs in with it.
 The client sends its own time with every request (`X-Client-Time`). The
 console shows machines that are more than 30 seconds off, and the client logs
 a warning. Codes that the machine checks itself while the server cannot be
-reached (offline sign-in) use the PC's clock, so there the clock matters.
+reached (offline sign-in, `LocalSecretManager`) use the PC's clock, so for the
+typed code of an authenticator app the clock matters there. For a YubiKey it
+does not: offline, the client gives the key the PC's time as well
+(`ReadYubiKeyCode`), also when this LogonUI process learned the server's time
+earlier, so the key and the check agree. The PC's clock, and not the server's
+last known time, because the expiry and the last used time step of the offline
+secret are kept in PC time across restarts.
 
 ### Password check
 
@@ -236,7 +252,8 @@ on the lock screen has no session of its own and is asked too.
 The time of each accepted second factor (online, seamless YubiKey or offline)
 and the policy from the server's last answer are kept per SID under
 `HKLM\SOFTWARE\DoubleCheck\2FA\Sessions`. While the server cannot be reached,
-the kept policy decides.
+the kept policy decides. The same key keeps the type and touch policy of the
+account's primary second factor, for step 8 of the sign-in.
 
 ### RegisterUI
 
@@ -283,7 +300,11 @@ time step.
 `HKLM\SOFTWARE\DoubleCheck\2FA\Sessions\<SID>`: `LastSecondFactor` (time of the
 account's last accepted second factor on this machine) and `UnlockMode`,
 `UnlockMinutes`, `RemoteDesktopMode` (its policy as of the server's last
-answer). See [Unlocking](#unlocking).
+answer, see [Unlocking](#unlocking)), and `PrimaryMethod`, `TouchPolicy` (its
+primary second factor as of the server's last answer, for example
+`yubikey_totp` and `ALWAYS`). An account without a SID (a domain account on an
+*Other user* tile whose name cannot be resolved) has no such key and gets the
+code field while the server cannot be reached.
 
 ## Building
 
@@ -352,6 +373,27 @@ Check the unlock rule with a policy that asks *after a while* or *never*:
 - Without network, the unlock follows the rule the machine last received.
 - A YubiKey with touch is not asked for a touch at an unlock that skips the
   second factor.
+
+Check offline sign-in with a time-based YubiKey as the primary second factor,
+with touch policy `NEVER` and `ALWAYS`, and a policy that allows offline
+sign-in:
+
+- After one online sign-in with the key, `OfflineSecrets` has a value for the
+  account, Activity shows *Offline sign-in enabled*, and `Sessions\<SID>` has
+  `PrimaryMethod` = `yubikey_totp`.
+- Without network: sign-in and unlock ask for the key (and the touch) and get
+  in; without the key, *Connect your YubiKey to sign in* waits, and *Cancel*
+  leads to the code field that asks for the key.
+- Without network and with the PC's clock set an hour forward: the key still
+  signs in. Do this in a virtual machine; setting the clock back afterwards
+  blocks offline sign-in until that hour has passed.
+- Another YubiKey, or a second sign-in within the same 30 seconds, is refused.
+- Network lost after the tile was selected, or back again: the sign-in asks
+  to press Enter once more and then works.
+- With offline sign-in turned off in the policy, the next online sign-in
+  removes the value under `OfflineSecrets`, and without network the tile shows
+  the code field.
+- A counter-based YubiKey gets no offline secret and the code field offline.
 
 Check LAPS on a machine with a Windows LAPS policy (and one with a custom
 `AdministratorAccountName`):

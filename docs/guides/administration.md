@@ -147,8 +147,8 @@ address, client version and whether it reported a TPM.
 
 A machine whose clock is more than 30 seconds from the server's is marked
 (*Clock 2 minutes behind*). Signing in online works regardless, because codes
-are checked against the server's clock; offline sign-in needs the machine's
-clock to be right. If the console itself warns that the server's clock differs
+are checked against the server's clock; offline sign-in with an authenticator
+app needs the machine's clock to be right (a YubiKey does not). If the console itself warns that the server's clock differs
 from your computer's, check the server first: a server with a wrong clock
 rejects the codes of every authenticator app.
 

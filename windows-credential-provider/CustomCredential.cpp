@@ -21,6 +21,7 @@
 #include "SecondFactorSession.h"
 #include "resource.h"
 #include <string>
+#include <ctime>
 #include "dll.h"
 
 // Helper macro to cast this pointer to ICredentialProviderCredential* for methods that require it
@@ -72,6 +73,9 @@ CustomCredential::CustomCredential() :
     _hYubiKeyThread(nullptr),
     _threadComplete(false),
     _threadSuccess(false),
+    _fThreadCodeOffline(false),
+    _fOfflineYubiKey(false),
+    _fOfflineYubiKeyTouch(false),
     _fYubiKeyWaitCancelled(false),
     _hwndParent(nullptr)
 {
@@ -235,6 +239,7 @@ void CustomCredential::PrefetchUserStatus()
             _smartLoginFlow.reached_server = response.reached_server;
             OutputDebugStringW(L"[2FA-DEBUG] Failed to pre-fetch user status\n");
         }
+        UpdateOfflineYubiKey(_smartLoginFlow);
     }
 }
 
@@ -250,6 +255,7 @@ HRESULT CustomCredential::SetDeselected()
 
     // Reset smart login flow state
     _smartLoginFlow = UserStatusResponse();
+    _fOfflineYubiKey = false;
 
     // Reset thread state if any operation was in progress
     EnterCriticalSection(&_csThreadData);
@@ -533,10 +539,39 @@ HRESULT CustomCredential::GetUserSid(_Outptr_result_nullonfailure_ PWSTR* ppszSi
     return hr;
 }
 
+// Reads the code of an OATH credential from the connected YubiKey; empty if
+// the key gave none. This may block waiting for a touch.
+//
+// A YubiKey has no clock. For the server it gets the server's time (see
+// ServerClock.h). fOffline: this machine checks the code itself
+// (LocalSecretManager, against the PC's clock), so the key gets the PC's time:
+// a PC with a wrong clock still agrees with itself. Offline is for time-based
+// credentials only; a counter-based one is not asked, its counter would run
+// ahead of the server's.
+static std::string ReadYubiKeyCode(const std::string& credentialName, bool fOffline)
+{
+    YubiKeyOATH::YubiKeyInterface yubikey;
+    if (!yubikey.Initialize() || !yubikey.IsYubiKeyPresent() || !yubikey.Connect())
+    {
+        return std::string();
+    }
+    if (fOffline)
+    {
+        return yubikey.CalculateTOTPWithTime(credentialName, time(nullptr));
+    }
+    std::string otpCode = yubikey.CalculateTOTP(credentialName);
+    if (otpCode.empty())
+    {
+        otpCode = yubikey.CalculateHOTP(credentialName);
+    }
+    return otpCode;
+}
+
 // Thread data structure for background YubiKey operation
 struct YubiKeyThreadData {
     CustomCredential* pThis;
     std::string credentialName;
+    bool offline; // see ReadYubiKeyCode
 };
 
 // Background thread function to generate YubiKey OATH code
@@ -547,19 +582,9 @@ DWORD WINAPI YubiKeyOATHThread(LPVOID lpParam)
 
     OutputDebugStringW(L"[2FA-DEBUG] YubiKey thread started\n");
 
-    // Initialize YubiKey
-    YubiKeyOATH::YubiKeyInterface yubikey;
-    bool success = false;
-    std::string otpCode;
-
-    if (yubikey.Initialize() && yubikey.IsYubiKeyPresent() && yubikey.Connect()) {
-        // This may block waiting for touch
-        otpCode = yubikey.CalculateTOTP(pData->credentialName);
-        if (otpCode.empty()) {
-            otpCode = yubikey.CalculateHOTP(pData->credentialName);
-        }
-        success = !otpCode.empty();
-    }
+    // This may block waiting for touch
+    std::string otpCode = ReadYubiKeyCode(pData->credentialName, pData->offline);
+    bool success = !otpCode.empty();
 
     // Store result in credential object (thread-safe)
     EnterCriticalSection(&pThis->_csThreadData);
@@ -571,6 +596,7 @@ DWORD WINAPI YubiKeyOATHThread(LPVOID lpParam)
         if (pThis->_threadOtpCode.back() == L'\0') pThis->_threadOtpCode.pop_back();
     }
     pThis->_threadSuccess = success;
+    pThis->_fThreadCodeOffline = pData->offline;
     pThis->_threadComplete = true;
     LeaveCriticalSection(&pThis->_csThreadData);
 
@@ -893,6 +919,10 @@ HRESULT CustomCredential::SwitchToSmartOtpStep()
             // The client reads the key itself; this step is shown when it could not
             instructionText = L"Connect your YubiKey and press Enter. If you have another second factor, enter its code instead.";
         }
+        if (_fOfflineYubiKey) {
+            // This machine holds the secret of the YubiKey only
+            instructionText = L"The DoubleCheck server cannot be reached. Connect your YubiKey and press Enter.";
+        }
 
         // LAPS-managed account: the account is shared, so the person signing in
         // names themselves and enters a code of their own second factor.
@@ -996,6 +1026,111 @@ HRESULT CustomCredential::AskForCodeInstead(PCWSTR pszStatus,
     return SUCCEEDED(hr) ? S_FALSE : hr;
 }
 
+// After a status check: whether the server cannot be reached and this machine
+// can check the code of the account's YubiKey itself. That takes the offline
+// secret, which a sign-in with the key left here while the policy allowed it
+// (VerifyCodeWithServer), and the server's last word that the account signs in
+// with a time-based YubiKey (SecondFactorSession.h). Connect() and
+// GetSerialization() read the key then as they do for the server.
+void CustomCredential::UpdateOfflineYubiKey(const UserStatusResponse& status)
+{
+    _fOfflineYubiKey = false;
+    if (status.reached_server)
+    {
+        return;
+    }
+
+    const AccountIdentity& account = Account();
+    SecondFactorSession::PrimaryMethod primary;
+    if (account.laps_managed || !SecondFactorSession::CachedPrimaryMethod(account.sid, primary) || primary.type != L"yubikey_totp")
+    {
+        return;
+    }
+
+    LocalSecretManager secretStore;
+    if (!secretStore.HasSecret(LocalSecretManager::UserKey(WideStringToString(account.username), WideStringToString(account.domain))))
+    {
+        return;
+    }
+
+    _fOfflineYubiKey = true;
+    _fOfflineYubiKeyTouch = primary.touch_policy == L"ALWAYS";
+    ApplicationLogger::GetInstance().LogInfo(L"Server unreachable - the YubiKey's code is checked on this machine", L"CustomCredential");
+}
+
+// The code of the account's YubiKey for this submit: the one Connect() read
+// after the touch, or read here when the key needs no touch. fOffline: for
+// the PC's time (see ReadYubiKeyCode).
+//
+// S_OK with the code. Without one, the code step is shown and the sign-in is
+// not finished (see AskForCodeInstead).
+HRESULT CustomCredential::ReadYubiKeyForSubmit(bool fTouch, bool fOffline, std::wstring& otpCode,
+                                               CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+                                               PWSTR* ppwszOptionalStatusText,
+                                               CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
+{
+    const std::wstring who = _pszQualifiedUserName ? _pszQualifiedUserName : L"";
+    const AccountIdentity& account = Account();
+
+    // The code step offers the key again, with its wait (see Connect)
+    _fYubiKeyWaitCancelled = false;
+
+    otpCode.clear();
+    bool fOtherClock = false;
+    if (fTouch)
+    {
+        // Connect() asked for the touch and read the code. A code is used once.
+        EnterCriticalSection(&_csThreadData);
+        if (_threadSuccess)
+        {
+            // The server was lost or came back between Connect() and now: the
+            // code is for the other clock
+            fOtherClock = _fThreadCodeOffline != fOffline;
+            if (!fOtherClock)
+            {
+                otpCode = _threadOtpCode;
+            }
+        }
+        _threadComplete = false;
+        _threadSuccess = false;
+        _threadOtpCode.clear();
+        LeaveCriticalSection(&_csThreadData);
+    }
+    else
+    {
+        // No touch needed: read the code here. The YubiKey OATH credential is
+        // named username@domain (see AccountIdentity.h).
+        const std::string otpCodeNarrow = ReadYubiKeyCode(WideStringToString(account.OathCredentialName()), fOffline);
+        otpCode.assign(otpCodeNarrow.begin(), otpCodeNarrow.end()); // digits
+    }
+
+    if (!otpCode.empty())
+    {
+        return S_OK;
+    }
+
+    if (fOtherClock)
+    {
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, false, L"The connection to the server changed while the YubiKey was read");
+        return AskForCodeInstead(L"The connection to the DoubleCheck server changed. Press Enter and touch your YubiKey again.",
+            CPSI_WARNING, pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+    }
+
+    if (!IsYubiKeyConnected())
+    {
+        // The user cancelled waiting for the key, or pulled it out
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, false, L"YubiKey not connected");
+        return AskForCodeInstead(nullptr, CPSI_NONE, pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+    }
+
+    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, false, L"The YubiKey gave no code");
+    ApplicationLogger::GetInstance().LogWarning(L"The YubiKey gave no code for " + account.OathCredentialName(), L"CustomCredential");
+    std::wstring status = fTouch ? L"The YubiKey gave no code. Touch it when it blinks. " : L"The YubiKey gave no code. ";
+    status += fOffline ? L"If this is not the key registered for your account, use that one."
+                       : L"If this is not the key registered for your account, use that one or enter a code from another second factor.";
+    return AskForCodeInstead(status.c_str(), CPSI_WARNING, pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+}
+
 // Signs in with a code that the client reads from the user's YubiKey.
 //
 // S_OK only when the server accepted the code. In every other case the
@@ -1009,74 +1144,22 @@ HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SER
     OutputDebugStringW(L"[2FA-DEBUG] PerformSeamlessYubiKeyAuth called\n");
 
     const std::wstring who = _pszQualifiedUserName ? _pszQualifiedUserName : L"";
-    const AccountIdentity& account = Account();
-    const bool touch = _smartLoginFlow.touch_policy == L"ALWAYS";
-
-    // The code step offers the key again, with its wait (see Connect)
-    _fYubiKeyWaitCancelled = false;
 
     std::wstring otpCode;
-    if (touch)
+    HRESULT hr = ReadYubiKeyForSubmit(_smartLoginFlow.touch_policy == L"ALWAYS", false, otpCode,
+                                      pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+    if (hr != S_OK)
     {
-        // Connect() asked for the touch and read the code. A code is used once.
-        EnterCriticalSection(&_csThreadData);
-        if (_threadSuccess)
-        {
-            otpCode = _threadOtpCode;
-        }
-        _threadComplete = false;
-        _threadSuccess = false;
-        _threadOtpCode.clear();
-        LeaveCriticalSection(&_csThreadData);
-    }
-    else
-    {
-        // No touch needed: read the code here. The YubiKey OATH credential is
-        // named username@domain (see AccountIdentity.h).
-        const std::string credentialName = WideStringToString(account.OathCredentialName());
-
-        YubiKeyOATH::YubiKeyInterface yubikey;
-        std::string otpCodeNarrow;
-        if (yubikey.Initialize() && yubikey.IsYubiKeyPresent() && yubikey.Connect())
-        {
-            otpCodeNarrow = yubikey.CalculateTOTP(credentialName);
-            if (otpCodeNarrow.empty())
-            {
-                otpCodeNarrow = yubikey.CalculateHOTP(credentialName);
-            }
-        }
-        otpCode.assign(otpCodeNarrow.begin(), otpCodeNarrow.end()); // digits
+        return hr;
     }
 
-    if (otpCode.empty())
-    {
-        if (!IsYubiKeyConnected())
-        {
-            // The user cancelled waiting for the key, or pulled it out
-            CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, false, L"YubiKey not connected");
-            return AskForCodeInstead(nullptr, CPSI_NONE, pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
-        }
-
-        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, false, L"The YubiKey gave no code");
-        ApplicationLogger::GetInstance().LogWarning(L"The YubiKey gave no code for " + account.OathCredentialName(), L"CustomCredential");
-        return AskForCodeInstead(
-            touch ? L"The YubiKey gave no code. Touch it when it blinks. If this is not the key registered for your account, "
-                    L"use that one or enter a code from another second factor."
-                  : L"The YubiKey gave no code. If this is not the key registered for your account, "
-                    L"use that one or enter a code from another second factor.",
-            CPSI_WARNING, pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
-    }
-
-    SeamlessAuthRequest request;
-    request.account = account;
-    request.otp_code = otpCode;
-
+    // The key is the primary second factor: its secret is the one for offline sign-in
     AuthResponse response;
-    if (NetworkService::GetInstance().SeamlessYubiKeyAuth(request, response) && response.success)
+    VerifyCodeWithServer(otpCode, _smartLoginFlow.primary_method_type, true, response);
+    if (response.success)
     {
         OutputDebugStringW(L"[2FA-DEBUG] Seamless YubiKey authentication successful\n");
         CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, true, L"Seamless YubiKey authentication successful");
-        RecordSecondFactor();
         return S_OK;
     }
 
@@ -1089,7 +1172,10 @@ HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SER
     std::wstring status;
     if (!response.reached_server)
     {
-        status = L"The DoubleCheck server cannot be reached. Enter a code from your second factor.";
+        // The next submit checks the key's code on this machine, if it can
+        UpdateOfflineYubiKey(UserStatusResponse());
+        status = _fOfflineYubiKey ? L"The DoubleCheck server cannot be reached. Press Enter to sign in with your YubiKey without it."
+                                  : L"The DoubleCheck server cannot be reached. Enter a code from your second factor.";
     }
     else if (response.error == L"INVALID_CODE" || response.message.empty())
     {
@@ -1101,6 +1187,55 @@ HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SER
         status = response.message;
     }
     return AskForCodeInstead(status.c_str(), CPSI_ERROR, pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+}
+
+// Signs in with the YubiKey while the server cannot be reached (see
+// UpdateOfflineYubiKey): the client reads the code from the key and checks it
+// against the offline secret, both at the PC's time.
+//
+// S_OK only when the code matched. In every other case the sign-in is not
+// finished, as in PerformSeamlessYubiKeyAuth.
+HRESULT CustomCredential::PerformOfflineYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+                                                    PWSTR* ppwszOptionalStatusText,
+                                                    CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
+{
+    OutputDebugStringW(L"[2FA-DEBUG] PerformOfflineYubiKeyAuth called\n");
+
+    const std::wstring who = _pszQualifiedUserName ? _pszQualifiedUserName : L"";
+    const AccountIdentity& account = Account();
+
+    std::wstring otpCode;
+    HRESULT hr = ReadYubiKeyForSubmit(_fOfflineYubiKeyTouch, true, otpCode, pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+    if (hr != S_OK)
+    {
+        return hr;
+    }
+
+    LocalSecretManager secretStore;
+    const std::string userKey = LocalSecretManager::UserKey(WideStringToString(account.username), WideStringToString(account.domain));
+    const bool fHadSecret = secretStore.HasSecret(userKey);
+    if (secretStore.ValidateWithLocalSecret(userKey, WideStringToString(otpCode)))
+    {
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, true, L"Offline sign-in with the YubiKey accepted");
+        RecordSecondFactor();
+        return S_OK;
+    }
+
+    const std::string error = secretStore.GetLastError();
+    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, false,
+        L"Offline sign-in with the YubiKey rejected: " + std::wstring(error.begin(), error.end()));
+
+    if (!fHadSecret)
+    {
+        // Expired since the status check
+        _fOfflineYubiKey = false;
+        return AskForCodeInstead(L"Offline sign-in has expired on this PC. Connect to the network to sign in.",
+            CPSI_ERROR, pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+    }
+    // A code works once, so a second sign-in within the same 30 seconds is refused too
+    return AskForCodeInstead(L"The code from your YubiKey was not accepted. Wait half a minute and press Enter to try again. "
+                             L"If this is not the key registered for your account, use that one.",
+        CPSI_ERROR, pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
 }
 
 // Initializes one credential with the field information passed in.
@@ -1310,6 +1445,65 @@ PCWSTR CustomCredential::GetPassword() const
     return _remotePassword.empty() ? _rgFieldStrings[SFI_PASSWORD] : _remotePassword.c_str();
 }
 
+// Checks a code with the server; authResponse is its answer. When the server
+// accepts the code, the second factor is recorded and the offline secret on
+// this machine follows: stored when the server sent it, kept valid otherwise.
+//
+// fRequestOfflineSecret: the code is of the account's primary second factor,
+// the one whose secret a machine may keep. The secret is asked for only when
+// the policy allows offline sign-in here and the machine does not hold it yet.
+void CustomCredential::VerifyCodeWithServer(const std::wstring& otpCode, const std::wstring& methodType,
+                                            bool fRequestOfflineSecret, AuthResponse& authResponse)
+{
+    const AccountIdentity& account = Account();
+    const std::string userKey = LocalSecretManager::UserKey(WideStringToString(account.username), WideStringToString(account.domain));
+    LocalSecretManager secretStore;
+
+    AuthRequest authRequest;
+    authRequest.machine_guid = ConfigService::GetInstance().GetMachineGUID();
+    authRequest.otp_code = otpCode;
+    authRequest.method_type = methodType;
+    authRequest.session_id = L"logon-" + std::to_wstring(GetTickCount64());
+    authRequest.account = account;
+    authRequest.tpm_available = LocalSecretManager::IsTpmAvailable();
+    authRequest.request_offline_secret = fRequestOfflineSecret && _smartLoginFlow.local_secret_allowed && !secretStore.HasSecret(userKey);
+    if (_smartLoginFlow.technician_required && _rgFieldStrings[SFI_TECHNICIAN])
+    {
+        // LAPS-managed account: the code belongs to the person signing in
+        authRequest.technician = _rgFieldStrings[SFI_TECHNICIAN];
+        authRequest.request_offline_secret = false;
+    }
+
+    try
+    {
+        NetworkService::GetInstance().ValidateOTP(authRequest, authResponse);
+    }
+    catch (...)
+    {
+        ApplicationLogger::GetInstance().LogError(L"Exception during network validation", L"CustomCredential");
+    }
+
+    if (!authResponse.success)
+    {
+        return;
+    }
+
+    RecordSecondFactor();
+    if (!authResponse.offline_secret.empty())
+    {
+        if (secretStore.StoreSecret(userKey, WideStringToString(authResponse.offline_secret), authResponse.offline_max_days))
+            ApplicationLogger::GetInstance().LogInfo(L"Offline sign-in enabled on this machine", L"CustomCredential");
+        else
+            ApplicationLogger::GetInstance().LogWarning(L"Could not store the offline secret: " +
+                std::wstring(secretStore.GetLastError().begin(), secretStore.GetLastError().end()), L"CustomCredential");
+        SecureZeroMemory(&authResponse.offline_secret[0], authResponse.offline_secret.size() * sizeof(wchar_t));
+    }
+    else if (secretStore.HasSecret(userKey))
+    {
+        secretStore.Touch(userKey); // online sign-in extends offline validity
+    }
+}
+
 // Verifies the one-time code: online first; offline (with the locally sealed
 // secret) only when the server cannot be reached at all. A server rejection
 // (wrong code, locked account, disabled machine) is final.
@@ -1338,49 +1532,14 @@ BOOL CustomCredential::ValidateOtpCode(PCWSTR pwzOtpCode)
     const std::string otpCodeStr = WideStringToString(pwzOtpCode);
     LocalSecretManager secretStore;
 
-    AuthRequest authRequest;
-    authRequest.machine_guid = ConfigService::GetInstance().GetMachineGUID();
-    authRequest.otp_code = pwzOtpCode;
-    authRequest.method_type = L"totp";
-    authRequest.session_id = L"logon-" + std::to_wstring(GetTickCount64());
-    authRequest.account = account;
-    authRequest.tpm_available = LocalSecretManager::IsTpmAvailable();
-    // Ask for the secret only when policy allows offline sign-in here and we do not hold it yet.
-    authRequest.request_offline_secret = _smartLoginFlow.local_secret_allowed && !secretStore.HasSecret(userKey);
-    if (_smartLoginFlow.technician_required && _rgFieldStrings[SFI_TECHNICIAN])
-    {
-        // LAPS-managed account: the code belongs to the person signing in
-        authRequest.technician = _rgFieldStrings[SFI_TECHNICIAN];
-        authRequest.request_offline_secret = false;
-    }
-
+    // The machine keeps the secret of the primary second factor. Where that is
+    // a YubiKey the client reads, a typed code is of another one: its secret
+    // is not asked for.
     AuthResponse authResponse;
-    try
-    {
-        NetworkService::GetInstance().ValidateOTP(authRequest, authResponse);
-    }
-    catch (...)
-    {
-        ApplicationLogger::GetInstance().LogError(L"Exception during network validation", L"CustomCredential");
-    }
-
+    VerifyCodeWithServer(pwzOtpCode, L"totp", !_smartLoginFlow.seamless_auth, authResponse);
     if (authResponse.success)
     {
         CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, true, L"Second factor accepted by the server");
-        RecordSecondFactor();
-        if (!authResponse.offline_secret.empty())
-        {
-            if (secretStore.StoreSecret(userKey, WideStringToString(authResponse.offline_secret), authResponse.offline_max_days))
-                ApplicationLogger::GetInstance().LogInfo(L"Offline sign-in enabled on this machine", L"CustomCredential");
-            else
-                ApplicationLogger::GetInstance().LogWarning(L"Could not store the offline secret: " +
-                    std::wstring(secretStore.GetLastError().begin(), secretStore.GetLastError().end()), L"CustomCredential");
-            SecureZeroMemory(&authResponse.offline_secret[0], authResponse.offline_secret.size() * sizeof(wchar_t));
-        }
-        else if (secretStore.HasSecret(userKey))
-        {
-            secretStore.Touch(userKey); // online sign-in extends offline validity
-        }
         return TRUE;
     }
 
@@ -1503,6 +1662,7 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                     UserStatusResponse response;
                     const bool statusOk = networkService.CheckUserStatus(request, response) && response.success;
                     status = response;
+                    UpdateOfflineYubiKey(status);
                     if (statusOk) {
                         hasServerInfo = true;
                         isRegistered = response.user_exists && response.has_2fa_methods;
@@ -1513,6 +1673,12 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                         policy.unlock_minutes = response.unlock_minutes;
                         policy.remote_desktop_mode = response.remote_desktop_mode;
                         SecondFactorSession::RememberPolicy(account.sid, policy);
+
+                        // ... and what the account signs in with (see UpdateOfflineYubiKey)
+                        SecondFactorSession::PrimaryMethod primary;
+                        primary.type = response.primary_method_type;
+                        primary.touch_policy = response.touch_policy;
+                        SecondFactorSession::RememberPrimaryMethod(account.sid, primary);
                         
                         // Store smart login flow information
                         _smartLoginFlow = response;
@@ -1525,7 +1691,7 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                         OutputDebugStringW(flowMsg.c_str());
 
                         // Offline sign-in: the secret arrives with a successful code check
-                        // (ValidateOtpCode). Delete it when the server no longer allows it here.
+                        // (VerifyCodeWithServer). Delete it when the server no longer allows it here.
                         {
                             LocalSecretManager secretStore;
                             std::string userKey = LocalSecretManager::UserKey(WideStringToString(account.username), WideStringToString(account.domain));
@@ -1572,6 +1738,8 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                             isRegistered = true; // LAPS-managed account: the technician's code is asked below
                         }
                     }
+                } else {
+                    UpdateOfflineYubiKey(status);
                 }
 
                 // The server cannot be reached
@@ -1589,7 +1757,9 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                 
                 // Fall back to local check if server info not available
                 if (!hasServerInfo) {
-                    isRegistered = CredentialUtilityManager::GetInstance().IsUserRegisteredFor2FA(_pszQualifiedUserName ? _pszQualifiedUserName : L"");
+                    // An account with an offline secret on this machine has a second factor
+                    isRegistered = _fOfflineYubiKey ||
+                        CredentialUtilityManager::GetInstance().IsUserRegisteredFor2FA(_pszQualifiedUserName ? _pszQualifiedUserName : L"");
                     OutputDebugStringW(L"[2FA-DEBUG] Using local registry for registration status\n");
                 }
                 
@@ -1663,6 +1833,14 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                             }
                             return hr;
                         }
+                    } else if (_fOfflineYubiKey) {
+                        // Server unreachable: read the YubiKey and check its code on this machine
+                        hr = PerformOfflineYubiKeyAuth(pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+                        if (hr != S_OK) {
+                            // Not finished: the tile asks for the key
+                            return SUCCEEDED(hr) ? S_OK : hr;
+                        }
+                        // On success, continue to credential serialization below
                     } else {
                         // Fallback to traditional OTP step if no server info
                         OutputDebugStringW(L"[2FA-DEBUG] No smart flow info - falling back to traditional OTP step\n");
@@ -1691,31 +1869,40 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
             ConfigService& config = ConfigService::GetInstance();
             NetworkService& networkService = NetworkService::GetInstance();
             
-            if (!HasTypedCode() && networkService.Initialize()) {
-                // The account signing in
-                const AccountIdentity& account = Account();
-                
-                UserStatusRequest request;
-                request.machine_guid = config.GetMachineGUID();
-                request.account = account;
-                
+            if (!HasTypedCode()) {
                 UserStatusResponse response;
-                if (networkService.CheckUserStatus(request, response) && response.success) {
-                    if (response.seamless_auth) {
-                        // Seamless auth is enabled - perform it again
-                        OutputDebugStringW(L"[2FA-DEBUG] Seamless auth enabled on repeat attempt - performing automatic YubiKey authentication\n");
-                        hr = PerformSeamlessYubiKeyAuth(pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
-                        if (hr != S_OK) {
-                            // Not finished: the tile asks for the key or a code
-                            return SUCCEEDED(hr) ? S_OK : hr;
-                        }
-                        // On success, continue to credential serialization below
-                        OutputDebugStringW(L"[2FA-DEBUG] Repeat seamless auth succeeded - continuing to credential serialization\n");
-                        goto SerializeCredentials;  // Jump to credential serialization
+                if (networkService.Initialize()) {
+                    UserStatusRequest request;
+                    request.machine_guid = config.GetMachineGUID();
+                    request.account = Account();
+                    networkService.CheckUserStatus(request, response);
+                }
+                UpdateOfflineYubiKey(response);
+
+                if (response.success && response.seamless_auth) {
+                    // Seamless auth is enabled - perform it again
+                    OutputDebugStringW(L"[2FA-DEBUG] Seamless auth enabled on repeat attempt - performing automatic YubiKey authentication\n");
+                    _smartLoginFlow = response;
+                    hr = PerformSeamlessYubiKeyAuth(pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+                    if (hr != S_OK) {
+                        // Not finished: the tile asks for the key or a code
+                        return SUCCEEDED(hr) ? S_OK : hr;
                     }
+                    // On success, continue to credential serialization below
+                    OutputDebugStringW(L"[2FA-DEBUG] Repeat seamless auth succeeded - continuing to credential serialization\n");
+                    goto SerializeCredentials;  // Jump to credential serialization
+                }
+                if (_fOfflineYubiKey) {
+                    // Server unreachable: read the YubiKey and check its code on this machine
+                    hr = PerformOfflineYubiKeyAuth(pcpgsr, ppwszOptionalStatusText, pcpsiOptionalStatusIcon);
+                    if (hr != S_OK) {
+                        // Not finished: the tile asks for the key
+                        return SUCCEEDED(hr) ? S_OK : hr;
+                    }
+                    goto SerializeCredentials;
                 }
             }
-            
+
             // No seamless auth - proceed with manual OTP validation
             OutputDebugStringW(L"[2FA-DEBUG] Step 3: Validating OTP\n");
 
@@ -2426,11 +2613,15 @@ HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
         return S_OK;
     }
 
-    // Only a sign-in with a YubiKey that the client reads itself needs anything here
-    if (!_smartLoginFlow.success || !_smartLoginFlow.seamless_auth || !_smartLoginFlow.requires_2fa || _smartLoginFlow.is_locked)
+    // Only a sign-in with a YubiKey that the client reads itself needs anything
+    // here: for the server, or for this machine while the server cannot be
+    // reached (the newer finding, see UpdateOfflineYubiKey)
+    const bool fOffline = _fOfflineYubiKey;
+    if (!fOffline && (!_smartLoginFlow.success || !_smartLoginFlow.seamless_auth || !_smartLoginFlow.requires_2fa || _smartLoginFlow.is_locked))
     {
         return S_OK;
     }
+    const bool fTouch = fOffline ? _fOfflineYubiKeyTouch : _smartLoginFlow.touch_policy == L"ALWAYS";
 
     // Code step with a code typed in: the user signs in with another second factor
     if (HasTypedCode())
@@ -2448,7 +2639,7 @@ HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
     }
 
     // Without touch, GetSerialization reads the code
-    if (_smartLoginFlow.touch_policy != L"ALWAYS")
+    if (!fTouch)
     {
         OutputDebugStringW(L"[2FA-DEBUG] Touch policy not ALWAYS, skipping Connect handling\n");
         return S_OK;
@@ -2456,7 +2647,7 @@ HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
 
     // Check if we already have a valid OTP code from a previous Connect() call
     EnterCriticalSection(&_csThreadData);
-    bool alreadyHaveCode = _threadSuccess && !_threadOtpCode.empty();
+    bool alreadyHaveCode = _threadSuccess && !_threadOtpCode.empty() && _fThreadCodeOffline == fOffline;
     LeaveCriticalSection(&_csThreadData);
 
     if (alreadyHaveCode)
@@ -2486,6 +2677,7 @@ HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
     YubiKeyThreadData* pThreadData = new YubiKeyThreadData;
     pThreadData->pThis = this;
     pThreadData->credentialName = credentialName;
+    pThreadData->offline = fOffline;
 
     // Reset thread state
     EnterCriticalSection(&_csThreadData);
@@ -2564,7 +2756,7 @@ HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
 
     if (!success || otpCode.empty())
     {
-        // GetSerialization says why and shows the code step (PerformSeamlessYubiKeyAuth)
+        // GetSerialization says why and shows the code step (ReadYubiKeyForSubmit)
         OutputDebugStringW(L"[2FA-DEBUG] YubiKey thread failed to generate code\n");
         return S_OK;
     }

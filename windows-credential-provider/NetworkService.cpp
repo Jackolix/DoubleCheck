@@ -245,30 +245,6 @@ bool NetworkService::CheckUserStatus(const UserStatusRequest& request, UserStatu
     }
 }
 
-bool NetworkService::SeamlessYubiKeyAuth(const SeamlessAuthRequest& request, AuthResponse& response) {
-    OutputDebugStringW(L"[2FA-DEBUG] SeamlessYubiKeyAuth called\n");
-    
-    // Build JSON request
-    std::wstring jsonData = L"{" + AccountJson(request.account) + L","
-        L"\"otp_code\":\"" + EscapeJsonString(request.otp_code) + L"\""
-        L"}";
-    
-    std::wstring path = serverPath_ + L"/client/auth/verify";
-    std::wstring responseStr;
-
-    lastStatusCode_ = 0;
-    const bool ok = SendHttpRequest(path, jsonData, responseStr);
-    response.reached_server = lastStatusCode_ != 0;
-    if (ok) {
-        OutputDebugStringW((L"[2FA-DEBUG] Seamless auth response (" + std::to_wstring(responseStr.length()) + L" chars)\n").c_str());
-        return ParseAuthResponse(responseStr, response);
-    } else {
-        response.success = false;
-        response.message = L"Network request failed for seamless authentication";
-        return false;
-    }
-}
-
 // Helper function to escape JSON strings
 std::wstring NetworkService::EscapeJsonString(const std::wstring& str) {
     std::wstring escaped;

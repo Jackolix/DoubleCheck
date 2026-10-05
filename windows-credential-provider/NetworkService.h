@@ -165,12 +165,6 @@ struct UserStatusResponse {
     std::wstring remote_desktop_mode = L"same";  // "same" or "always"
 };
 
-// Seamless YubiKey authentication request
-struct SeamlessAuthRequest {
-    AccountIdentity account;
-    std::wstring otp_code;  // Generated OATH code from client-side YubiKey
-};
-
 // Machine registration request
 struct MachineRegistrationRequest {
     std::wstring enrollment_token;  // from the installer (ENROLLMENT_TOKEN); empty for automatic registration
@@ -217,9 +211,6 @@ public:
     // User status check
     bool CheckUserStatus(const UserStatusRequest& request, UserStatusResponse& response);
     
-    // Seamless YubiKey authentication
-    bool SeamlessYubiKeyAuth(const SeamlessAuthRequest& request, AuthResponse& response);
-
     // TOTP Registration methods
     bool RegisterTOTP(const TOTPRegistrationRequest& request, TOTPRegistrationResponse& response);
     bool VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegistrationResponse& response);

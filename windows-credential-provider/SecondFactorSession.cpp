@@ -167,6 +167,28 @@ bool CachedPolicy(const std::wstring& sid, Policy& policy)
     return true;
 }
 
+void RememberPrimaryMethod(const std::wstring& sid, const PrimaryMethod& method)
+{
+    HKEY key = OpenKey(sid, true);
+    if (!key) return;
+    WriteString(key, L"PrimaryMethod", method.type);
+    WriteString(key, L"TouchPolicy", method.touch_policy);
+    RegCloseKey(key);
+}
+
+bool CachedPrimaryMethod(const std::wstring& sid, PrimaryMethod& method)
+{
+    HKEY key = OpenKey(sid, false);
+    if (!key) return false;
+    PrimaryMethod cached;
+    cached.type = ReadString(key, L"PrimaryMethod");
+    cached.touch_policy = ReadString(key, L"TouchPolicy");
+    RegCloseKey(key);
+    if (cached.type.empty()) return false;
+    method = cached;
+    return true;
+}
+
 void RecordSecondFactor(const std::wstring& sid)
 {
     HKEY key = OpenKey(sid, true);
