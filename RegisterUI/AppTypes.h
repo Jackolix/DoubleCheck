@@ -1,37 +1,65 @@
 #pragma once
-#include "external/imgui/imgui.h"
 #include <string>
 
 #include "CurrentAccount.h"
 
-// UI State Management
-enum class UIState {
-    WELCOME,
-    USER_SETUP,
-    TOTP_SETUP,
-    YUBIKEY_SETUP,
-    SETUP_COMPLETE
+enum class Screen {
+    Connect,        // waiting for the server to say what this account needs
+    Choose,         // which second factor
+    Authenticator,
+    YubiKey,
+    Done
+};
+
+// How the enrollment screens ended.
+enum class Outcome {
+    None,     // still open
+    Desktop,  // enrolled, or put off: start the desktop
+    SignOut   // a second factor is required and cannot be set up here
+};
+
+enum class EnrolledWith { Nothing, Authenticator, YubiKey, YubiKeyWithTouch };
+
+struct AuthenticatorState {
+    enum class Stage { Loading, Ready, Failed };
+    Stage stage = Stage::Loading;
+    std::string loadError;
+    std::string secret;     // Base32, for typing it into the app
+    std::string methodId;
+    bool showSecret = false;
+    char code[8] = "";
+    bool verifying = false;
+    std::string codeError;
+    bool focusCode = false; // put the keyboard into the code boxes on the next frame
+};
+
+struct YubiKeyState {
+    enum class Stage { Insert, Options, Working, Failed };
+    Stage stage = Stage::Insert;
+    char name[64] = "YubiKey";
+    bool requireTouch = false;
+    int step = 0;           // the Jobs::YubiKeyStep that runs, or the one that failed
+    bool waitsForTouch = false;
+    bool cancelling = false;
+    std::string error;
+    double nextDetection = 0.0;
 };
 
 struct AppState {
-    UIState currentState = UIState::WELCOME;
+    Screen screen = Screen::Connect;
+    double screenSince = 0.0;
+    Outcome outcome = Outcome::None;
     AccountRef account;     // the signed-in Windows account
-    std::string selectedMethod;
-    std::string totpSecret;
-    std::string qrCodeData;
-    bool setupComplete = false;
-    bool showAdvanced = false;
-    std::string statusMessage;
-    float statusMessageTime = 0.0f;
-    ImVec4 statusColor = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
 
-    // TOTP specific
-    std::string totpCode;
-    std::string setupToken;
-    std::string methodId;
+    // Connect
+    bool unreachable = false;       // the server did not answer the last request
+    double nextStatusCheck = 0.0;
 
-    // YubiKey specific
-    std::string deviceName = "YubiKey";
-    bool yubiKeyConnected = false;
-    std::string touchPolicy = "NEVER"; // Default to NEVER (seamless, no touch required)
+    // Choose: what the account's policy allows and this screen can set up
+    bool offerAuthenticator = true;
+    bool offerYubiKey = true;
+
+    AuthenticatorState authenticator;
+    YubiKeyState yubiKey;
+    EnrolledWith enrolledWith = EnrolledWith::Nothing;
 };

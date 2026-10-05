@@ -414,6 +414,22 @@ bool NetworkService::ParseUserStatusResponse(const std::string& jsonResponse, Us
         response.require_setup = jsonResponse.find("\"require_setup\":true") != std::string::npos;
         response.can_enroll = jsonResponse.find("\"can_enroll\":true") != std::string::npos;
 
+        // Extract allowed_method_types (an array of strings)
+        size_t allowedStart = jsonResponse.find("\"allowed_method_types\":[");
+        if (allowedStart != std::string::npos) {
+            allowedStart += 24; // Length of "\"allowed_method_types\":["
+            const size_t allowedEnd = jsonResponse.find("]", allowedStart);
+            size_t pos = allowedStart;
+            while (allowedEnd != std::string::npos) {
+                const size_t open = jsonResponse.find("\"", pos);
+                if (open == std::string::npos || open > allowedEnd) break;
+                const size_t close = jsonResponse.find("\"", open + 1);
+                if (close == std::string::npos || close > allowedEnd) break;
+                response.allowed_method_types.push_back(jsonResponse.substr(open + 1, close - open - 1));
+                pos = close + 1;
+            }
+        }
+
         // Extract has_registered_method (backend sends "has_registered_method")
         if (jsonResponse.find("\"has_registered_method\":true") != std::string::npos) {
             response.has_registered_method = true;
@@ -562,10 +578,10 @@ bool NetworkService::ParseTOTPResponse(const std::string& jsonResponse, TOTPRegi
             if (messageEnd != std::string::npos) {
                 response.message = jsonResponse.substr(messageStart, messageEnd - messageStart);
             } else {
-                response.message = "TOTP operation failed";
+                response.message = "The DoubleCheck server refused the request.";
             }
         } else {
-            response.message = "TOTP operation failed";
+            response.message = "The DoubleCheck server refused the request.";
         }
         FileLogger::GetInstance().LogError("TOTP operation failed: " + response.message, "NetworkService");
         return false;

@@ -3,6 +3,10 @@
 #include "external/imgui/backends/imgui_impl_dx11.h"
 #include <d3d11.h>
 #include <dxgi.h>
+#ifdef _DEBUG
+#include <wincodec.h>
+#include <vector>
+#endif
 
 RenderSystem::RenderSystem()
     : m_pd3dDevice(nullptr), m_pd3dDeviceContext(nullptr),
@@ -21,7 +25,9 @@ bool RenderSystem::Initialize(HWND hwnd) {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO(); (void)io;
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr; // nothing to remember, and nowhere to write before the desktop
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard; // Tab, arrows, Enter and Space reach every control
 
     ImGui::StyleColorsDark();
 
@@ -54,6 +60,74 @@ void RenderSystem::EndFrame() {
 void RenderSystem::Render() {
     m_pSwapChain->Present(1, 0);
 }
+
+void RenderSystem::SetClearColor(const ImVec4& color) {
+    m_clearColor = color;
+}
+
+#ifdef _DEBUG
+// For the preview (Preview.h): the frame that was just drawn, as a PNG.
+bool RenderSystem::SaveFrame(const wchar_t* path) {
+    ID3D11Texture2D* backBuffer = nullptr;
+    if (FAILED(m_pSwapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer)))) return false;
+
+    D3D11_TEXTURE2D_DESC desc;
+    backBuffer->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags = 0;
+
+    ID3D11Texture2D* staging = nullptr;
+    HRESULT hr = m_pd3dDevice->CreateTexture2D(&desc, nullptr, &staging);
+    if (SUCCEEDED(hr)) m_pd3dDeviceContext->CopyResource(staging, backBuffer);
+    backBuffer->Release();
+    if (FAILED(hr)) return false;
+
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    if (FAILED(m_pd3dDeviceContext->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) {
+        staging->Release();
+        return false;
+    }
+    // RGBA in the back buffer, BGRA in the file
+    std::vector<BYTE> pixels(static_cast<size_t>(desc.Width) * desc.Height * 4);
+    for (UINT y = 0; y < desc.Height; y++) {
+        const BYTE* from = static_cast<const BYTE*>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch;
+        BYTE* to = pixels.data() + static_cast<size_t>(y) * desc.Width * 4;
+        for (UINT x = 0; x < desc.Width; x++) {
+            to[x * 4 + 0] = from[x * 4 + 2];
+            to[x * 4 + 1] = from[x * 4 + 1];
+            to[x * 4 + 2] = from[x * 4 + 0];
+            to[x * 4 + 3] = 255;
+        }
+    }
+    m_pd3dDeviceContext->Unmap(staging, 0);
+    staging->Release();
+
+    IWICImagingFactory* factory = nullptr;
+    IWICStream* stream = nullptr;
+    IWICBitmapEncoder* encoder = nullptr;
+    IWICBitmapFrameEncode* frame = nullptr;
+    WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+    hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+    if (SUCCEEDED(hr)) hr = factory->CreateStream(&stream);
+    if (SUCCEEDED(hr)) hr = stream->InitializeFromFilename(path, GENERIC_WRITE);
+    if (SUCCEEDED(hr)) hr = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder);
+    if (SUCCEEDED(hr)) hr = encoder->Initialize(stream, WICBitmapEncoderNoCache);
+    if (SUCCEEDED(hr)) hr = encoder->CreateNewFrame(&frame, nullptr);
+    if (SUCCEEDED(hr)) hr = frame->Initialize(nullptr);
+    if (SUCCEEDED(hr)) hr = frame->SetSize(desc.Width, desc.Height);
+    if (SUCCEEDED(hr)) hr = frame->SetPixelFormat(&format);
+    if (SUCCEEDED(hr)) hr = frame->WritePixels(desc.Height, desc.Width * 4, static_cast<UINT>(pixels.size()), pixels.data());
+    if (SUCCEEDED(hr)) hr = frame->Commit();
+    if (SUCCEEDED(hr)) hr = encoder->Commit();
+    if (frame) frame->Release();
+    if (encoder) encoder->Release();
+    if (stream) stream->Release();
+    if (factory) factory->Release();
+    return SUCCEEDED(hr);
+}
+#endif
 
 void RenderSystem::ResizeBuffers(UINT width, UINT height) {
     if (m_pSwapChain) {
@@ -98,7 +172,9 @@ bool RenderSystem::CreateDeviceD3D(HWND hWnd) {
 
     HRESULT res = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, createDeviceFlags, featureLevelArray, 2, D3D11_SDK_VERSION, &sd, &m_pSwapChain, &m_pd3dDevice, &featureLevel, &m_pd3dDeviceContext);
 
-    if (res == DXGI_ERROR_UNSUPPORTED) {
+    // Without a usable graphics driver (some virtual machines, Safe Mode) the
+    // software renderer draws the screens
+    if (FAILED(res)) {
         res = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, createDeviceFlags, featureLevelArray, 2, D3D11_SDK_VERSION, &sd, &m_pSwapChain, &m_pd3dDevice, &featureLevel, &m_pd3dDeviceContext);
     }
 

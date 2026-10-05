@@ -102,6 +102,7 @@ struct UserStatusResponse {
     bool has_registered_method = false;
 
     std::vector<std::string> available_methods;
+    std::vector<std::string> allowed_method_types; // what the account's policy lets it enroll
 
     std::string enforcement_mode = "all_users";
     bool allow_fallback = true;

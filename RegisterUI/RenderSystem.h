@@ -18,6 +18,13 @@ public:
     // Public for window proc access
     void ResizeBuffers(UINT width, UINT height);
 
+    // What the window shows before and around the first frame
+    void SetClearColor(const ImVec4& color);
+
+#ifdef _DEBUG
+    bool SaveFrame(const wchar_t* path);
+#endif
+
     // Getters for D3D resources
     ID3D11Device* GetDevice() const { return m_pd3dDevice; }
     ID3D11DeviceContext* GetDeviceContext() const { return m_pd3dDeviceContext; }

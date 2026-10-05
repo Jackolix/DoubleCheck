@@ -242,10 +242,21 @@ the kept policy decides.
 
 The installer sets `Winlogon\Userinit` to `RegisterUI.exe,`. RegisterUI runs
 after every sign-in, asks the server whether the user needs to enroll, and if
-so shows the enrollment screens (Dear ImGui on Direct3D 11): QR code for an
-authenticator app, or programming a YubiKey (OATH credential or Yubico OTP
-slot). Afterwards, and immediately when nothing is to do, it starts
-`userinit.exe`, which starts the desktop.
+so shows the enrollment screens (Dear ImGui on Direct3D 11, filling the
+primary display): QR code for an authenticator app, or programming a YubiKey
+OATH credential, whichever of the two the account's policy allows. Afterwards,
+and immediately when nothing is to do, it starts `userinit.exe`, which starts
+the desktop.
+
+Requests to the server and commands to the YubiKey run on their own threads
+(`BackgroundTask.h`, `EnrollmentJobs.cpp`), so the screens keep drawing. The
+window only appears when there is something to set up, or when the server
+takes longer than 1.5 seconds to say so. If the server does not answer,
+RegisterUI says so, tries again every few seconds, and offers *Continue to
+desktop*. If the screens cannot be drawn at all, it starts the desktop.
+
+The screens can be worked on without a server or a sign-in: see
+[RegisterUI/README.md](../../RegisterUI/README.md#working-on-the-screens).
 
 The MSI restores the standard `Userinit` value on uninstall.
 

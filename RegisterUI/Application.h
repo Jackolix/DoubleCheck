@@ -3,6 +3,7 @@
 #include "RenderSystem.h"
 #include "UIManager.h"
 #include <memory>
+#include <string>
 #include <windows.h>
 
 class Application {
@@ -20,4 +21,11 @@ private:
     std::unique_ptr<UIManager> m_uiManager;
     bool m_running;
     bool m_shutdown;
+
+    bool CreateUserInterface(HINSTANCE hInstance, const AccountRef& account);
+    void RenderFrame();
+#ifdef _DEBUG
+    void SaveScenes(const std::wstring& directory);
+    void PlayTour(const std::wstring& directory);
+#endif
 };

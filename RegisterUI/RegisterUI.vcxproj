@@ -76,6 +76,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <AdditionalIncludeDirectories>external/imgui;external/imgui/backends;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
     </ClCompile>
@@ -93,6 +94,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <AdditionalIncludeDirectories>external/imgui;external/imgui/backends;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
     </ClCompile>
@@ -108,6 +110,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <AdditionalIncludeDirectories>external/imgui;external/imgui/backends;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
     </ClCompile>
@@ -125,6 +128,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <AdditionalIncludeDirectories>external/imgui;external/imgui/backends;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
     </ClCompile>
@@ -140,6 +144,9 @@
     <ClCompile Include="WindowManager.cpp" />
     <ClCompile Include="RenderSystem.cpp" />
     <ClCompile Include="UIManager.cpp" />
+    <ClCompile Include="Widgets.cpp" />
+    <ClCompile Include="Theme.cpp" />
+    <ClCompile Include="EnrollmentJobs.cpp" />
     <ClCompile Include="NetworkService.cpp" />
     <ClCompile Include="ConfigService.cpp" />
     <ClCompile Include="FileLogger.cpp" />
@@ -162,6 +169,11 @@
     <ClInclude Include="WindowManager.h" />
     <ClInclude Include="RenderSystem.h" />
     <ClInclude Include="UIManager.h" />
+    <ClInclude Include="Widgets.h" />
+    <ClInclude Include="Theme.h" />
+    <ClInclude Include="EnrollmentJobs.h" />
+    <ClInclude Include="BackgroundTask.h" />
+    <ClInclude Include="Preview.h" />
     <ClInclude Include="NetworkService.h" />
     <ClInclude Include="ConfigService.h" />
     <ClInclude Include="FileLogger.h" />

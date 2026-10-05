@@ -1,6 +1,10 @@
 #include "Application.h"
+#include "BackgroundTask.h"
+#include "Preview.h"
 #include "external/imgui/backends/imgui_impl_win32.h"
 #include <windows.h>
+#include <shellapi.h>
+#include <objbase.h>
 
 // Forward declarations
 #include "RenderSystem.h"
@@ -26,6 +30,12 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         if ((wParam & 0xfff0) == SC_KEYMENU)
             return 0;
         break;
+    case WM_CLOSE:
+        // Alt+F4 would end RegisterUI without starting the desktop, and leave
+        // an empty screen. The screens have their own ways out.
+        if (!Preview::Enabled())
+            return 0;
+        break;
     case WM_DESTROY:
         ::PostQuitMessage(0);
         return 0;
@@ -33,16 +43,64 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
     return ::DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
+#ifdef _DEBUG
+// --preview [--dark|--light] [--shots <directory>], see Preview.h
+static void ReadPreviewArguments()
+{
+    int count = 0;
+    LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!arguments)
+        return;
+
+    Preview::Settings& preview = Preview::Get();
+    for (int i = 1; i < count; i++)
+    {
+        const std::wstring argument = arguments[i];
+        if (argument == L"--preview")
+            preview.enabled = true;
+        else if (argument == L"--dark" || argument == L"--light")
+        {
+            preview.themeGiven = true;
+            preview.dark = argument == L"--dark";
+        }
+        else if (argument == L"--scale" && i + 1 < count)
+            preview.scale = static_cast<float>(_wtof(arguments[++i]));
+        else if (argument == L"--size" && i + 1 < count)
+            swscanf_s(arguments[++i], L"%dx%d", &preview.width, &preview.height);
+        else if (argument == L"--shots" && i + 1 < count)
+            preview.shotsDirectory = arguments[++i];
+    }
+    if (!preview.enabled)
+        preview = Preview::Settings();
+    LocalFree(arguments);
+}
+#endif
+
 int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
 {
-    Application app;
+#ifdef _DEBUG
+    ReadPreviewArguments();
+#endif
 
-    if (!app.Initialize(hInstance)) {
-        return 1;
+    // Sharp text on scaled displays, and WIC for the QR code
+    ImGui_ImplWin32_EnableDpiAwareness();
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    int result = 1;
+    {
+        Application app;
+        if (app.Initialize(hInstance)) {
+            app.Run();
+            app.Shutdown();
+            result = 0;
+        }
     }
 
-    app.Run();
-    app.Shutdown();
+    // A request that is still on its way must not hold up the desktop, and
+    // must not find the services it uses torn down under it (BackgroundTask.h)
+    if (BackgroundWork::Active() > 0)
+        ExitProcess(result);
 
-    return 0;
+    CoUninitialize();
+    return result;
 }
