@@ -419,13 +419,10 @@ bool ConfigService::SetClientSecret(const std::wstring& clientSecret) {
 
 void ConfigService::UpdateServerConfig(const std::wstring& enforcement, int cacheHours, int maxAttempts, int lockoutMinutes) {
     try {
-        // Update 2FA enforcement
-        if (enforcement == L"all_users") {
-            config_.twofa.enabled = true;
-        } else if (enforcement == L"disabled") {
-            config_.twofa.enabled = false;
-        }
-        // Note: Could add more enforcement modes like "specific_users", "groups", etc.
+        // The enforcement is not stored: TwoFAEnabled is the installer's local
+        // switch, and the server decides per account at every sign-in. Writing
+        // "disabled" here would keep the second factor off on this machine
+        // after the server turned it back on.
         
         // Update cache settings  
         if (cacheHours > 0) {

@@ -19,7 +19,7 @@ msiexec /i DoubleCheck.msi /qn SERVER_ENDPOINT="https://2fa.example.com/api/v1" 
 
 | Property | Default | Meaning |
 |---|---|---|
-| `SERVER_ENDPOINT` | `http://localhost:8080/api/v1` | The server's API address, ending in `/api/v1` |
+| `SERVER_ENDPOINT` | `http://localhost:8080/api/v1` | The server's API address, ending in `/api/v1`. Must start with `https://`: the client refuses plain HTTP to anything but the machine itself (`localhost`, `127.x`, `[::1]`) and then treats the server as unreachable |
 | `ENROLLMENT_TOKEN` | none | Token from **Enrollment tokens** in the console. The machine registers with it at the next sign-in screen, then deletes it. Not written to MSI logs. |
 | `TWOFA_ENABLED` | `1` | `0` turns DoubleCheck off on this machine (plain Windows sign-in) |
 | `REQUIRE_FOR_RDP` | `1` | Ask for the second factor on RDP sign-ins. `0` also leaves the Windows password tile available in RDP sessions |

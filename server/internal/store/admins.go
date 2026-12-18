@@ -57,6 +57,44 @@ func (q *Q) UpdateAdmin(ctx context.Context, a *Admin) error {
 		a.UpdatedAt, a.TenantID, a.ID)
 }
 
+// SetAdminLastLogin records a successful sign-in without touching the rest of
+// the row, so that it cannot undo a concurrent change (disabling, a new role).
+func (q *Q) SetAdminLastLogin(ctx context.Context, tenantID, id string, now time.Time) error {
+	return q.execOne(ctx, `UPDATE admins SET last_login_at = ? WHERE tenant_id = ? AND id = ?`, now, tenantID, id)
+}
+
+// AdvanceAdminMFAStep stores the time step of an accepted authenticator code
+// and clears the failure count. It reports false when that step (or a later
+// one) was already used: the same code in two requests at once is accepted
+// once.
+func (q *Q) AdvanceAdminMFAStep(ctx context.Context, tenantID, id string, step int64, now time.Time) (bool, error) {
+	n, err := q.exec(ctx, `UPDATE admins SET mfa_last_step = ?, mfa_failed_attempts = 0, mfa_locked_until = NULL,
+			updated_at = ?
+		WHERE tenant_id = ? AND id = ? AND mfa_last_step < ?`, step, now, tenantID, id, step)
+	return n == 1, err
+}
+
+// RecordAdminMFAFailure counts a wrong authenticator code in one statement.
+// When the count reaches threshold, the administrator is locked until
+// now+lockFor and the count starts again. It returns the lock, if any.
+func (q *Q) RecordAdminMFAFailure(ctx context.Context, tenantID, id string, threshold int, lockFor time.Duration, now time.Time) (*time.Time, error) {
+	until := now.Add(lockFor)
+	if _, err := q.exec(ctx, `UPDATE admins SET
+			mfa_locked_until = CASE WHEN mfa_failed_attempts + 1 >= ? THEN ? ELSE mfa_locked_until END,
+			mfa_failed_attempts = CASE WHEN mfa_failed_attempts + 1 >= ? THEN 0 ELSE mfa_failed_attempts + 1 END
+		WHERE tenant_id = ? AND id = ?`, threshold, until, threshold, tenantID, id); err != nil {
+		return nil, err
+	}
+	var locked *time.Time
+	if err := q.get(ctx, &locked, `SELECT mfa_locked_until FROM admins WHERE tenant_id = ? AND id = ?`, tenantID, id); err != nil {
+		return nil, err
+	}
+	if locked != nil && locked.After(now) {
+		return locked, nil
+	}
+	return nil, nil
+}
+
 func (q *Q) DeleteAdmin(ctx context.Context, tenantID, id string) error {
 	return q.execOne(ctx, `DELETE FROM admins WHERE tenant_id = ? AND id = ?`, tenantID, id)
 }

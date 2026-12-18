@@ -121,8 +121,17 @@
         </RegistryKey>
       </Component>
 
+      <!--
+        The credential provider writes here as SYSTEM, RegisterUI as the signed-in
+        user (one file per account). Users may only add files to the folder and
+        change their own (CREATOR OWNER); they cannot delete or replace a file of
+        SYSTEM's, such as credprov.log, with a link to another file.
+        Users: list, add file, traverse, read attributes and permissions, synchronize.
+      -->
       <Component Id="LogsDirectory" Directory="LogsFolder" Guid="B5234567-1234-1234-1234-123456789012">
-        <CreateFolder />
+        <CreateFolder>
+          <PermissionEx Sddl="O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200A3;;;BU)(A;OICIIO;FA;;;CO)" />
+        </CreateFolder>
       </Component>
 
       <!-- Start RegisterUI instead of userinit.exe; RegisterUI starts userinit.exe itself. -->

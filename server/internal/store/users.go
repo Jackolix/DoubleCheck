@@ -158,33 +158,55 @@ func (q *Q) UpdateUser(ctx context.Context, u *User) error {
 		u.LastLoginAt, u.UpdatedAt, u.TenantID, u.ID)
 }
 
-// RecordFailedAttempt increments the failure counter atomically and locks the
-// user when threshold is reached. It returns the new counter and lock time.
+// RecordFailedAttempt counts a wrong code in one statement and locks the user
+// when threshold is reached; the count then starts again. It returns the
+// count and the lock time, if this attempt locked the user.
 func (q *Q) RecordFailedAttempt(ctx context.Context, tenantID, id string, threshold int, lockFor time.Duration, now time.Time) (int, *time.Time, error) {
-	if _, err := q.exec(ctx, `UPDATE users SET failed_attempts = failed_attempts + 1, updated_at = ?
-		WHERE tenant_id = ? AND id = ?`, now, tenantID, id); err != nil {
-		return 0, nil, err
-	}
-	var n int
-	if err := q.get(ctx, &n, `SELECT failed_attempts FROM users WHERE tenant_id = ? AND id = ?`, tenantID, id); err != nil {
-		return 0, nil, err
-	}
-	if n < threshold {
-		return n, nil, nil
-	}
 	until := now.Add(lockFor)
-	if _, err := q.exec(ctx, `UPDATE users SET locked_until = ?, failed_attempts = 0 WHERE tenant_id = ? AND id = ?`,
-		until, tenantID, id); err != nil {
+	if _, err := q.exec(ctx, `UPDATE users SET
+			locked_until = CASE WHEN failed_attempts + 1 >= ? THEN ? ELSE locked_until END,
+			failed_attempts = CASE WHEN failed_attempts + 1 >= ? THEN 0 ELSE failed_attempts + 1 END,
+			updated_at = ?
+		WHERE tenant_id = ? AND id = ?`, threshold, until, threshold, now, tenantID, id); err != nil {
 		return 0, nil, err
 	}
-	return n, &until, nil
+	var row struct {
+		N           int        `db:"failed_attempts"`
+		LockedUntil *time.Time `db:"locked_until"`
+	}
+	if err := q.get(ctx, &row, `SELECT failed_attempts, locked_until FROM users WHERE tenant_id = ? AND id = ?`, tenantID, id); err != nil {
+		return 0, nil, err
+	}
+	if row.N == 0 && row.LockedUntil != nil && row.LockedUntil.After(now) {
+		return threshold, row.LockedUntil, nil
+	}
+	return row.N, nil, nil
 }
 
-// RecordSuccessfulLogin clears failure state.
-func (q *Q) RecordSuccessfulLogin(ctx context.Context, tenantID, id string, now time.Time) error {
-	_, err := q.exec(ctx, `UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login_at = ?, updated_at = ?
-		WHERE tenant_id = ? AND id = ?`, now, now, tenantID, id)
-	return err
+// RecordSuccessfulLogin clears failure state, unless the user is locked: a
+// right code in a request that raced the wrong codes which locked the user
+// does not count. It reports whether the user was not locked.
+func (q *Q) RecordSuccessfulLogin(ctx context.Context, tenantID, id string, now time.Time) (bool, error) {
+	n, err := q.exec(ctx, `UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login_at = ?, updated_at = ?
+		WHERE tenant_id = ? AND id = ? AND (locked_until IS NULL OR locked_until <= ?)`, now, now, tenantID, id, now)
+	return n == 1, err
+}
+
+// RenameUser stores the account name a user signs in with now (renamed in
+// Windows), and nothing else: a full-row update from a copy read earlier could
+// undo a lock or a cleared enrollment code written in the meantime.
+func (q *Q) RenameUser(ctx context.Context, tenantID, id, username, domain string, now time.Time) error {
+	return q.execOne(ctx, `UPDATE users SET username = ?, domain = ?, username_norm = ?, domain_norm = ?, updated_at = ?
+		WHERE tenant_id = ? AND id = ?`, username, domain, NormalizeName(username), NormalizeName(domain), now, tenantID, id)
+}
+
+// ConsumeEnrollmentCode clears a user's enrollment code if it is still the
+// one with this hash and has not expired. Only one request can use a code.
+func (q *Q) ConsumeEnrollmentCode(ctx context.Context, tenantID, id, codeHash string, now time.Time) (bool, error) {
+	n, err := q.exec(ctx, `UPDATE users SET enrollment_code_hash = NULL, enrollment_code_expires_at = NULL, updated_at = ?
+		WHERE tenant_id = ? AND id = ? AND enrollment_code_hash = ? AND enrollment_code_expires_at > ?`,
+		now, tenantID, id, codeHash, now)
+	return n == 1, err
 }
 
 // CountLocalUsers counts the local accounts of a machine (deleted with it).

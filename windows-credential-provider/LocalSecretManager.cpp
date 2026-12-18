@@ -172,6 +172,7 @@ bool LocalSecretManager::StoreSecret(const std::string& userKey, const std::stri
 
     if (!WriteRecord(userKey, record))
         return false;
+    ClearFailures(userKey); // the user just proved the factor online
     Log(L"Stored offline secret for " + Widen(userKey) + (record.tpm ? L" (TPM)" : L" (DPAPI)"));
     return true;
 }
@@ -191,6 +192,79 @@ void LocalSecretManager::Touch(const std::string& userKey)
         return;
     record.validUntil = static_cast<int64_t>(time(nullptr)) + int64_t(record.maxDays) * 86400;
     WriteRecord(userKey, record);
+    ClearFailures(userKey);
+}
+
+// ------------------------------------------------- wrong offline codes
+//
+// Offline, nothing else limits guessing: each wrong code is counted under
+// "<user>#failures" (same protected key). From the third one on, the next try
+// has to wait (30 s, doubling up to an hour); after kMaxFailures the secret is
+// deleted and the user has to sign in online again.
+
+namespace
+{
+    const int kFreeFailures = 3;
+    const int kMaxFailures = 20;
+    const int64_t kMaxDelaySeconds = 3600;
+
+    int64_t FailureDelay(int64_t failures)
+    {
+        if (failures < kFreeFailures)
+            return 0;
+        int64_t delay = 30;
+        for (int64_t i = kFreeFailures; i < failures && delay < kMaxDelaySeconds; ++i)
+            delay *= 2;
+        return delay < kMaxDelaySeconds ? delay : kMaxDelaySeconds;
+    }
+}
+
+bool LocalSecretManager::ReadFailures(const std::string& userKey, int64_t& count, int64_t& last)
+{
+    count = 0;
+    last = 0;
+    HKEY hKey = OpenStore(false);
+    if (!hKey) return false;
+    std::wstring name = Widen(userKey + "#failures");
+    BYTE data[16] = {};
+    DWORD size = sizeof(data);
+    LONG result = RegQueryValueExW(hKey, name.c_str(), nullptr, nullptr, data, &size);
+    RegCloseKey(hKey);
+    if (result != ERROR_SUCCESS || size != sizeof(data))
+        return false;
+    count = GetInt64(&data[0]);
+    last = GetInt64(&data[8]);
+    return true;
+}
+
+void LocalSecretManager::RecordFailure(const std::string& userKey, int64_t now)
+{
+    int64_t count = 0, last = 0;
+    ReadFailures(userKey, count, last);
+    ++count;
+    if (count >= kMaxFailures)
+    {
+        Log(L"Too many wrong offline codes - deleted the offline secret of " + Widen(userKey), true);
+        RemoveSecret(userKey);
+        return;
+    }
+    std::vector<BYTE> data;
+    PutInt64(data, count);
+    PutInt64(data, now);
+    HKEY hKey = OpenStore(true);
+    if (!hKey) return;
+    std::wstring name = Widen(userKey + "#failures");
+    RegSetValueExW(hKey, name.c_str(), 0, REG_BINARY, data.data(), static_cast<DWORD>(data.size()));
+    RegCloseKey(hKey);
+}
+
+void LocalSecretManager::ClearFailures(const std::string& userKey)
+{
+    HKEY hKey = OpenStore(true);
+    if (!hKey) return;
+    std::wstring name = Widen(userKey + "#failures");
+    RegDeleteValueW(hKey, name.c_str());
+    RegCloseKey(hKey);
 }
 
 bool LocalSecretManager::ValidateWithLocalSecret(const std::string& userKey, const std::string& code)
@@ -207,6 +281,19 @@ bool LocalSecretManager::ValidateWithLocalSecret(const std::string& userKey, con
         _lastError = "Offline sign-in expired; connect to the network to sign in";
         RemoveSecret(userKey);
         return false;
+    }
+
+    int64_t failures = 0, lastFailure = 0;
+    if (ReadFailures(userKey, failures, lastFailure))
+    {
+        const int64_t wait = FailureDelay(failures);
+        // A clock set back counts as "not waited yet"
+        if (wait > 0 && (now < lastFailure || now - lastFailure < wait))
+        {
+            const int64_t left = now < lastFailure ? wait : wait - (now - lastFailure);
+            _lastError = "Too many wrong codes. Try again in " + std::to_string((left + 59) / 60) + " minute(s)";
+            return false;
+        }
     }
 
     std::string secret;
@@ -232,9 +319,11 @@ bool LocalSecretManager::ValidateWithLocalSecret(const std::string& userKey, con
     if (!ok)
     {
         _lastError = "The code is not valid";
+        RecordFailure(userKey, now);
         return false;
     }
     WriteRecord(userKey, record);
+    ClearFailures(userKey);
     return true;
 }
 
@@ -244,6 +333,7 @@ bool LocalSecretManager::RemoveSecret(const std::string& userKey)
     if (!hKey) return false;
     std::wstring name = Widen(userKey);
     LONG result = RegDeleteValueW(hKey, name.c_str());
+    RegDeleteValueW(hKey, (name + L"#failures").c_str());
     RegCloseKey(hKey);
     if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND)
     {

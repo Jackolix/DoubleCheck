@@ -90,3 +90,35 @@ func TestDirectorySyncBySID(t *testing.T) {
 		}
 	}
 }
+
+// TestSameDirectoryTarget checks when the stored bind password or client
+// secret may be reused: only for the same server or tenant, the same account
+// and no weaker certificate check.
+func TestSameDirectoryTarget(t *testing.T) {
+	stored := &store.DirectoryConfig{Provider: ProviderLDAP,
+		Config: `{"ldap":{"url":"ldaps://dc1.corp.local:636","bind_dn":"CN=svc,DC=corp","insecure_skip_verify":false},` +
+			`"entra":{"tenant_id":"T1","client_id":"C1"}}`}
+	ldap := func(url, bind string, skip bool) DirectorySettings {
+		return DirectorySettings{Provider: ProviderLDAP, LDAP: LDAPSettings{URL: url, BindDN: bind, InsecureSkipVerify: skip}}
+	}
+	entra := func(tenant, client string) DirectorySettings {
+		return DirectorySettings{Provider: ProviderEntra, Entra: EntraSettings{TenantID: tenant, ClientID: client}}
+	}
+	for name, c := range map[string]struct {
+		ds   DirectorySettings
+		want bool
+	}{
+		"same LDAP target":      {ldap("ldaps://DC1.corp.local:636", "cn=svc,dc=corp", false), true},
+		"other LDAP server":     {ldap("ldaps://attacker:636", "CN=svc,DC=corp", false), false},
+		"other bind account":    {ldap("ldaps://dc1.corp.local:636", "CN=other,DC=corp", false), false},
+		"certificate check off": {ldap("ldaps://dc1.corp.local:636", "CN=svc,DC=corp", true), false},
+		"same Entra ID app":     {entra("t1", "c1"), true},
+		"other Entra ID tenant": {entra("T2", "C1"), false},
+		"other Entra ID app":    {entra("T1", "C2"), false},
+		"no provider":           {DirectorySettings{Provider: ProviderNone}, false},
+	} {
+		if got := sameDirectoryTarget(stored, c.ds); got != c.want {
+			t.Errorf("%s: got %v, want %v", name, got, c.want)
+		}
+	}
+}

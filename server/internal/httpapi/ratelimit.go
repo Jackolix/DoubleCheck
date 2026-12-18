@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"net/netip"
 	"sync"
 	"time"
 
@@ -43,6 +44,11 @@ type limiters struct {
 	calls   int
 }
 
+// maxBuckets bounds the memory of the limiter. Beyond it, buckets idle for a
+// minute are dropped; if that is not enough, new clients are refused until
+// buckets expire (an attacker with that many addresses is flooding the server).
+const maxBuckets = 200_000
+
 type bucket struct {
 	lim  *rate.Limiter
 	seen time.Time
@@ -64,6 +70,16 @@ func (l *limiters) take(key string, lim limit) bool {
 	}
 	b, ok := l.buckets[key]
 	if !ok {
+		if len(l.buckets) >= maxBuckets {
+			for k, b := range l.buckets {
+				if now.Sub(b.seen) > time.Minute {
+					delete(l.buckets, k)
+				}
+			}
+			if len(l.buckets) >= maxBuckets {
+				return false
+			}
+		}
 		b = &bucket{lim: rate.NewLimiter(rate.Every(lim.every), lim.burst)}
 		l.buckets[key] = b
 	}
@@ -71,7 +87,22 @@ func (l *limiters) take(key string, lim limit) bool {
 	return b.lim.Allow()
 }
 
+// clientKey is the address a client is limited by. An IPv6 client usually
+// has a whole /64 to pick addresses from, so it counts as one client.
+func clientKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || !a.Is6() || a.Is4In6() {
+		return ip
+	}
+	p, err := a.Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
+}
+
 func (l *limiters) allow(operationID, ip string) error {
+	ip = clientKey(ip)
 	if !l.take("g|"+ip, globalLimit) {
 		return app.TooMany("too many requests; slow down")
 	}

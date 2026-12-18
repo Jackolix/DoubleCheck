@@ -672,6 +672,9 @@ bool YubiKeyInterface::ParseOATHResponse(const BYTE* response, DWORD respLen, st
         BYTE len = response[1];
         if (len >= 5 && respLen >= len + 2) {
             BYTE digits = response[2];
+            if (digits < 6 || digits > 8) {
+                return false; // OATH codes have 6 to 8 digits; anything else is not a YubiKey answer
+            }
             DWORD code = 0;
             
             // Extract OTP code (big endian)

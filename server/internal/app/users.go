@@ -198,8 +198,12 @@ func (a *App) consumeEnrollmentCode(ctx context.Context, u *store.User, code str
 		!u.EnrollmentCodeExpiresAt.After(a.now()) || hashToken(normalizeHumanCode(code)) != *u.EnrollmentCodeHash {
 		return false
 	}
-	u.EnrollmentCodeHash, u.EnrollmentCodeExpiresAt, u.UpdatedAt = nil, nil, a.now()
-	return a.Store.UpdateUser(ctx, u) == nil
+	ok, err := a.Store.ConsumeEnrollmentCode(ctx, u.TenantID, u.ID, *u.EnrollmentCodeHash, a.now())
+	if !ok || err != nil {
+		return false // used by a concurrent request, or expired since
+	}
+	u.EnrollmentCodeHash, u.EnrollmentCodeExpiresAt = nil, nil
+	return true
 }
 
 // ------------------------------------------------------ console methods

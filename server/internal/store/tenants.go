@@ -1,6 +1,9 @@
 package store
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 func (q *Q) CreateTenant(ctx context.Context, t *Tenant) error {
 	_, err := q.exec(ctx, `INSERT INTO tenants (id, slug, name, kind, enabled, data_key, settings, created_at, updated_at)
@@ -52,6 +55,12 @@ func (q *Q) ListTenantIDs(ctx context.Context) ([]string, error) {
 func (q *Q) UpdateTenant(ctx context.Context, t *Tenant) error {
 	return q.execOne(ctx, `UPDATE tenants SET name = ?, enabled = ?, settings = ?, updated_at = ? WHERE id = ?`,
 		t.Name, t.Enabled, t.Settings, t.UpdatedAt, t.ID)
+}
+
+// SetTenantSettings stores a tenant's settings only, so that saving them cannot
+// undo a concurrent change of its name or a platform administrator disabling it.
+func (q *Q) SetTenantSettings(ctx context.Context, id, settings string, now time.Time) error {
+	return q.execOne(ctx, `UPDATE tenants SET settings = ?, updated_at = ? WHERE id = ?`, settings, now, id)
 }
 
 func (q *Q) DeleteTenant(ctx context.Context, id string) error {

@@ -64,6 +64,15 @@ func (q *Q) AdvanceMethodCounters(ctx context.Context, m *Method, now time.Time)
 	return n == 1, err
 }
 
+// SetYubiKeyPublicID pins a Yubico OTP method to the public ID of the key it
+// was first used with. It touches nothing else, so it cannot set the replay
+// counters back that AdvanceMethodCounters just stored.
+func (q *Q) SetYubiKeyPublicID(ctx context.Context, tenantID, id, publicID string) error {
+	_, err := q.exec(ctx, `UPDATE mfa_methods SET yubikey_public_id = ? WHERE tenant_id = ? AND id = ? AND yubikey_public_id IS NULL`,
+		publicID, tenantID, id)
+	return err
+}
+
 // ClearPrimary unsets the primary flag on all of a user's methods.
 func (q *Q) ClearPrimary(ctx context.Context, tenantID, userID string) error {
 	_, err := q.exec(ctx, `UPDATE mfa_methods SET is_primary = ? WHERE tenant_id = ? AND user_id = ?`, false, tenantID, userID)

@@ -169,8 +169,8 @@ func (a *App) SaveDirectory(ctx context.Context, actor Actor, ds DirectorySettin
 			return nil, err
 		}
 		c.Secret = &enc
-	case old != nil && old.Provider == ds.Provider:
-		c.Secret = old.Secret // keep the stored secret while the provider stays the same
+	case old != nil && old.Provider == ds.Provider && sameDirectoryTarget(old, ds):
+		c.Secret = old.Secret // keep the stored secret while it goes to the same directory account
 	}
 	if c.Enabled && c.Secret == nil {
 		return nil, Invalid("enter the bind password / client secret to enable sync")
@@ -218,11 +218,36 @@ func (a *App) directorySecret(ctx context.Context, tenantID string, ds Directory
 	if err != nil || c.Secret == nil || c.Provider != ds.Provider {
 		return "", Invalid("enter the bind password / client secret")
 	}
+	if !sameDirectoryTarget(c, ds) {
+		return "", Invalid("the server, account or certificate check changed: enter the bind password / client secret again")
+	}
 	cipher, err := a.tenantCipherByID(ctx, tenantID)
 	if err != nil {
 		return "", err
 	}
 	return cipher.DecryptString("directory.secret", tenantID, *c.Secret)
+}
+
+// sameDirectoryTarget reports whether settings send the stored secret where
+// it was meant to go: the same LDAP server and bind account with the same
+// certificate check, or the same Entra ID tenant and app. Otherwise whoever
+// may change the settings could have the server send the stored password to a
+// server of their own.
+func sameDirectoryTarget(stored *store.DirectoryConfig, ds DirectorySettings) bool {
+	var sc storedDirectoryConfig
+	if err := json.Unmarshal([]byte(stored.Config), &sc); err != nil {
+		return false
+	}
+	switch ds.Provider {
+	case ProviderLDAP:
+		return strings.EqualFold(strings.TrimSpace(sc.LDAP.URL), strings.TrimSpace(ds.LDAP.URL)) &&
+			strings.EqualFold(strings.TrimSpace(sc.LDAP.BindDN), strings.TrimSpace(ds.LDAP.BindDN)) &&
+			(sc.LDAP.InsecureSkipVerify || !ds.LDAP.InsecureSkipVerify)
+	case ProviderEntra:
+		return strings.EqualFold(strings.TrimSpace(sc.Entra.TenantID), strings.TrimSpace(ds.Entra.TenantID)) &&
+			strings.EqualFold(strings.TrimSpace(sc.Entra.ClientID), strings.TrimSpace(ds.Entra.ClientID))
+	}
+	return false
 }
 
 // DirectoryTest is the result of a connection test.

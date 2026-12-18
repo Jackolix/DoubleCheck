@@ -231,6 +231,30 @@ func TestAdminTwoFactorLogin(t *testing.T) {
 	b.must(401, "POST", "/api/v1/auth/login/mfa", map[string]any{"code": "123456"})
 	b.must(200, "POST", "/api/v1/auth/login/mfa", map[string]any{"code": totpNow(t, secret, s.Clock.Now())})
 	b.must(200, "GET", "/api/v1/auth/me", nil)
+
+	login := func() *client {
+		t.Helper()
+		c := s.browser()
+		c.must(200, "POST", "/api/v1/auth/login", map[string]any{"email": "owner@example.com", "password": testPassword})
+		return c
+	}
+	// The code just used is not accepted again.
+	login().must(401, "POST", "/api/v1/auth/login/mfa", map[string]any{"code": totpNow(t, secret, s.Clock.Now())})
+
+	// Wrong codes are counted per administrator, across sign-ins: after five,
+	// even the right code is refused until the lock ends.
+	s.Clock.Advance(30 * time.Second)
+	for i := 0; i < 3; i++ {
+		login().must(401, "POST", "/api/v1/auth/login/mfa", map[string]any{"code": "123456"})
+	}
+	c := login()
+	c.must(401, "POST", "/api/v1/auth/login/mfa", map[string]any{"code": "123456"})
+	c.must(401, "POST", "/api/v1/auth/login/mfa", map[string]any{"code": totpNow(t, secret, s.Clock.Now())})
+	login().must(401, "POST", "/api/v1/auth/login/mfa", map[string]any{"code": totpNow(t, secret, s.Clock.Now())})
+	s.Clock.Advance(15 * time.Minute)
+	c = login()
+	c.must(200, "POST", "/api/v1/auth/login/mfa", map[string]any{"code": totpNow(t, secret, s.Clock.Now())})
+	c.must(200, "GET", "/api/v1/auth/me", nil)
 }
 
 func TestMultiTenantIsolation(t *testing.T) {

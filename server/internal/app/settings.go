@@ -323,7 +323,7 @@ func (a *App) UpdateSettings(ctx context.Context, actor Actor, s Settings) (Sett
 	old := parseSettings(t.Settings)
 	raw, _ := json.Marshal(s)
 	t.Settings, t.UpdatedAt = string(raw), a.now()
-	if err := a.Store.UpdateTenant(ctx, t); err != nil {
+	if err := a.Store.SetTenantSettings(ctx, t.ID, t.Settings, t.UpdatedAt); err != nil {
 		return Settings{}, err
 	}
 	a.audit(ctx, actor, Event{Type: "settings.updated", Outcome: OutcomeInfo, Message: "Settings changed",

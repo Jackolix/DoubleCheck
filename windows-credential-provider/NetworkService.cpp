@@ -84,13 +84,18 @@ bool NetworkService::Initialize() {
     const auto& config = configService.GetConfig();
     std::wstring endpoint = config.server.endpoint;
     
-    // Parse endpoint URL (simple parsing for http://localhost:8080/api/v1)
-    if (endpoint.find(L"http://") == 0) {
+    // Parse endpoint URL (https://server/api/v1)
+    if (_wcsnicmp(endpoint.c_str(), L"http://", 7) == 0) {
         useHttps_ = false;
         endpoint = endpoint.substr(7); // Remove "http://"
-    } else if (endpoint.find(L"https://") == 0) {
+    } else if (_wcsnicmp(endpoint.c_str(), L"https://", 8) == 0) {
         useHttps_ = true;
         endpoint = endpoint.substr(8); // Remove "https://"
+    } else {
+        ApplicationLogger::GetInstance().LogError(L"The server address must start with https:// - " + config.server.endpoint, L"NetworkService");
+        WinHttpCloseHandle(hSession_);
+        hSession_ = nullptr;
+        return false;
     }
 
     // Extract host, port, and path
@@ -111,6 +116,21 @@ bool NetworkService::Initialize() {
     } else {
         serverHost_ = hostPort;
         serverPort_ = useHttps_ ? 443 : 80;
+    }
+
+    // Plain HTTP only to this machine itself (a test server): over the network,
+    // anyone in between could answer that an account needs no second factor,
+    // and read the machine credential and the secrets for offline sign-in.
+    if (!useHttps_) {
+        std::wstring host = serverHost_;
+        for (auto& c : host) c = towlower(c);
+        const bool loopback = host == L"localhost" || host == L"[::1]" || host.rfind(L"127.", 0) == 0;
+        if (!loopback) {
+            ApplicationLogger::GetInstance().LogError(L"Refusing plain HTTP to " + serverHost_ + L": the server address must start with https://", L"NetworkService");
+            WinHttpCloseHandle(hSession_);
+            hSession_ = nullptr;
+            return false;
+        }
     }
 
     // Create connection handle

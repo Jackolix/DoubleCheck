@@ -40,20 +40,23 @@ const (
 )
 
 type Admin struct {
-	ID           string     `db:"id"`
-	TenantID     string     `db:"tenant_id"`
-	Email        string     `db:"email"`
-	EmailNorm    string     `db:"email_norm"`
-	Name         string     `db:"name"`
-	Role         string     `db:"role"`
-	PasswordHash string     `db:"password_hash"`
-	MFASecret    *string    `db:"mfa_secret"` // encrypted
-	MFAEnabled   bool       `db:"mfa_enabled"`
-	MFALastStep  int64      `db:"mfa_last_step"`
-	Disabled     bool       `db:"disabled"`
-	LastLoginAt  *time.Time `db:"last_login_at"`
-	CreatedAt    time.Time  `db:"created_at"`
-	UpdatedAt    time.Time  `db:"updated_at"`
+	ID           string  `db:"id"`
+	TenantID     string  `db:"tenant_id"`
+	Email        string  `db:"email"`
+	EmailNorm    string  `db:"email_norm"`
+	Name         string  `db:"name"`
+	Role         string  `db:"role"`
+	PasswordHash string  `db:"password_hash"`
+	MFASecret    *string `db:"mfa_secret"` // encrypted
+	MFAEnabled   bool    `db:"mfa_enabled"`
+	MFALastStep  int64   `db:"mfa_last_step"`
+	// Wrong authenticator codes since the last right one, and the lock they caused.
+	MFAFailedAttempts int        `db:"mfa_failed_attempts"`
+	MFALockedUntil    *time.Time `db:"mfa_locked_until"`
+	Disabled          bool       `db:"disabled"`
+	LastLoginAt       *time.Time `db:"last_login_at"`
+	CreatedAt         time.Time  `db:"created_at"`
+	UpdatedAt         time.Time  `db:"updated_at"`
 }
 
 type Session struct {

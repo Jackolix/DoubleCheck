@@ -216,8 +216,8 @@ func (a *App) loginTenant(ctx context.Context, in LoginInput) (*store.Tenant, er
 
 func (a *App) finishLogin(ctx context.Context, s *AdminSession, ip string) {
 	now := a.now()
-	s.Admin.LastLoginAt, s.Admin.UpdatedAt = &now, now
-	if err := a.Store.UpdateAdmin(ctx, s.Admin); err != nil {
+	s.Admin.LastLoginAt = &now
+	if err := a.Store.SetAdminLastLogin(ctx, s.Admin.TenantID, s.Admin.ID, now); err != nil {
 		a.Log.Error("update last login", "err", err)
 	}
 	a.audit(ctx, s.Actor(ip), Event{Type: "admin.login", Outcome: OutcomeSuccess, Message: "Signed in"})
@@ -237,7 +237,13 @@ func (a *App) LoginMFA(ctx context.Context, token, code, ip string) (*AdminSessi
 		return nil, Unauthorized("the sign-in timed out; start again")
 	}
 	if err := a.checkAdminTOTP(ctx, s.Admin, code); err != nil {
-		a.audit(ctx, s.Actor(ip), Event{Type: "admin.login", Outcome: OutcomeFailure, Message: "Wrong authenticator code"})
+		msg := "Wrong authenticator code"
+		if errors.Is(err, errAdminMFALocked) {
+			// Locked: this half-finished sign-in is over; start again after the lock.
+			_ = a.Store.DeleteSession(ctx, s.Session.ID)
+			msg = "Too many wrong authenticator codes"
+		}
+		a.audit(ctx, s.Actor(ip), Event{Type: "admin.login", Outcome: OutcomeFailure, Message: msg})
 		return nil, err
 	}
 	if err := a.Store.CompleteSessionMFA(ctx, s.Session.ID); err != nil {
@@ -264,13 +270,41 @@ func (a *App) checkAdminTOTP(ctx context.Context, admin *store.Admin, code strin
 	if err != nil {
 		return err
 	}
-	step, ok := otp.VerifyTOTP(key, code, a.now(), admin.MFALastStep, 1)
+	now := a.now()
+	if admin.MFALockedUntil != nil && admin.MFALockedUntil.After(now) {
+		return errAdminMFALocked
+	}
+	step, ok := otp.VerifyTOTP(key, code, now, admin.MFALastStep, 1)
+	if ok {
+		// Atomic, so that one code is accepted once even in parallel requests.
+		if ok, err = a.Store.AdvanceAdminMFAStep(ctx, admin.TenantID, admin.ID, step, now); err != nil {
+			return err
+		}
+	}
 	if !ok {
+		until, err := a.Store.RecordAdminMFAFailure(ctx, admin.TenantID, admin.ID, adminMFAThreshold, adminMFALock, now)
+		if err != nil {
+			return err
+		}
+		if until != nil {
+			admin.MFALockedUntil = until
+			return errAdminMFALocked
+		}
 		return Unauthorized("the code is not valid")
 	}
-	admin.MFALastStep, admin.UpdatedAt = step, a.now()
-	return a.Store.UpdateAdmin(ctx, admin)
+	admin.MFALastStep, admin.MFAFailedAttempts, admin.MFALockedUntil, admin.UpdatedAt = step, 0, nil, now
+	return nil
 }
+
+// Wrong authenticator codes an administrator may enter before code sign-in is
+// locked, and for how long. Counted per administrator in the database, so
+// neither more IP addresses nor more replicas give more guesses.
+const (
+	adminMFAThreshold = 5
+	adminMFALock      = 15 * time.Minute
+)
+
+var errAdminMFALocked = Unauthorized("too many wrong codes; try again in 15 minutes")
 
 func (a *App) newSession(ctx context.Context, admin *store.Admin, mfaPending bool, ip, ua string) (string, *store.Session, error) {
 	token := randomToken(32)

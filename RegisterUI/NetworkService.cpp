@@ -39,6 +39,18 @@ bool NetworkService::Initialize() {
 
     FileLogger::GetInstance().LogInfo("Using server " + serverHost_ + ":" + std::to_string(serverPort_) + serverPath_, "NetworkService");
 
+    // Plain HTTP only to this machine itself (a test server): enrollment sends
+    // the new factor's secret, which nobody on the network may read.
+    if (!useHttps_) {
+        std::string host = serverHost_;
+        for (auto& c : host) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+        const bool loopback = host == "localhost" || host == "[::1]" || host == "::1" || host.rfind("127.", 0) == 0;
+        if (!loopback) {
+            FileLogger::GetInstance().LogError("Refusing plain HTTP to " + serverHost_ + ": the server address must start with https://", "NetworkService");
+            return false;
+        }
+    }
+
     // Initialize WinHTTP
     hSession_ = WinHttpOpen(L"RegisterUI/1.0",
         WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,

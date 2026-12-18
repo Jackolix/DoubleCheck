@@ -27,6 +27,10 @@ your domain controllers).
   DoubleCheck refuses to send the bind password unencrypted.
 - *Skip certificate check* is for tests with a self-signed domain controller
   certificate only.
+- The stored bind password is only sent to the server and bind account it was
+  entered for. After changing the URL, the bind account or turning on *Skip
+  certificate check*, enter it again (also for *Test connection*). The same
+  holds for the Entra ID client secret and the tenant and client ID.
 - The bind account needs read access to users (and group membership); a
   normal domain user is enough.
 - Results are paged, so domains with more than 1,000 users sync completely.

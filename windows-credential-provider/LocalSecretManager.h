@@ -12,6 +12,9 @@
 //     (refreshed by every successful online sign-in), and
 //   - the last accepted TOTP time step, so a code cannot be used twice.
 //
+// Wrong offline codes are counted per user: after three, each try waits
+// longer (up to an hour); after twenty the secret is deleted.
+//
 
 #pragma once
 
@@ -62,6 +65,11 @@ private:
     };
 
     bool ReadRecord(const std::string& userKey, Record& record);
+
+    // Wrong offline codes of a user: count, time of the last one (unix time)
+    bool ReadFailures(const std::string& userKey, int64_t& count, int64_t& last);
+    void RecordFailure(const std::string& userKey, int64_t now);
+    void ClearFailures(const std::string& userKey);
     bool WriteRecord(const std::string& userKey, const Record& record);
 
     bool Seal(const std::string& secret, std::vector<BYTE>& sealed, bool& usedTpm);

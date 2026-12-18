@@ -36,6 +36,11 @@ A machine only falls back to offline checking when it **cannot reach the
 server at all**. If the server answers (wrong code, locked account, blocked
 machine), that answer is final.
 
+Offline, the machine counts wrong codes per user. After three, each further
+try has to wait (30 seconds, doubling up to an hour). After twenty, the
+machine deletes the offline secret: the user has to sign in online again. A
+right code, offline or online, resets the count.
+
 Offline, the machine checks the code against **its own clock**. A clock that
 is more than about 30 seconds off rejects the codes of an authenticator app.
 **Machines** in the console shows how far each machine's clock is from the

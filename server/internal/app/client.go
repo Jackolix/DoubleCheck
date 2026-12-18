@@ -137,7 +137,7 @@ func (a *App) findAccount(ctx context.Context, ms *MachineSession, acc Account) 
 	// The SID stays when the account or the machine is renamed; follow the names.
 	if u.Username != acc.Username || u.Domain != acc.Domain {
 		u.Username, u.Domain, u.UpdatedAt = acc.Username, acc.Domain, a.now()
-		if err := a.Store.UpdateUser(ctx, u); err != nil {
+		if err := a.Store.RenameUser(ctx, u.TenantID, u.ID, u.Username, u.Domain, u.UpdatedAt); err != nil {
 			return nil, err
 		}
 	}
@@ -231,7 +231,7 @@ func (a *App) followRename(ctx context.Context, u *store.User, acc Account) (*st
 		return u, nil
 	}
 	u.Username, u.Domain, u.UpdatedAt = acc.Username, strings.ToUpper(acc.Domain), a.now()
-	if err := a.Store.UpdateUser(ctx, u); err != nil {
+	if err := a.Store.RenameUser(ctx, u.TenantID, u.ID, u.Username, u.Domain, u.UpdatedAt); err != nil {
 		return nil, err
 	}
 	return u, nil
@@ -506,10 +506,16 @@ func (a *App) Verify(ctx context.Context, ms *MachineSession, in VerifyInput, ip
 	}
 
 	if matched.YubiKeyPublicID != nil && matched.Type == store.MethodYubiKeyOTP {
-		_ = a.Store.UpdateMethod(ctx, matched) // remember the key's public ID after first use
+		// Remember the key's public ID after first use
+		if err := a.Store.SetYubiKeyPublicID(ctx, ms.Tenant.ID, matched.ID, *matched.YubiKeyPublicID); err != nil {
+			a.Log.Error("store YubiKey public ID", "method", matched.ID, "err", err)
+		}
 	}
-	if err := a.Store.RecordSuccessfulLogin(ctx, ms.Tenant.ID, u.ID, now); err != nil {
+	if notLocked, err := a.Store.RecordSuccessfulLogin(ctx, ms.Tenant.ID, u.ID, now); err != nil {
 		return nil, err
+	} else if !notLocked {
+		// Wrong codes in parallel requests locked the account while this one was checked.
+		return record(res.fail("ACCOUNT_LOCKED", "Too many wrong codes. Try again later or ask your administrator.")), nil
 	}
 	if !technician {
 		a.linkSID(ctx, ms, u, in.Account, ip)

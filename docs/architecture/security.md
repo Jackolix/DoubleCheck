@@ -10,8 +10,11 @@
   credentials (Network Level Authentication) go through DoubleCheck instead of
   signing in directly. See [Sign-in options](#sign-in-options).
 - **Guessing codes:** per-user lockout after N wrong codes (shared by all
-  machines), rate limits per machine and per IP address, and codes that are
-  only valid for ±30 seconds.
+  machines; a right code in a request that raced the locking ones does not
+  count), rate limits per machine and per IP address (an IPv6 /64 counts as
+  one address), and codes that are only valid for ±30 seconds. Offline, each
+  machine counts wrong codes per user: after three, every try waits longer
+  (up to an hour), and after twenty the offline secret is deleted.
 - **Replayed codes:** every accepted TOTP time step, HOTP counter and Yubico
   OTP counter is stored; the same code is never accepted twice, also not by
   two requests racing each other.
@@ -41,7 +44,14 @@ copy a known TOTP seed onto another user's row.
 
 - Cookie session (`HttpOnly`, `Secure` behind HTTPS, `SameSite=Strict`) plus a
   required `X-Requested-With` header on writes (CSRF).
-- Optional TOTP for administrators, with replay protection.
+- Optional TOTP for administrators, with replay protection (also against the
+  same code in parallel requests). Five wrong codes lock code sign-in for that
+  administrator for 15 minutes, counted in the database across IP addresses
+  and replicas.
+- The stored directory bind password or Entra client secret is only used for
+  the server, bind account and certificate check (or Entra tenant and app) it
+  was entered for. Changing any of them in the console asks for it again, so a
+  console administrator cannot have it sent to a server of their own.
 - Content Security Policy without inline scripts, `frame-ancestors 'none'`.
 - Every request is validated against the OpenAPI schema before it reaches a handler.
 - Failed sign-ins take the same time whether the account exists or not.
