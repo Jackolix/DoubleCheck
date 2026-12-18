@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowDown, ArrowUp, Plus, Search, Trash2, X } from "lucide-react"
+import { ArrowDown, ArrowUp, Plus, Search, Trash2, TriangleAlert, X } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { Link } from "react-router"
 import { toast } from "sonner"
@@ -141,20 +141,81 @@ function GroupPicker({ groups, onChange }: { groups: Policy["groups"]; onChange:
   )
 }
 
-/** What is being edited: the default policy, an existing group policy, or a new one. */
-type Editing = { kind: "default" } | { kind: "policy"; index: number } | { kind: "new" }
+/** What is being edited: the default policy, an existing group policy, or a new one
+ * (which may start with a different enforcement than the default policy's). */
+type Editing = { kind: "default" } | { kind: "policy"; index: number } | { kind: "new"; enforcement?: Policy["enforcement"] }
+
+/** Who follows the default policy besides the users no group policy matches. */
+function othersOnDefault(settings: Settings): string {
+  return settings.local_accounts === "included"
+    ? "accounts DoubleCheck does not know yet and local accounts"
+    : "accounts DoubleCheck does not know yet"
+}
+
+/** Under "Nobody" in the default policy: how to ask only the members of some groups. */
+function OptInHint({ settings, hasDirectory, onAddPolicy }: { settings: Settings; hasDirectory: boolean; onAddPolicy?: () => void }) {
+  return (
+    <div className="space-y-2 rounded-md border bg-muted/40 px-3 py-2.5 text-xs">
+      <p>
+        To ask only some users, keep this and add a policy with <strong>Everyone</strong> for their directory groups. Everyone else
+        signs in with the password alone, including {othersOnDefault(settings)}.
+      </p>
+      {hasDirectory ? (
+        onAddPolicy && (
+          <Button type="button" size="sm" variant="outline" onClick={onAddPolicy}>
+            <Plus className="size-4" /> Save and add a group policy
+          </Button>
+        )
+      ) : (
+        <p className="text-muted-foreground">
+          Group policies need{" "}
+          <Link to="/directory" className="text-foreground underline underline-offset-2">
+            directory sync
+          </Link>
+          .
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** Shown above the list while the default policy asks nobody. */
+function NobodyWarning({ settings }: { settings: Settings }) {
+  const groupsAsk = settings.policies.some((p) => p.enforcement !== "disabled")
+  return (
+    <div role="alert" className="mb-4 flex gap-3 rounded-lg bg-locked-soft px-4 py-3">
+      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-locked" />
+      <div className="space-y-1">
+        <p className="font-semibold">
+          {groupsAsk ? "Accounts outside your group policies sign in without a second factor" : "No account is asked for a second factor"}
+        </p>
+        <p className="text-muted-foreground">
+          {groupsAsk
+            ? `The default policy asks nobody. That covers users in none of the groups above, ${othersOnDefault(settings)}. A user left out of a group is not asked either.`
+            : "Sign-in works with the password alone on every protected machine. Change the default policy, or add a policy with Everyone for the groups that should be asked."}
+        </p>
+      </div>
+    </div>
+  )
+}
 
 function PolicyEditor({
   editing,
   settings,
   saving,
+  hasDirectory,
+  canWrite,
   onSave,
+  onSaveAndAddPolicy,
   onClose,
 }: {
   editing: Editing | null
   settings: Settings
   saving: boolean
+  hasDirectory: boolean
+  canWrite: boolean
   onSave: (next: Settings) => void
+  onSaveAndAddPolicy: (next: Settings) => void
   onClose: () => void
 }) {
   const [draft, setDraft] = useState<Policy | null>(null)
@@ -162,7 +223,11 @@ function PolicyEditor({
     if (!editing) return
     if (editing.kind === "policy") setDraft(settings.policies[editing.index])
     // A new policy starts from the default one: change what should differ.
-    else setDraft({ id: "", name: editing.kind === "default" ? "Default" : "", groups: [], ...rulesOf(settings) })
+    else {
+      const rules = rulesOf(settings)
+      if (editing.kind === "new" && editing.enforcement) rules.enforcement = editing.enforcement
+      setDraft({ id: "", name: editing.kind === "default" ? "Default" : "", groups: [], ...rules })
+    }
   }, [editing]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!editing || !draft) return null
@@ -208,7 +273,24 @@ function PolicyEditor({
           )}
 
           <Block title="Who needs a second factor">
-            <Choice value={draft.enforcement} options={enforcement} onChange={(v) => set({ enforcement: v })} />
+            <Choice
+              value={draft.enforcement}
+              options={enforcement}
+              onChange={(v) => set({ enforcement: v })}
+              extra={
+                isDefault
+                  ? {
+                      disabled: (
+                        <OptInHint
+                          settings={settings}
+                          hasDirectory={hasDirectory}
+                          onAddPolicy={canWrite && draft.allowed_methods.length > 0 && !saving ? () => onSaveAndAddPolicy({ ...settings, ...rulesOf(draft) }) : undefined}
+                        />
+                      ),
+                    }
+                  : undefined
+              }
+            />
           </Block>
 
           <Block title="Allowed second factors">
@@ -329,6 +411,7 @@ export function PoliciesPage() {
         )
       }
     >
+      {s.enforcement === "disabled" && <NobodyWarning settings={s} />}
       <ol className="divide-y rounded-lg border bg-card">
         {s.policies.map((p, i) => (
           <li key={p.id} className="flex flex-wrap items-start gap-x-4 gap-y-2 px-5 py-4">
@@ -420,7 +503,16 @@ export function PoliciesPage() {
         .
       </p>
 
-      <PolicyEditor editing={editing} settings={s} saving={save.isPending} onSave={(next) => save.mutate(next)} onClose={() => setEditing(null)} />
+      <PolicyEditor
+        editing={editing}
+        settings={s}
+        saving={save.isPending}
+        hasDirectory={hasDirectory}
+        canWrite={canWrite}
+        onSave={(next) => save.mutate(next)}
+        onSaveAndAddPolicy={(next) => save.mutate(next, { onSuccess: () => setEditing({ kind: "new", enforcement: "all_users" }) })}
+        onClose={() => setEditing(null)}
+      />
       {confirmDialog}
     </Page>
   )

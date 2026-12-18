@@ -66,10 +66,24 @@ policy.
 
 The user's page shows which policy applies to them.
 
+### Asking only the members of some groups
+
+Set the default policy to *Nobody* and add a policy with *Everyone* for the
+groups that should be asked. When you choose *Nobody* in the default policy,
+**Save and add a group policy** does both in one go.
+
+Everyone else then signs in with the password alone: users in none of those
+groups, accounts DoubleCheck does not know yet (for example new test
+accounts) and, unless **Settings → Local accounts** already says *Password
+only*, local accounts on every machine. A user who is left out of a group is
+not asked either, so the policy list shows a warning while the default policy
+asks nobody.
+
 ## Examples
 
 | Goal | Policy |
 |---|---|
 | Roll out department by department | Default: *Enrolled users only*. Policy "Finance" for the finance group: *Everyone* |
 | Stricter rules for administrators | Policy "Administrators" at the top: unlocking *every time*, Remote Desktop *always ask*, no offline sign-in |
+| Second factor only for administrators and remote staff | Default: *Nobody*. Policy "MFA" for those groups: *Everyone* |
 | Shared shop-floor terminals that lock often | Policy for that group: unlocking *after 30 minutes* |
