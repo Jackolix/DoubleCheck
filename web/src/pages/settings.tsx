@@ -22,16 +22,24 @@ function Group({ title, description, children }: { title: string; description?: 
 }
 
 const localAccounts = [
-  ["included", "Same as other accounts", "Each machine's local accounts are its own users: the administrator of PC01 enrolls on PC01 only."],
-  ["password_only", "Password only", "Local accounts are never asked for a second factor."],
+  [
+    "included",
+    "Same as other accounts",
+    "Local accounts need a second factor, following the default policy. Each one enrolls separately on its own machine: PC01\\Administrator and PC02\\Administrator are two users.",
+  ],
+  ["password_only", "Password only", "Local accounts sign in with their Windows password alone. Choose this if you keep them only for emergencies."],
 ] as const
 
 const lapsAccounts = [
-  ["password_only", "LAPS password only", "LAPS gives every machine its own password, changes it after use and records who read it."],
+  [
+    "password_only",
+    "LAPS password only",
+    "The LAPS password is enough. LAPS already gives every machine its own password, changes it after use and records who read it.",
+  ],
   [
     "technician_code",
     "Technician's code",
-    "Whoever signs in with the account enters their own user name and a code of their own second factor. Activity shows who used it. If this server cannot be reached, the LAPS password is enough.",
+    "After the LAPS password, the technician enters their own user name and a code from their own second factor. Activity shows which technician used the account. If this server cannot be reached, the LAPS password alone is enough.",
   ],
 ] as const
 
@@ -72,12 +80,13 @@ export function SettingsPage() {
       }
     >
       <div className="rounded-lg border bg-card px-6 py-6">
-        <Group title="Local accounts" description="Accounts that exist on one machine only, including Microsoft accounts.">
+        <Group title="Local accounts" description="Accounts that exist on one machine only, not in Active Directory or Entra ID. Microsoft accounts signed in on a PC count as local accounts. Each one appears under Users, tagged Local, after its first sign-in.">
           <Choice value={s.local_accounts} options={localAccounts} disabled={ro} onChange={(v) => set({ local_accounts: v })} />
           <fieldset className="pt-2">
             <legend className="mb-1">The account managed by Windows LAPS</legend>
             <p className="mb-3 text-xs text-muted-foreground">
-              The local administrator whose password LAPS rotates. It is shared by technicians, so it has no second factor of its own.
+              The local administrator whose password LAPS rotates. Technicians share it, so it never gets a second factor of its own. This
+              choice applies to it whatever you chose above.
             </p>
             <Choice value={s.laps_accounts} options={lapsAccounts} disabled={ro} onChange={(v) => set({ laps_accounts: v })} />
           </fieldset>
