@@ -390,11 +390,7 @@ INT_PTR CALLBACK CredentialUIManager::QRRegistrationDialogProc(HWND hDlg, UINT m
             if (pDialogData->response->qr_code_data.empty()) {
                 OutputDebugStringW(L"[2FA-DEBUG] ERROR: qr_code_data is empty in response!\n");
             } else {
-                std::wstring qrPreview = pDialogData->response->qr_code_data;
-                if (qrPreview.length() > 50) {
-                    qrPreview = qrPreview.substr(0, 50);
-                }
-                OutputDebugStringW((L"[2FA-DEBUG] QR code data length: " + std::to_wstring(pDialogData->response->qr_code_data.length()) + L", preview: " + qrPreview + L"\n").c_str());
+                OutputDebugStringW((L"[2FA-DEBUG] QR code data length: " + std::to_wstring(pDialogData->response->qr_code_data.length()) + L"\n").c_str());
             }
             
             pDialogData->hQRBitmap = NetworkService::GetInstance().CreateQRCodeBitmap(pDialogData->response->qr_code_data);
@@ -437,7 +433,6 @@ INT_PTR CALLBACK CredentialUIManager::QRRegistrationDialogProc(HWND hDlg, UINT m
                     verifyRequest.setup_token = pDialogData->response->setup_token;
                     verifyRequest.method_id = pDialogData->response->method_id;
                     
-                    OutputDebugStringW((L"[2FA-DEBUG] Using setup_token: " + verifyRequest.setup_token + L"\n").c_str());
                     OutputDebugStringW((L"[2FA-DEBUG] Using method_id: " + verifyRequest.method_id + L"\n").c_str());
                 } else {
                     OutputDebugStringW(L"[2FA-DEBUG] ERROR: pDialogData->response is null!\n");

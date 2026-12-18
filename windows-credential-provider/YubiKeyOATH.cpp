@@ -437,7 +437,7 @@ bool YubiKeyInterface::PutCredential(const OATHCredential& credential) {
         return false;
     }
     
-    // Debug output - log credential details
+    // Debug output - never the secret: any program in the session can read it
     std::ostringstream credDebug;
     credDebug << "[YubiKey-DEBUG] Programming credential:\n";
     credDebug << "  Name: " << credential.name << "\n";
@@ -447,12 +447,6 @@ bool YubiKeyInterface::PutCredential(const OATHCredential& credential) {
     credDebug << "  Counter: " << credential.counter << "\n";
     credDebug << "  Touch policy: " << credential.touch_policy << "\n";
     credDebug << "  Secret length: " << credential.secret.size() << " bytes\n";
-    credDebug << "  Secret (hex): ";
-    for (size_t i = 0; i < credential.secret.size(); i++) { // Show ALL bytes
-        credDebug << std::hex << std::uppercase << std::setfill('0') << std::setw(2) << (int)credential.secret[i];
-        if (i < credential.secret.size() - 1) credDebug << " ";
-    }
-    credDebug << "\n";
     OutputDebugStringA(credDebug.str().c_str());
     
     auto apdu = BuildPutAPDU(credential);
@@ -587,15 +581,8 @@ std::vector<BYTE> YubiKeyInterface::BuildPutAPDU(const OATHCredential& cred) {
 
     // NOTE: PUT command does NOT include Le byte (no response data expected)
     
-    // Debug output - log the APDU being sent
-    std::ostringstream debugMsg;
-    debugMsg << "[YubiKey-DEBUG] PUT APDU (" << apdu.size() << " bytes): ";
-    for (size_t i = 0; i < apdu.size(); i++) {
-        debugMsg << std::hex << std::uppercase << std::setfill('0') << std::setw(2) << (int)apdu[i];
-        if (i < apdu.size() - 1) debugMsg << " ";
-    }
-    debugMsg << "\n";
-    OutputDebugStringA(debugMsg.str().c_str());
+    // The APDU contains the secret: log its size only
+    OutputDebugStringA(("[YubiKey-DEBUG] PUT APDU: " + std::to_string(apdu.size()) + " bytes\n").c_str());
     
     return apdu;
 }

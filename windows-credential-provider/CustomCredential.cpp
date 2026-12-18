@@ -2754,7 +2754,7 @@ HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
         return S_OK;
     }
 
-    OutputDebugStringW((L"[2FA-DEBUG] YubiKey code generated successfully: " + otpCode + L"\n").c_str());
+    OutputDebugStringW(L"[2FA-DEBUG] YubiKey code generated successfully\n");
     pqcws->SetStatusMessage(L"YubiKey authenticated successfully!");
 
     return S_OK;

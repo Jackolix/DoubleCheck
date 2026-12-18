@@ -361,8 +361,6 @@ bool NetworkService::VerifyTOTP(const TOTPVerificationRequest& request, TOTPRegi
                               L"\",\"method_id\":\"" + escapedMethodId + L"\"}";
     std::wstring jsonResponse;
     
-    OutputDebugStringW((L"[2FA-DEBUG] TOTP verification JSON: " + jsonRequest + L"\n").c_str());
-    
     std::wstring path = serverPath_ + L"/client/enroll/verify";
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
         return ParseTOTPResponse(jsonResponse, response);
@@ -392,8 +390,6 @@ bool NetworkService::VerifyYubiKeyOATH(const TOTPVerificationRequest& request, T
                               L"\",\"setup_token\":\"" + escapedSetupToken + 
                               L"\",\"method_id\":\"" + escapedMethodId + L"\"}";
     std::wstring jsonResponse;
-    
-    OutputDebugStringW((L"[2FA-DEBUG] YubiKey OATH verification JSON: " + jsonRequest + L"\n").c_str());
     
     std::wstring path = serverPath_ + L"/client/enroll/verify";
     if (SendHttpRequest(path, jsonRequest, jsonResponse)) {
@@ -850,7 +846,6 @@ bool NetworkService::ParseTOTPResponse(const std::wstring& jsonResponse, TOTPReg
             size_t setupTokenEnd = jsonResponse.find(L"\"", setupTokenStart);
             if (setupTokenEnd != std::wstring::npos) {
                 response.setup_token = jsonResponse.substr(setupTokenStart, setupTokenEnd - setupTokenStart);
-                OutputDebugStringW((L"[2FA-DEBUG] Extracted setup_token: " + response.setup_token + L"\n").c_str());
             }
         } else {
             OutputDebugStringW(L"[2FA-DEBUG] setup_token field not found in response\n");
@@ -1354,11 +1349,7 @@ HBITMAP NetworkService::CreateQRCodeBitmap(const std::wstring& base64Data) {
         return nullptr;
     }
     
-    std::wstring preview = base64Data;
-    if (preview.length() > 100) {
-        preview = preview.substr(0, 100);
-    }
-    OutputDebugStringW((L"[2FA-DEBUG] base64Data length: " + std::to_wstring(base64Data.length()) + L", preview: " + preview + L"\n").c_str());
+    OutputDebugStringW((L"[2FA-DEBUG] base64Data length: " + std::to_wstring(base64Data.length()) + L"\n").c_str());
 
     try {
         // Extract base64 data after "data:image/png;base64,"
