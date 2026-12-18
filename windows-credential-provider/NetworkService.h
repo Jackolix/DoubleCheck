@@ -167,7 +167,7 @@ struct UserStatusResponse {
 
 // Machine registration request
 struct MachineRegistrationRequest {
-    std::wstring enrollment_token;  // from the installer (ENROLLMENT_TOKEN); empty for automatic registration
+    std::wstring enrollment_token;  // from the installer (ENROLLMENT_TOKEN); required by the server
     std::wstring machine_guid;
     std::wstring hostname;
     std::wstring ip_address;

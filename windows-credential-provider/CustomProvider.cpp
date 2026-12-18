@@ -362,12 +362,22 @@ bool CustomProvider::_CheckServerConnectivity()
             OutputDebugStringW(guidDebugMsg.c_str());
             
             if (clientSecret.empty()) {
+                // The server only registers machines that present an enrollment token.
+                std::wstring enrollmentToken = configService.GetEnrollmentToken();
+                if (enrollmentToken.empty()) {
+                    OutputDebugStringW(L"[2FA-DEBUG] Machine not registered and no enrollment token - skipping registration\n");
+                    ApplicationLogger::GetInstance().LogError(
+                        L"Machine is not registered and has no enrollment token. Reinstall with ENROLLMENT_TOKEN from the console (Enrollment tokens).",
+                        L"CustomProvider");
+                    return true; // Server reachable, but this machine cannot register
+                }
+
                 OutputDebugStringW(L"[2FA-DEBUG] No client secret found - attempting machine registration\n");
                 ApplicationLogger::GetInstance().LogInfo(L"Attempting machine registration (no client secret)", L"CustomProvider");
                 
-                // Attempt automatic machine registration
+                // Register the machine with the enrollment token from the installer
                 MachineRegistrationRequest regRequest;
-                regRequest.enrollment_token = configService.GetEnrollmentToken();
+                regRequest.enrollment_token = enrollmentToken;
                 regRequest.tpm_available = LocalSecretManager::IsTpmAvailable();
                 regRequest.machine_guid = configService.GetMachineGUID();
                 regRequest.hostname = _GetHostname();
