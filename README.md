@@ -1,14 +1,40 @@
 # DoubleCheck
 
-Second-factor sign-in for Windows. After the Windows password, users confirm
-their sign-in with a code from an authenticator app or a YubiKey, at the
-console, over RDP and on laptops that are offline.
+[![CI](https://github.com/Jackolix/DoubleCheck/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Jackolix/DoubleCheck/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/Jackolix/DoubleCheck)](https://github.com/Jackolix/DoubleCheck/releases/latest)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
-- **Windows client:** a credential provider on the sign-in screen, and
-  RegisterUI, which enrolls users at their first sign-in. Installed with an MSI
-  through Group Policy, Intune or SCCM.
-- **Server:** one binary that serves the API and the web console. It runs as a
-  Windows service, in one Docker container, or as a multi-tenant cloud service.
+**Self-hosted second-factor sign-in for Windows.** After the Windows password,
+users confirm their sign-in with a code from an authenticator app or a YubiKey:
+at the console, over Remote Desktop, and on laptops that are offline.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-overview-dark.png">
+  <img src="docs/images/console-overview-light.png" alt="Overview page of the web console: 9 of 11 users can pass the second factor, a chart of second-factor checks over 14 days, and recent activity">
+</picture>
+
+## Features
+
+- **Authenticator apps and YubiKeys.** Any TOTP app, or a YubiKey whose code
+  the client reads by itself.
+- **Enrollment at the first sign-in.** Users set up their own second factor
+  before the desktop starts, or with a code from an administrator.
+- **Offline sign-in.** Laptops check codes against a secret sealed by their TPM
+  when the server cannot be reached.
+- **Closes the side doors.** The client hides the sign-in options that would
+  skip the second factor and covers Remote Desktop sign-ins.
+- **Policies per directory group.** Decide who is asked, how often and with
+  what, for groups from Active Directory or Entra ID.
+- **Your own server.** One binary with the web console built in, as a Windows
+  service, a Docker container or a multi-tenant cloud service.
+
+| Every user's status at a glance | Second factors and offline machines per user |
+|---|---|
+| <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-users-dark.png">  <img src="docs/images/console-users-light.png" alt="List of users with their status: enrolled, locked or not enrolled"></picture> | <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-user-dark.png">  <img src="docs/images/console-user-light.png" alt="Page of one user with an authenticator app and a laptop that is allowed to sign in offline"></picture> |
+
+<sub>Screenshots show the web console with made-up data.</sub>
+
+## Ways to run the server
 
 | | Windows Server | Docker | Cloud (multi-tenant) |
 |---|---|---|---|
@@ -35,6 +61,12 @@ administrator. Then:
    app or YubiKey, and asks for a code at every later sign-in.
 
 For Windows Server and the cloud setup, see [Getting started](docs/getting-started.md).
+
+> [!IMPORTANT]
+> DoubleCheck changes how people get into their PCs. Try it on a test machine
+> first, keep a [break-glass account](docs/guides/administration.md#break-glass-accounts),
+> and read the [known limits](docs/architecture/security.md#known-limits). The
+> MSI is not code-signed yet, so Windows may warn about it.
 
 ## How a sign-in works
 
@@ -75,12 +107,19 @@ check the code against a secret sealed by their TPM. See
 - [Getting started](docs/getting-started.md)
 - Deployment: [Windows Server](docs/deployment/windows-server.md), [Docker](docs/deployment/docker.md),
   [Cloud (multi-tenant)](docs/deployment/cloud.md), [Windows client](docs/deployment/windows-client.md)
-- Guides: [Administration](docs/guides/administration.md), [Second factors](docs/guides/second-factors.md),
+- Guides: [Administration](docs/guides/administration.md), [Policies](docs/guides/policies.md), [Second factors](docs/guides/second-factors.md),
   [Offline sign-in](docs/guides/offline-sign-in.md), [Directory sync](docs/guides/directory-sync.md)
 - [Architecture](docs/architecture/overview.md), [Security model](docs/architecture/security.md)
 - Reference: [Configuration](docs/reference/configuration.md), [Command line](docs/reference/cli.md), [API](docs/reference/api.md)
 - [Development](docs/development.md)
 
+## Security
+
+Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
+The [security model](docs/architecture/security.md) says what DoubleCheck
+protects against and what it does not.
+
 ## License
 
-GPL-3.0. See [LICENSE](LICENSE).
+GPL-3.0. See [LICENSE](LICENSE). Licenses of the components it includes are in
+[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

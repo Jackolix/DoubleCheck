@@ -165,5 +165,5 @@ handed to DoubleCheck, which asks only for the second factor.
 
 ## Reporting a vulnerability
 
-Please report security issues privately to the maintainers instead of opening
-a public issue.
+Report security issues privately, not in a public issue. See
+[SECURITY.md](../../SECURITY.md).
