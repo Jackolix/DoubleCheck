@@ -298,6 +298,27 @@ bool TextField(const char* id, char* buffer, size_t bufferSize, float width) {
     return changed;
 }
 
+bool KeyOTPField(const char* id, char* buffer, size_t bufferSize, float width, bool enabled, bool takeFocus) {
+    const Palette& p = P();
+    // As in CodeInput: the input's own copy of the text must not outlive a check
+    if (!enabled && ImGui::GetActiveID() == ImGui::GetID(id)) ImGui::ClearActiveID();
+
+    ImGui::BeginDisabled(!enabled);
+    ImGui::PushFont(Theme::Mono(), Theme::TextBody);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(Px(12), Px(12)));
+    ImGui::SetNextItemWidth(width);
+    if (takeFocus) ImGui::SetKeyboardFocusHere();
+    const bool entered = ImGui::InputText(id, buffer, bufferSize, ImGuiInputTextFlags_EnterReturnsTrue);
+    if (ImGui::IsItemActive()) {
+        ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), p.primary,
+                                            ImGui::GetStyle().FrameRounding, 0, Px(1.5f));
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopFont();
+    ImGui::EndDisabled();
+    return entered && enabled;
+}
+
 bool CodeInput(const char* id, char* buffer, int digits, bool failed, bool enabled, bool takeFocus) {
     const Palette& p = P();
     const float boxWidth = Px(48), boxHeight = Px(58), gap = Px(8), groupGap = Px(22);

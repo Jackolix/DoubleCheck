@@ -1114,6 +1114,32 @@ paths:
               schema: { $ref: "#/components/schemas/ClientResult" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /client/enroll/confirm:
+    post:
+      tags: [client]
+      operationId: clientEnrollConfirm
+      summary: Prove a current second factor to add another one
+      description: |
+        When the organization lets users add second factors themselves (`self_service_methods`),
+        a code of one of the account's active second factors returns a one-time `enrollment_code`
+        for `/client/enroll/otp` or `/client/enroll/yubikey-otp`. The code is checked like a
+        sign-in: wrong codes count towards the lockout, and a code is accepted only once.
+      security:
+        - machineToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClientEnrollConfirmRequest" }
+      responses:
+        "200":
+          description: Result (check `success`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientEnrollConfirmResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
   /client/logs:
     post:
       tags: [client]
@@ -1753,7 +1779,7 @@ components:
       description: |
         `enforcement`, `allowed_methods`, `offline_login`, `unlock` and `remote_desktop` are the
         default policy: they apply to every user that no entry of `policies` matches.
-      required: [enforcement, local_accounts, laps_accounts, self_enrollment, auto_create_users, allowed_methods, lockout_threshold, lockout_minutes, offline_login, unlock, remote_desktop, policies, auto_registration, client_heartbeat_minutes]
+      required: [enforcement, local_accounts, laps_accounts, self_enrollment, self_service_methods, auto_create_users, allowed_methods, lockout_threshold, lockout_minutes, offline_login, unlock, remote_desktop, policies, auto_registration, client_heartbeat_minutes]
       properties:
         enforcement: { $ref: "#/components/schemas/Enforcement" }
         local_accounts: { $ref: "#/components/schemas/LocalAccountPolicy" }
@@ -1768,6 +1794,11 @@ components:
         self_enrollment:
           type: boolean
           description: Users without an active method may enroll one at the Windows login
+        self_service_methods:
+          type: boolean
+          description: |
+            Users with a second factor may add more at the workstation (RegisterUI) after entering
+            a code of one they have. Otherwise adding one needs an enrollment code from an administrator.
         auto_create_users:
           type: boolean
           description: Unknown Windows accounts are created on first login (otherwise only synced/manual users)
@@ -2085,7 +2116,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/ClientResult"
         - type: object
-          required: [user_exists, twofa_enabled, has_registered_method, require_setup, can_enroll, is_locked, enforcement_mode, available_methods, show_otp_field, seamless_auth, primary_method_type, touch_policy, offline_enabled, local_secret_allowed, allowed_method_types, technician_required, unlock_mode, unlock_minutes, remote_desktop_mode]
+          required: [user_exists, twofa_enabled, has_registered_method, require_setup, can_enroll, can_add_methods, is_locked, enforcement_mode, available_methods, show_otp_field, seamless_auth, primary_method_type, touch_policy, offline_enabled, local_secret_allowed, allowed_method_types, technician_required, unlock_mode, unlock_minutes, remote_desktop_mode]
           properties:
             user_exists: { type: boolean }
             user_id: { type: string }
@@ -2093,6 +2124,9 @@ components:
             has_registered_method: { type: boolean }
             require_setup: { type: boolean, description: Must enroll a method before the login can complete }
             can_enroll: { type: boolean, description: Enrollment at this workstation is allowed right now }
+            can_add_methods:
+              type: boolean
+              description: The user may add another second factor here after a code of one they have (`/client/enroll/confirm`)
             is_locked: { type: boolean }
             locked_until: { type: string, format: date-time, nullable: true }
             enforcement_mode: { $ref: "#/components/schemas/Enforcement" }
@@ -2244,6 +2278,38 @@ components:
             aes_key: { type: string, description: 32 hex characters }
             private_id: { type: string, description: 12 hex characters }
             slot: { type: integer }
+
+    ClientEnrollConfirmRequest:
+      type: object
+      required: [username, otp_code]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 256 }
+        domain: { type: string, maxLength: 256 }
+        account_type:
+          $ref: "#/components/schemas/AccountType"
+        sid:
+          type: string
+          maxLength: 184
+          description: |
+            Security identifier of the Windows account. Required for local accounts. For domain and
+            Entra ID accounts it identifies the account across renames, and a new account that reuses
+            a name is not mistaken for the old one.
+        laps_managed:
+          type: boolean
+          description: |
+            The local account whose password Windows LAPS manages on this machine, as the client
+            reads it from the LAPS policy. Such an account is shared and never enrolls.
+        otp_code: { type: string, minLength: 1, maxLength: 64, description: A code of one of the account's active second factors }
+
+    ClientEnrollConfirmResponse:
+      allOf:
+        - $ref: "#/components/schemas/ClientResult"
+        - type: object
+          properties:
+            enrollment_code: { type: string, description: One-time code for the next enrollment request }
+            expires_at: { type: string, format: date-time }
+            locked_until: { type: string, format: date-time, nullable: true }
+            remaining_attempts: { type: integer }
 
     ClientEnrollVerifyRequest:
       type: object

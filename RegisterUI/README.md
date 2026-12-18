@@ -16,6 +16,18 @@ sign-in, before the desktop:
 The server is asked before any window exists. The window appears when there is
 something to set up, or when the answer takes longer than 1.5 seconds.
 
+`RegisterUI.exe --add` (Start menu: *DoubleCheck - Add a second factor*)
+adds another second factor in a window on the desktop, when the organization
+allows it (`can_add_methods` of the user status). The user first confirms with
+a code of a factor they have (`/client/enroll/confirm`): typed from an
+authenticator app, read from the account's OATH credential on a YubiKey (the
+key's credential list says whether it is time- or counter-based), or typed by a
+YubiKey in Yubico OTP mode when touched; the one-time enrollment code that comes back goes
+with the setup that follows. A YubiKey that already holds the account's
+credential is not written again: that would replace the credential the other
+factor signs in with. This mode never starts `userinit.exe` and never signs
+out (`Launch.h`).
+
 Built with Dear ImGui on Direct3D 11 (`external/imgui` is a git submodule):
 
 ```powershell
@@ -52,6 +64,7 @@ msbuild RegisterUI.sln /p:Configuration=Debug /p:Platform=x64
 x64\Debug\RegisterUI.exe --preview                     # click through
 x64\Debug\RegisterUI.exe --preview --dark --scale 1.5  # dark, as at 150 % display scaling
 x64\Debug\RegisterUI.exe --preview --shots shots       # a PNG of every screen and state
+x64\Debug\RegisterUI.exe --preview --add                # adding a second factor
 ```
 
 `--shots` also walks both ways through the screens by keyboard and writes

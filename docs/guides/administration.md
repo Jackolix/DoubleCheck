@@ -23,11 +23,17 @@ and neither has anything to do with a domain account called `CORP\Administrator`
 Microsoft accounts signed in on a machine count as local accounts of that
 machine. Removing a machine also removes its local accounts.
 
+Local accounts need no directory. DoubleCheck learns about one the first time
+it signs in on a protected machine, and then lists it under **Users** with the
+tag **Local**. Its second factors are stored on the server, like those of any
+other user. Directory sync does not manage local accounts, so they follow the
+default [policy](policies.md), as users added by hand do.
+
 **Settings → Local accounts** decides whether local accounts need a second
 factor at all:
 
-- **Same as other accounts** (default): the default [policy](policies.md)
-  applies to them too.
+- **Same as other accounts** (default): they enroll and are asked for a code
+  like everyone else, once per machine.
 - **Password only**: they are never asked. Choose this when your local accounts
   are break-glass accounts.
 
@@ -115,9 +121,24 @@ early on the user's page with **Unlock**.
    enrollment.
 3. At the next Windows sign-in the user enrolls the new device with that code.
 
-Adding a second factor from a workstation always needs an enrollment code
-when the user already has one. Otherwise anyone who learned the password could
-register their own authenticator.
+Adding a second factor from a workstation needs an enrollment code when the
+user already has one. Otherwise anyone who learned the password could register
+their own authenticator.
+
+### Users add more second factors themselves
+
+With **Settings → Enrollment → Users add more second factors themselves** on
+(off by default), users add an authenticator app or a YubiKey on their own:
+Start menu → **DoubleCheck - Add a second factor**. They first confirm with a
+second factor they already have: a code from an authenticator app, or their
+YubiKey (the window reads the code from a time- or counter-based key, and a
+touch-type key types its code into a field). That code
+is checked like a sign-in: wrong codes count towards the lockout, and the same
+code is never accepted twice. A correct code allows one enrollment within ten
+minutes.
+
+This does not help a user who lost their only second factor: they have nothing
+to confirm with, and need an enrollment code from you.
 
 You can also enroll an authenticator app or YubiKey OATH credential directly
 in the console: **Add** on the user's page shows a QR code to scan while the

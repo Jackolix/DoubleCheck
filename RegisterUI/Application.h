@@ -22,6 +22,7 @@ private:
     bool m_running;
     bool m_shutdown;
 
+    bool InitializeAddMode(HINSTANCE hInstance);
     bool CreateUserInterface(HINSTANCE hInstance, const AccountRef& account);
     void RenderFrame();
 #ifdef _DEBUG

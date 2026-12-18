@@ -66,6 +66,11 @@ bool TextField(const char* id, char* buffer, size_t bufferSize, float width);
 // last digit was entered or Enter was pressed.
 bool CodeInput(const char* id, char* buffer, int digits, bool failed, bool enabled, bool takeFocus);
 
+// The field a YubiKey types its one-time password into when it is touched
+// (Yubico OTP, 44 characters). Returns true when Enter was pressed, which the
+// key does after the password.
+bool KeyOTPField(const char* id, char* buffer, size_t bufferSize, float width, bool enabled, bool takeFocus);
+
 // What went wrong and what to do about it.
 void Notice(const char* text, float width);
 

@@ -1,5 +1,6 @@
 #include "Application.h"
 #include "BackgroundTask.h"
+#include "Launch.h"
 #include "Preview.h"
 #include "external/imgui/backends/imgui_impl_win32.h"
 #include <windows.h>
@@ -32,8 +33,9 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         break;
     case WM_CLOSE:
         // Alt+F4 would end RegisterUI without starting the desktop, and leave
-        // an empty screen. The screens have their own ways out.
-        if (!Preview::Enabled())
+        // an empty screen. The screens have their own ways out. Adding a
+        // factor from the Start menu is an ordinary window.
+        if (!Preview::Enabled() && !Launch::AddMode())
             return 0;
         break;
     case WM_DESTROY:
@@ -41,6 +43,21 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         return 0;
     }
     return ::DefWindowProcW(hWnd, msg, wParam, lParam);
+}
+
+// --add, see Launch.h
+static void ReadLaunchArguments()
+{
+    int count = 0;
+    LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!arguments)
+        return;
+    for (int i = 1; i < count; i++)
+    {
+        if (std::wstring(arguments[i]) == L"--add")
+            Launch::AddModeFlag() = true;
+    }
+    LocalFree(arguments);
 }
 
 #ifdef _DEBUG
@@ -78,6 +95,7 @@ static void ReadPreviewArguments()
 
 int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
 {
+    ReadLaunchArguments();
 #ifdef _DEBUG
     ReadPreviewArguments();
 #endif

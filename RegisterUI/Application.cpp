@@ -3,6 +3,7 @@
 #include "EnrollmentJobs.h"
 #include "NetworkService.h"
 #include "FileLogger.h"
+#include "Launch.h"
 #include "Preview.h"
 #include "Theme.h"
 #include <shellapi.h>
@@ -59,6 +60,13 @@ void ContinueToDesktop() {
     FileLogger::GetInstance().Flush();
 }
 
+// Started from the Start menu (Launch.h) and cannot go on: say why and end.
+void ExplainAndClose(const wchar_t* text) {
+    FileLogger::GetInstance().Flush();
+    if (Preview::Enabled()) return;
+    MessageBoxW(nullptr, text, L"DoubleCheck", MB_OK | MB_ICONINFORMATION);
+}
+
 } // namespace
 
 Application::Application() : m_running(false), m_shutdown(false) {
@@ -75,6 +83,9 @@ bool Application::Initialize(HINSTANCE hInstance) {
 
     logger.LogInfo("Application::Initialize - Starting RegisterUI", "Application");
     const bool preview = Preview::Enabled();
+    if (Launch::AddMode()) {
+        return InitializeAddMode(hInstance);
+    }
 
     // Validate configuration before showing any UI
     if (!preview && !ConfigService::GetInstance().ValidateConfiguration()) {
@@ -161,9 +172,45 @@ bool Application::Initialize(HINSTANCE hInstance) {
     return true;
 }
 
+// RegisterUI --add: the user adds another second factor, in a window on the
+// desktop. Nothing here starts userinit.exe or signs out.
+bool Application::InitializeAddMode(HINSTANCE hInstance) {
+    FileLogger& logger = FileLogger::GetInstance();
+    logger.LogInfo("Started to add a second factor", "Application");
+    const bool preview = Preview::Enabled();
+
+    if (!preview && !ConfigService::GetInstance().ValidateConfiguration()) {
+        logger.LogWarning("DoubleCheck is not configured on this PC", "Application");
+        ExplainAndClose(L"DoubleCheck isn’t set up on this PC.");
+        return false;
+    }
+    const AccountRef account = CurrentAccount();
+    if (account.username.empty()) {
+        logger.LogError("Failed to get current username", "Application");
+        ExplainAndClose(L"DoubleCheck couldn’t find out which account is signed in.");
+        return false;
+    }
+    logger.LogInfo("Current user: " + account.Display() + " (" + account.type + ")", "Application");
+    if (!preview && account.laps_managed) {
+        ExplainAndClose(L"This account is shared, so it has no second factor of its own.");
+        return false;
+    }
+
+    BackgroundTask<Jobs::StatusResult> check;
+    check.Start([account](TaskContext&) { return Jobs::CheckStatus(account); });
+    if (!CreateUserInterface(hInstance, account)) {
+        logger.LogError("The screens cannot be shown", "Application");
+        ExplainAndClose(L"DoubleCheck couldn’t open its window.");
+        return false;
+    }
+    m_uiManager->AwaitStatus(check);
+    m_running = true;
+    return true;
+}
+
 bool Application::CreateUserInterface(HINSTANCE hInstance, const AccountRef& account) {
     FileLogger& logger = FileLogger::GetInstance();
-    bool windowed = false, visible = true;
+    bool windowed = Launch::AddMode(), visible = true;
     bool dark = Theme::WindowsUsesDarkMode();
 #ifdef _DEBUG
     if (Preview::Enabled()) {
@@ -262,7 +309,8 @@ void Application::SaveScenes(const std::wstring& directory) {
         m_renderSystem->Render();
     }
 
-    PlayTour(directory);
+    // The tour walks the screens of the sign-in
+    if (!Launch::AddMode()) PlayTour(directory);
 }
 
 // Both ways through the screens as they run in the preview, by keyboard, with
@@ -377,7 +425,9 @@ void Application::Shutdown() {
         m_windowManager.reset();
     }
 
-    if (outcome == Outcome::Desktop) {
+    if (Launch::AddMode()) {
+        // Started on the desktop: there is nothing to start, and nobody to sign out
+    } else if (outcome == Outcome::Desktop) {
         logger.LogInfo("Setup finished - launching explorer", "Application");
         launchexplorer();
     } else if (outcome == Outcome::SignOut) {

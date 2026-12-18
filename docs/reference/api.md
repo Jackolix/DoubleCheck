@@ -45,6 +45,7 @@ clock) with every request; the difference is the machine's
 | `POST /client/enroll/otp` | Start enrolling an authenticator app or YubiKey OATH credential |
 | `POST /client/enroll/yubikey-otp` | Start enrolling a YubiKey in Yubico OTP mode |
 | `POST /client/enroll/verify` | Activate the pending factor with a first code |
+| `POST /client/enroll/confirm` | A code of one of the user's factors; returns a one-time `enrollment_code` to add another (when `self_service_methods` is on) |
 | `POST /client/logs` | Upload client log lines |
 
 Requests about a user carry the Windows account: `username`, `domain`,

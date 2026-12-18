@@ -1,5 +1,6 @@
 #include "UIManager.h"
 #include "FileLogger.h"
+#include "Launch.h"
 #include "Preview.h"
 #include "Theme.h"
 #include "Widgets.h"
@@ -146,6 +147,7 @@ void UIManager::SetD3DDevice(ID3D11Device* device, ID3D11DeviceContext* context)
 
 bool UIManager::Initialize(const AccountRef& account, float scale, bool dark) {
     m_state.account = account;
+    m_state.addMode = Launch::AddMode();
     FileLogger::GetInstance().LogInfo("UIManager initializing for user: " + account.Display() +
         " (" + account.type + ")", "UIManager");
 
@@ -160,6 +162,7 @@ void UIManager::Shutdown() {
     m_codeCheck.Abandon();
     m_keyDetection.Abandon();
     m_keySetup.Abandon();
+    m_confirm.Abandon();
     ReleaseQRCodeTexture();
 }
 
@@ -179,6 +182,10 @@ void UIManager::Finish(Outcome outcome) {
 // --- The server's answer about this account -----------------------------------
 
 void UIManager::ShowStatus(const Jobs::StatusResult& status) {
+    if (m_state.addMode) {
+        ShowAddStatus(status);
+        return;
+    }
     switch (Jobs::Decide(status)) {
     case Decision::Desktop:
         FileLogger::GetInstance().LogInfo("No enrollment needed", "UIManager");
@@ -209,6 +216,75 @@ void UIManager::ShowStatus(const Jobs::StatusResult& status) {
     }
 }
 
+// Adding another second factor: offer it only to an account that has one, and
+// only after a code of it.
+void UIManager::ShowAddStatus(const Jobs::StatusResult& status) {
+    FileLogger& log = FileLogger::GetInstance();
+    switch (Jobs::DecideAdd(status)) {
+    case Jobs::AddDecision::Unreachable:
+        m_state.unreachable = true;
+        m_state.nextStatusCheck = ImGui::GetTime() + 6.0;
+        if (m_state.screen != Screen::Connect) Go(Screen::Connect);
+        return;
+    case Jobs::AddDecision::NoFactor:
+        log.LogInfo("Adding a factor: the account has none yet", "UIManager");
+        m_state.unavailable = "Your account doesn’t have a second factor yet. Sign out and sign in again "
+                              "to set one up, or ask your administrator.";
+        break;
+    case Jobs::AddDecision::NotAllowed:
+        log.LogInfo("Adding a factor: not allowed for this account", "UIManager");
+        m_state.unavailable = status.status.is_locked
+            ? "Your account is locked after too many wrong codes. Try again later, or ask your administrator."
+            : "Your organization doesn’t let you add second factors yourself. Ask your administrator to add one for you.";
+        break;
+    case Jobs::AddDecision::Confirm: {
+        const std::vector<std::string>& allowed = status.status.allowed_method_types;
+        const auto allows = [&allowed](const char* type) {
+            return allowed.empty() || std::find(allowed.begin(), allowed.end(), type) != allowed.end();
+        };
+        m_state.offerAuthenticator = allows("totp");
+        m_state.offerYubiKey = allows("yubikey_totp");
+        m_state.offerKeyConfirm = status.status.has_yubikey_oath;
+        m_state.offerTouchOTP = status.status.has_yubico_otp;
+        m_state.unreachable = false;
+        m_state.confirm = ConfirmState();
+        log.LogInfo("Adding a factor: asking for a code of one the account has", "UIManager");
+        Go(Screen::Confirm);
+        return;
+    }
+    }
+    m_state.unreachable = false;
+    Go(Screen::Unavailable);
+}
+
+void UIManager::StartConfirm(bool withKey) {
+    ConfirmState& c = m_state.confirm;
+    c.error.clear();
+    const AccountRef account = m_state.account;
+    if (withKey) {
+        c.readingKey = true;
+        c.waitsForTouch = false;
+        m_confirm.Start([account](TaskContext& context) { return Jobs::ConfirmWithYubiKey(account, context); });
+    } else {
+        c.checking = true;
+        const std::string code = c.typingOTP ? c.otp : c.code;
+        m_confirm.Start([account, code](TaskContext&) { return Jobs::Confirm(account, code); });
+    }
+}
+
+void UIManager::BackToChoose() {
+    if (m_state.addMode && m_state.enrollmentCodeUsed) {
+        // The server took the confirmation's code with the setup that was
+        // left: another try needs a new one
+        m_state.enrollmentCode.clear();
+        m_state.enrollmentCodeUsed = false;
+        m_state.confirm = ConfirmState();
+        Go(Screen::Confirm);
+        return;
+    }
+    Go(Screen::Choose);
+}
+
 void UIManager::AwaitStatus(const BackgroundTask<Jobs::StatusResult>& check) {
     m_statusCheck = check;
     Go(Screen::Connect);
@@ -222,12 +298,20 @@ void UIManager::StartStatusCheck() {
 // --- Authenticator app --------------------------------------------------------
 
 void UIManager::StartAuthenticator() {
+    if (m_state.addMode && m_state.enrollmentCodeUsed) {
+        BackToChoose();
+        return;
+    }
     m_state.authenticator = AuthenticatorState();
     m_codeCheck.Abandon();
     ReleaseQRCodeTexture();
 
     const AccountRef account = m_state.account;
-    m_authenticatorSetup.Start([account](TaskContext&) { return Jobs::BeginAuthenticator(account); });
+    const std::string enrollmentCode = m_state.enrollmentCode;
+    m_state.enrollmentCodeUsed = !enrollmentCode.empty();
+    m_authenticatorSetup.Start([account, enrollmentCode](TaskContext&) {
+        return Jobs::BeginAuthenticator(account, enrollmentCode);
+    });
     FileLogger::GetInstance().LogInfo("User selected the authenticator app", "UIManager");
     Go(Screen::Authenticator);
 }
@@ -247,12 +331,16 @@ void UIManager::LeaveAuthenticator() {
     m_authenticatorSetup.Abandon();
     m_codeCheck.Abandon();
     ReleaseQRCodeTexture();
-    Go(Screen::Choose);
+    BackToChoose();
 }
 
 // --- YubiKey ------------------------------------------------------------------
 
 void UIManager::StartKeySetup() {
+    if (m_state.addMode && m_state.enrollmentCodeUsed) {
+        BackToChoose();
+        return;
+    }
     YubiKeyState& y = m_state.yubiKey;
     y.stage = YubiKeyState::Stage::Working;
     y.step = Jobs::YubiKeyStepRegister;
@@ -264,14 +352,16 @@ void UIManager::StartKeySetup() {
     const AccountRef account = m_state.account;
     const std::string name = y.name;
     const bool requireTouch = y.requireTouch;
-    m_keySetup.Start([account, name, requireTouch](TaskContext& context) {
-        return Jobs::SetUpYubiKey(account, name, requireTouch, context);
+    const std::string enrollmentCode = m_state.enrollmentCode;
+    m_state.enrollmentCodeUsed = !enrollmentCode.empty();
+    m_keySetup.Start([account, name, requireTouch, enrollmentCode](TaskContext& context) {
+        return Jobs::SetUpYubiKey(account, name, requireTouch, enrollmentCode, context);
     });
 }
 
 void UIManager::LeaveYubiKey() {
     m_keyDetection.Abandon();
-    Go(Screen::Choose);
+    BackToChoose();
 }
 
 // --- Every frame --------------------------------------------------------------
@@ -287,6 +377,28 @@ void UIManager::Update(float /*deltaTime*/) {
                now >= m_state.nextStatusCheck) {
         // The network often comes up a few seconds after the sign-in
         StartStatusCheck();
+    }
+
+    ConfirmState& c = m_state.confirm;
+    if (m_confirm.Running()) c.waitsForTouch = m_confirm.NeedsAttention();
+    Jobs::ConfirmResult confirmed;
+    if (m_confirm.TryTake(confirmed)) {
+        c.checking = c.readingKey = c.waitsForTouch = false;
+        if (confirmed.ok) {
+            m_state.enrollmentCode = confirmed.enrollmentCode;
+            m_state.enrollmentCodeUsed = false;
+            Go(Screen::Choose);
+        } else if (confirmed.noKeyCredential && m_state.offerTouchOTP) {
+            // No key with a code to read: the account's other YubiKey types one
+            c.typingOTP = true;
+            c.error.clear();
+            c.focusCode = true;
+        } else {
+            if (!confirmed.cancelled) c.error = confirmed.error;
+            c.code[0] = '\0';
+            c.otp[0] = '\0';
+            c.focusCode = true;
+        }
     }
 
     AuthenticatorState& a = m_state.authenticator;
@@ -369,6 +481,12 @@ void UIManager::Render() {
     case Screen::Connect:
         cardHeight = m_state.unreachable ? 300.0f : 190.0f;
         break;
+    case Screen::Confirm:
+        cardHeight = 340.0f + (m_state.offerKeyConfirm || m_state.offerTouchOTP ? 40.0f : 0.0f);
+        break;
+    case Screen::Unavailable:
+        cardHeight = 290.0f;
+        break;
     case Screen::Choose:
         cardHeight = 250.0f + (m_state.offerAuthenticator ? 108.0f : 0.0f) + (m_state.offerYubiKey ? 108.0f : 0.0f);
         if (!m_state.offerAuthenticator && !m_state.offerYubiKey) cardHeight = 300.0f;
@@ -407,6 +525,8 @@ void UIManager::Render() {
     ImGui::BeginGroup();
     switch (m_state.screen) {
     case Screen::Connect:       RenderConnectScreen(); break;
+    case Screen::Confirm:       RenderConfirmScreen(); break;
+    case Screen::Unavailable:   RenderUnavailableScreen(); break;
     case Screen::Choose:        RenderChooseScreen(); break;
     case Screen::Authenticator: RenderAuthenticatorScreen(); break;
     case Screen::YubiKey:       RenderYubiKeyScreen(); break;
@@ -479,12 +599,15 @@ void UIManager::RenderConnectScreen() {
 
     Title("Can’t reach the DoubleCheck server");
     UI::Space(10);
-    Paragraph("This PC couldn’t find out whether your account needs a second factor. "
-              "Check the network connection. This screen tries again on its own.", width);
+    Paragraph(m_state.addMode
+        ? "Adding a second factor needs the DoubleCheck server. Check the network connection. "
+          "This screen tries again on its own."
+        : "This PC couldn’t find out whether your account needs a second factor. "
+          "Check the network connection. This screen tries again on its own.", width);
     UI::Space(18);
     if (checking) UI::Busy("Trying again…");
 
-    if (FooterLeft("Continue to desktop", true)) {
+    if (FooterLeft(m_state.addMode ? "Close" : "Continue to desktop", true)) {
         FileLogger::GetInstance().LogInfo("User continued without an answer from the server", "UIManager");
         Finish(Outcome::Desktop);
         return;
@@ -492,14 +615,90 @@ void UIManager::RenderConnectScreen() {
     if (FooterRight("Try again", !checking)) StartStatusCheck();
 }
 
+void UIManager::RenderConfirmScreen() {
+    const Palette& p = P();
+    ConfirmState& c = m_state.confirm;
+    const float width = m_contentSize.x;
+    const bool busy = c.checking || c.readingKey;
+
+    const bool offerKey = m_state.offerKeyConfirm || m_state.offerTouchOTP;
+    Title("First, confirm it’s you");
+    UI::Space(10);
+    Paragraph(c.typingOTP
+        ? "Plug in your YubiKey and touch it. It types a code into this field."
+        : offerKey
+        ? "Enter a code from your authenticator app, or use your YubiKey, as when you sign in."
+        : "Enter a code from your authenticator app, as when you sign in.", Px(580));
+    UI::Space(24);
+
+    const bool takeFocus = c.focusCode && !busy;
+    c.focusCode = false;
+    const bool entered = c.typingOTP
+        ? UI::KeyOTPField("##otp", c.otp, sizeof(c.otp), width, !busy, takeFocus)
+        : UI::CodeInput("##confirm", c.code, 6, !c.error.empty() && c.code[0] == '\0', !busy, takeFocus);
+    UI::Space(10);
+    if (c.checking) {
+        UI::Busy("Checking the code…");
+    } else if (c.readingKey) {
+        UI::Busy(c.waitsForTouch ? "Touch your YubiKey. It is blinking." : "Reading your YubiKey…");
+    } else if (!c.error.empty()) {
+        UI::Text(c.error.c_str(), Theme::Regular(), Theme::TextSmall, p.fail, width);
+    }
+    if (c.typingOTP && !busy) {
+        UI::Space(14);
+        if (UI::Link("Type a 6-digit code instead")) {
+            c = ConfirmState();
+        }
+    } else if (offerKey && !busy) {
+        UI::Space(14);
+        if (UI::Link("Use my YubiKey instead")) {
+            c.error.clear();
+            if (m_state.offerKeyConfirm) {
+                StartConfirm(true); // falls back to the typed code if no key has one to read
+            } else {
+                c.typingOTP = true;
+                c.focusCode = true;
+            }
+        }
+    }
+
+    // A Yubico OTP has 32 to 64 characters, usually 44
+    const bool complete = c.typingOTP ? strlen(c.otp) >= 32 : strlen(c.code) == 6;
+    bool check = entered && complete && !busy;
+    if (!busy && !ImGui::IsAnyItemActive() && !GImGui->NavCursorVisible) c.focusCode = true;
+
+    if (c.readingKey) {
+        if (FooterLeft("Cancel")) m_confirm.Cancel();
+        return;
+    }
+    if (FooterLeft("Close", true, !c.checking)) {
+        FileLogger::GetInstance().LogInfo("User closed without adding a factor", "UIManager");
+        Finish(Outcome::Desktop);
+        return;
+    }
+    if (FooterRight("Continue", complete && !busy)) check = true;
+    if (check && !busy) StartConfirm(false);
+}
+
+void UIManager::RenderUnavailableScreen() {
+    Title("You can’t add a second factor here");
+    UI::Space(10);
+    Paragraph(m_state.unavailable.c_str(), Px(580));
+    if (FooterRight("Close")) Finish(Outcome::Desktop);
+}
+
 void UIManager::RenderChooseScreen() {
     const float width = m_contentSize.x;
 
     const bool nothingToChoose = !m_state.offerAuthenticator && !m_state.offerYubiKey;
 
-    Title("Add a second step to your sign-in");
+    Title(m_state.addMode ? "Add another second factor" : "Add a second step to your sign-in");
     UI::Space(10);
-    Paragraph(nothingToChoose
+    Paragraph(m_state.addMode
+        ? (nothingToChoose
+            ? "You can sign in with any of your second factors."
+            : "You can sign in with any of your second factors. Choose what you want to add.")
+        : nothingToChoose
         ? "Your organization protects this PC with DoubleCheck: after your password, Windows asks "
           "for a second proof that it’s you."
         : "Your organization protects this PC with DoubleCheck: after your password, Windows asks "
@@ -526,6 +725,13 @@ void UIManager::RenderChooseScreen() {
                    "Ask your administrator to set one up for you.", width);
     }
 
+    if (m_state.addMode) {
+        if (FooterLeft("Close", true)) {
+            FileLogger::GetInstance().LogInfo("User closed without adding a factor", "UIManager");
+            Finish(Outcome::Desktop);
+        }
+        return;
+    }
     if (FooterLeft(nothingToChoose ? "Continue to desktop" : "Set up later", true)) {
         FileLogger::GetInstance().LogInfo("User put the setup off", "UIManager");
         Finish(Outcome::Desktop);
@@ -722,9 +928,13 @@ void UIManager::RenderYubiKeyScreen() {
             if (FooterLeft("Back")) {
                 LeaveYubiKey();
             } else if (FooterRight("Try again")) {
-                // Start over from looking for the key: it may have been pulled out
-                y.stage = YubiKeyState::Stage::Insert;
-                y.nextDetection = 0.0;
+                if (m_state.addMode && m_state.enrollmentCodeUsed) {
+                    BackToChoose(); // a new confirmation first
+                } else {
+                    // Start over from looking for the key: it may have been pulled out
+                    y.stage = YubiKeyState::Stage::Insert;
+                    y.nextDetection = 0.0;
+                }
             }
         } else if (y.waitsForTouch) {
             // The one thing here that the user has to do
@@ -765,7 +975,8 @@ void UIManager::RenderDoneScreen() {
                  EaseOut((elapsed - 0.15f) / 0.4f), EaseOut((elapsed - 0.6f) / 0.35f));
 
     ImGui::SetCursorScreenPos(ImVec2(m_contentMin.x, tileMin.y + tile + Px(30)));
-    CenteredText("You’re set up", Theme::Semibold(), Theme::TextTitle, p.text, centerX, m_contentSize.x);
+    CenteredText(m_state.addMode ? "Second factor added" : "You’re set up", Theme::Semibold(), Theme::TextTitle, p.text,
+                 centerX, m_contentSize.x);
     UI::Space(10);
 
     const char* next = "From your next sign-in, Windows asks for your second factor after your password.";
@@ -784,9 +995,14 @@ void UIManager::RenderDoneScreen() {
     case EnrolledWith::Nothing:
         break;
     }
+    if (m_state.addMode) {
+        next = m_state.enrolledWith == EnrolledWith::Authenticator
+            ? "You can sign in with a code from this authenticator app, or with the second factors you had."
+            : "You can sign in with this YubiKey, or with the second factors you had.";
+    }
     CenteredText(next, Theme::Regular(), Theme::TextBody, p.muted, centerX, Px(480));
 
-    const char* label = "Continue to desktop";
+    const char* label = m_state.addMode ? "Close" : "Continue to desktop";
     const float width = UI::ButtonWidth(label, UI::ButtonKind::Primary);
     ImGui::SetCursorScreenPos(ImVec2(std::floor(centerX - width * 0.5f), m_contentMin.y + m_contentSize.y - Px(kButtonHeight)));
     if (UI::Button(label, UI::ButtonKind::Primary, true, true)) Finish(Outcome::Desktop);
@@ -967,6 +1183,14 @@ const char* const kScenes[] = {
     "yubikey-failed",
     "done-authenticator",
     "done-yubikey",
+    // Adding another second factor (RegisterUI --add)
+    "add-confirm",
+    "add-confirm-refused",
+    "add-confirm-yubikey-touch",
+    "add-confirm-touch-otp",
+    "add-unavailable",
+    "add-choose",
+    "add-done",
 };
 
 } // namespace
@@ -985,6 +1209,7 @@ void UIManager::LeaveScenes() {
     const AccountRef account = m_state.account;
     m_state = AppState();
     m_state.account = account;
+    m_state.addMode = Launch::AddMode();
     m_frozen = false;
     StartStatusCheck();
     Go(Screen::Connect);
@@ -1003,7 +1228,30 @@ void UIManager::ShowScene(int scene) {
 
     AuthenticatorState& a = m_state.authenticator;
     YubiKeyState& y = m_state.yubiKey;
-    if (is("connect")) {
+    if (is("add")) {
+        m_state.addMode = true;
+        m_state.offerKeyConfirm = true;
+        ConfirmState& c = m_state.confirm;
+        if (name == "add-confirm-refused") c.error = "The code is not valid.";
+        if (name == "add-confirm-yubikey-touch") c.readingKey = c.waitsForTouch = true;
+        if (name == "add-confirm-touch-otp") {
+            m_state.offerTouchOTP = true;
+            c.typingOTP = true;
+            strcpy_s(c.otp, "cccjgjgkhcbbirdrfdnlnghhfgrtnnlgedjlftrbdeut");
+        }
+        if (is("add-confirm")) {
+            Go(Screen::Confirm);
+        } else if (name == "add-unavailable") {
+            m_state.unavailable = "Your organization doesn’t let you add second factors yourself. "
+                                  "Ask your administrator to add one for you.";
+            Go(Screen::Unavailable);
+        } else if (name == "add-choose") {
+            Go(Screen::Choose);
+        } else {
+            m_state.enrolledWith = EnrolledWith::Authenticator;
+            Go(Screen::Done);
+        }
+    } else if (is("connect")) {
         m_state.unreachable = name == "connect-unreachable";
         Go(Screen::Connect);
     } else if (is("choose")) {

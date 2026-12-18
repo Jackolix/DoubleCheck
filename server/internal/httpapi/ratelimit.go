@@ -29,6 +29,7 @@ var (
 		"clientEnrollOtp":        {6 * time.Second, 10},
 		"clientEnrollYubikeyOtp": {6 * time.Second, 10},
 		"clientEnrollVerify":     {3 * time.Second, 10},
+		"clientEnrollConfirm":    {6 * time.Second, 10},
 		"clientLogs":             {10 * time.Second, 10},
 	}
 	// Every API call, per client IP.

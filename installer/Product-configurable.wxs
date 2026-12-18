@@ -45,6 +45,8 @@
 
     <StandardDirectory Id="System64Folder" />
 
+    <StandardDirectory Id="ProgramMenuFolder" />
+
     <StandardDirectory Id="CommonAppDataFolder">
       <Directory Id="DataFolder" Name="DoubleCheck">
         <Directory Id="LogsFolder" Name="logs" />
@@ -64,6 +66,20 @@
       <!-- RegisterUI runs at every sign-in (see WinlogonUserinit) and enrolls users without a second factor -->
       <Component Id="RegisterUIApp" Guid="B6234567-1234-1234-1234-123456789012">
         <File Id="RegisterUI.exe" Source="..\RegisterUI\x64\Release\RegisterUI.exe" KeyPath="yes" />
+      </Component>
+
+      <!--
+        Start menu: users add another second factor themselves, after a code of one
+        they have, when the organization allows it (Settings, "Users add more second factors")
+      -->
+      <Component Id="AddFactorShortcut" Directory="ProgramMenuFolder" Guid="3F6A2C1E-8B4D-4E7A-9C21-5D0B7E4A6F13">
+        <Shortcut Id="AddFactorShortcut"
+                  Name="DoubleCheck - Add a second factor"
+                  Description="Add an authenticator app or a YubiKey to your sign-in"
+                  Target="[INSTALLFOLDER]RegisterUI.exe"
+                  Arguments="--add"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKLM" Key="SOFTWARE\DoubleCheck\Installer" Name="AddFactorShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 

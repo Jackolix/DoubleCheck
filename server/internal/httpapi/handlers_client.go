@@ -81,7 +81,7 @@ func (h *Handler) ClientUserStatus(ctx context.Context, req api.ClientUserStatus
 		return nil, err
 	}
 	out := api.ClientUserStatus{Success: true, UserExists: st.User != nil, TwofaEnabled: st.TwoFA,
-		HasRegisteredMethod: len(st.Methods) > 0, RequireSetup: st.RequireSetup, CanEnroll: st.CanEnroll,
+		HasRegisteredMethod: len(st.Methods) > 0, RequireSetup: st.RequireSetup, CanEnroll: st.CanEnroll, CanAddMethods: st.CanAddMethods,
 		IsLocked: st.Locked, LockedUntil: st.LockedUntil, EnforcementMode: api.Enforcement(st.Policy.Enforcement),
 		AvailableMethods: []api.ClientMethodInfo{}, AllowedMethodTypes: []api.MethodType{}, ShowOtpField: true,
 		SeamlessAuth: st.SeamlessAuth, TouchPolicy: api.TouchPolicy(st.TouchPolicy), OfflineEnabled: st.Policy.Offline.Enabled,
@@ -193,6 +193,24 @@ func (h *Handler) ClientEnrollVerify(ctx context.Context, req api.ClientEnrollVe
 		return nil, err
 	}
 	return api.ClientEnrollVerify200JSONResponse{Success: true, Message: ptr("Second factor registered")}, nil
+}
+
+func (h *Handler) ClientEnrollConfirm(ctx context.Context, req api.ClientEnrollConfirmRequestObject) (api.ClientEnrollConfirmResponseObject, error) {
+	b := req.Body
+	res, code, expires, err := h.app.ConfirmForEnrollment(ctx, machineFrom(ctx), account(b.Username, b.Domain, b.AccountType, b.Sid, b.LapsManaged),
+		b.OtpCode, info(ctx).IP)
+	if fc, msg, ok := clientFailure(err); ok {
+		return api.ClientEnrollConfirm200JSONResponse{Success: false, Error: &fc, Message: &msg}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !res.Success {
+		return api.ClientEnrollConfirm200JSONResponse{Success: false, Error: &res.Code, Message: &res.Message,
+			LockedUntil: res.LockedUntil, RemainingAttempts: res.RemainingAttempts}, nil
+	}
+	return api.ClientEnrollConfirm200JSONResponse{Success: true, Message: ptr("Second factor confirmed"),
+		EnrollmentCode: &code, ExpiresAt: &expires}, nil
 }
 
 func (h *Handler) ClientLogs(ctx context.Context, req api.ClientLogsRequestObject) (api.ClientLogsResponseObject, error) {

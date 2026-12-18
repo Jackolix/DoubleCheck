@@ -186,6 +186,41 @@ bool NetworkService::SetupYubiKeyOTP(const YubiKeyOTPSetupRequest& request, Yubi
     return false;
 }
 
+bool NetworkService::ConfirmForEnrollment(const EnrollConfirmRequest& request, EnrollConfirmResponse& response) {
+    if (!Initialize()) return false;
+
+    const std::string jsonData = "{" + AccountJson(request.account) + ",\"otp_code\":\"" +
+                                 EscapeJsonString(request.otp_code) + "\"}";
+    std::string responseData;
+    if (!SendHttpRequest("/client/enroll/confirm", jsonData, responseData)) {
+        return false;
+    }
+
+    // The values are plain strings without quotes inside: the error codes, the
+    // server's sentences and a code of letters and digits
+    const auto field = [&responseData](const char* key) {
+        const std::string marker = std::string("\"") + key + "\":\"";
+        const size_t start = responseData.find(marker);
+        if (start == std::string::npos) return std::string();
+        const size_t from = start + marker.size();
+        const size_t end = responseData.find('"', from);
+        return end == std::string::npos ? std::string() : responseData.substr(from, end - from);
+    };
+    response.success = responseData.find("\"success\":true") != std::string::npos;
+    response.error = field("error");
+    response.message = field("message");
+    response.enrollment_code = field("enrollment_code");
+    if (response.success && response.enrollment_code.empty()) {
+        response.success = false; // a server before self-service
+    }
+    if (!response.success && response.message.empty()) {
+        response.message = "The DoubleCheck server refused the request.";
+    }
+    FileLogger::GetInstance().LogInfo(response.success ? "Second factor confirmed for adding another one"
+                                                       : "Confirmation refused: " + response.error, "NetworkService");
+    return true;
+}
+
 bool NetworkService::SendHttpRequest(const std::string& path, const std::string& jsonData, std::string& response) {
     if (!hConnect_) {
         FileLogger::GetInstance().LogError("No connection handle available", "NetworkService");
@@ -357,8 +392,11 @@ std::string NetworkService::CreateJsonFromTOTPRequest(const TOTPRegistrationRequ
     json << "{"
          << AccountJson(request.account) << ","
          << "\"device_name\":\"" << EscapeJsonString(request.device_name) << "\","
-         << "\"method_type\":\"totp\""
-         << "}";
+         << "\"method_type\":\"totp\"";
+    if (!request.enrollment_code.empty()) {
+        json << ",\"enrollment_code\":\"" << EscapeJsonString(request.enrollment_code) << "\"";
+    }
+    json << "}";
     return json.str();
 }
 
@@ -378,8 +416,11 @@ std::string NetworkService::CreateJsonFromYubiKeyOATHRequest(const YubiKeyOATHRe
          << AccountJson(request.account) << ","
          << "\"device_name\":\"" << EscapeJsonString(request.device_name) << "\","
          << "\"method_type\":\"" << (request.oath_type == "hotp" ? "yubikey_hotp" : "yubikey_totp") << "\","
-         << "\"touch_policy\":\"" << (request.touch_policy == "ALWAYS" ? "ALWAYS" : "NEVER") << "\""
-         << "}";
+         << "\"touch_policy\":\"" << (request.touch_policy == "ALWAYS" ? "ALWAYS" : "NEVER") << "\"";
+    if (!request.enrollment_code.empty()) {
+        json << ",\"enrollment_code\":\"" << EscapeJsonString(request.enrollment_code) << "\"";
+    }
+    json << "}";
     return json.str();
 }
 
@@ -425,6 +466,12 @@ bool NetworkService::ParseUserStatusResponse(const std::string& jsonResponse, Us
 
         response.require_setup = jsonResponse.find("\"require_setup\":true") != std::string::npos;
         response.can_enroll = jsonResponse.find("\"can_enroll\":true") != std::string::npos;
+        response.can_add_methods = jsonResponse.find("\"can_add_methods\":true") != std::string::npos;
+        // Only the account's factors (available_methods) have a "type" field
+        response.has_yubikey_oath = jsonResponse.find("\"type\":\"yubikey_totp\"") != std::string::npos ||
+                                    jsonResponse.find("\"type\":\"yubikey_hotp\"") != std::string::npos;
+        response.has_yubico_otp = jsonResponse.find("\"type\":\"yubikey_otp\"") != std::string::npos;
+        response.is_locked = jsonResponse.find("\"is_locked\":true") != std::string::npos;
 
         // Extract allowed_method_types (an array of strings)
         size_t allowedStart = jsonResponse.find("\"allowed_method_types\":[");

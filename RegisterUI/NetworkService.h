@@ -33,6 +33,7 @@ struct AuthResponse {
 struct TOTPRegistrationRequest {
     AccountRef account;
     std::string device_name;
+    std::string enrollment_code; // for a factor next to one the account has (ConfirmForEnrollment)
 };
 
 // TOTP Registration response
@@ -61,6 +62,20 @@ struct YubiKeyOATHRegistrationRequest {
     int slot = 1;
     std::string oath_type = "hotp";
     std::string touch_policy = "NEVER"; // "NEVER" or "ALWAYS"
+    std::string enrollment_code; // for a factor next to one the account has (ConfirmForEnrollment)
+};
+
+// A code of one of the account's second factors, to add another one
+struct EnrollConfirmRequest {
+    AccountRef account;
+    std::string otp_code;
+};
+
+struct EnrollConfirmResponse {
+    bool success = false;
+    std::string error;           // machine-readable, e.g. INVALID_CODE
+    std::string message;
+    std::string enrollment_code; // one-time, for the next enrollment request
 };
 
 // YubiKey OTP registration request (different from OATH)
@@ -113,6 +128,10 @@ struct UserStatusResponse {
 
     bool require_setup = false; // must enroll before continuing
     bool can_enroll = false;    // enrolling here is allowed (the server creates unknown accounts)
+    bool can_add_methods = false;  // may add another factor after a code of one it has
+    bool has_yubikey_oath = false; // one of its factors is a YubiKey OATH credential (time- or counter-based)
+    bool has_yubico_otp = false;   // one of its factors is a YubiKey that types a Yubico OTP when touched
+    bool is_locked = false;        // too many wrong codes, or disabled
 };
 
 class NetworkService {
@@ -129,6 +148,7 @@ public:
     bool RegisterYubiKeyOATH(const YubiKeyOATHRegistrationRequest& request, TOTPRegistrationResponse& response);
     bool VerifyYubiKeyOATH(const TOTPVerificationRequest& request, TOTPRegistrationResponse& response);
     bool SetupYubiKeyOTP(const YubiKeyOTPSetupRequest& request, YubiKeyOTPSetupResponse& response);
+    bool ConfirmForEnrollment(const EnrollConfirmRequest& request, EnrollConfirmResponse& response);
 
     // Utility methods
     std::string GetHostname();

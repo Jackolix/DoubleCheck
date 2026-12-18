@@ -19,8 +19,11 @@
   OTP counter is stored; the same code is never accepted twice, also not by
   two requests racing each other.
 - **Attackers adding their own second factor:** a workstation can only enroll
-  a factor for a user who has none, or with a one-time enrollment code from an
-  administrator.
+  a factor for a user who has none, or with a one-time enrollment code. The
+  code comes from an administrator or, if the organization allows users to add
+  factors themselves, from `/client/enroll/confirm` after a correct code of one
+  of the user's own factors. That check counts towards the lockout like a
+  sign-in, so the password or the machine's credential alone is never enough.
 - **Database theft:** second-factor secrets, YubiKey keys and directory
   credentials are encrypted (AES-256-GCM) with a per-tenant key, which is
   encrypted with the master key. The master key is not in the database.
@@ -35,7 +38,7 @@
 | Directory bind password / Entra client secret | Encrypted with the tenant key |
 | Admin passwords | bcrypt (cost 12) |
 | Console sessions, machine credentials, enrollment tokens | SHA-256 of 256-bit random values |
-| Enrollment codes | SHA-256, 24-hour lifetime, single use |
+| Enrollment codes | SHA-256, single use; 24 hours from an administrator, 10 minutes after the user's own code |
 
 Binding ciphertexts to their row means a database attacker cannot, for example,
 copy a known TOTP seed onto another user's row.

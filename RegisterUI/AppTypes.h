@@ -5,6 +5,8 @@
 
 enum class Screen {
     Connect,        // waiting for the server to say what this account needs
+    Confirm,        // adding a factor (Launch.h): a code of one the account has
+    Unavailable,    // adding a factor isn't possible for this account
     Choose,         // which second factor
     Authenticator,
     YubiKey,
@@ -45,11 +47,32 @@ struct YubiKeyState {
     double nextDetection = 0.0;
 };
 
+// Adding another second factor: proving one the account has.
+struct ConfirmState {
+    char code[8] = "";
+    bool typingOTP = false;     // the YubiKey types a Yubico OTP into otp when touched
+    char otp[72] = "";
+    bool checking = false;      // a typed code is with the server
+    bool readingKey = false;    // the code comes from the YubiKey
+    bool waitsForTouch = false;
+    std::string error;
+    bool focusCode = true;
+};
+
 struct AppState {
     Screen screen = Screen::Connect;
     double screenSince = 0.0;
     Outcome outcome = Outcome::None;
     AccountRef account;     // the signed-in Windows account
+
+    // Adding another second factor (Launch.h)
+    bool addMode = false;
+    bool offerKeyConfirm = false;  // the account has a YubiKey OATH credential to read a code from
+    bool offerTouchOTP = false;    // the account has a YubiKey that types a code when touched
+    std::string unavailable;       // why adding isn't possible (Screen::Unavailable)
+    ConfirmState confirm;
+    std::string enrollmentCode;    // one-time, from the confirmation
+    bool enrollmentCodeUsed = false; // sent with a setup: the next one needs a new confirmation
 
     // Connect
     bool unreachable = false;       // the server did not answer the last request

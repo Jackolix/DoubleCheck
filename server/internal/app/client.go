@@ -261,6 +261,7 @@ type UserStatus struct {
 	TwoFA              bool        // a second factor is required
 	RequireSetup       bool        // must enroll before the login completes
 	CanEnroll          bool        // enrollment at this workstation is allowed now
+	CanAddMethods      bool        // may add another second factor after a code of one it has (ConfirmForEnrollment)
 	Locked             bool
 	LockedUntil        *time.Time
 	Methods            []store.Method
@@ -332,6 +333,7 @@ func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account) (
 	}
 	st.RequireSetup = st.TwoFA && !has
 	st.CanEnroll = !has && s.SelfEnrollment
+	st.CanAddMethods = has && s.SelfServiceMethods && !st.Locked
 	if has {
 		st.Primary = &st.Methods[0]
 		st.SeamlessAuth = st.Primary.Type == store.MethodYubiKeyTOTP || st.Primary.Type == store.MethodYubiKeyHOTP
@@ -716,6 +718,48 @@ func (a *App) enrollUser(ctx context.Context, ms *MachineSession, s Settings, in
 		}
 	}
 	return u, nil
+}
+
+// selfServiceCodeTTL is how long the enrollment code that ConfirmForEnrollment
+// hands out stays valid: long enough to choose and set up the new factor.
+const selfServiceCodeTTL = 10 * time.Minute
+
+// ConfirmForEnrollment lets a user add another second factor at a workstation
+// when the organization allows it (Settings.SelfServiceMethods). A code of
+// one of the user's active second factors stands in for the administrator's
+// enrollment code: it is checked like a sign-in (wrong codes count towards the
+// lockout, a code is never accepted twice), and a correct one returns a
+// one-time enrollment code for EnrollOTP or EnrollYubico.
+//
+// Knowing the password, or holding the machine's credential, is not enough:
+// whoever adds a factor has to have one of the account's factors already.
+func (a *App) ConfirmForEnrollment(ctx context.Context, ms *MachineSession, acc Account, code, ip string) (*VerifyResult, string, time.Time, error) {
+	if err := acc.normalize(ms); err != nil {
+		return nil, "", time.Time{}, err
+	}
+	s := parseSettings(ms.Tenant.Settings)
+	if acc.LAPSManaged {
+		return nil, "", time.Time{}, clientFail("METHOD_NOT_ALLOWED", "The LAPS-managed account is shared and has no second factor of its own.")
+	}
+	if acc.passwordOnly(s) {
+		return nil, "", time.Time{}, clientFail("METHOD_NOT_ALLOWED", "Local accounts sign in with the password only in your organization.")
+	}
+	if !s.SelfServiceMethods {
+		return nil, "", time.Time{}, clientFail("SELF_SERVICE_DISABLED",
+			"Your organization doesn’t let you add second factors yourself. Ask your administrator.")
+	}
+	res, err := a.Verify(ctx, ms, VerifyInput{Account: acc, Code: code}, ip)
+	if err != nil || !res.Success {
+		return res, "", time.Time{}, err
+	}
+	enrollCode, expires, err := a.issueEnrollmentCode(ctx, res.User, selfServiceCodeTTL)
+	if err != nil {
+		return nil, "", time.Time{}, err
+	}
+	a.audit(ctx, ms.Actor(ip), Event{Type: "user.enrollment_code", Outcome: OutcomeInfo,
+		Message: "Issued an enrollment code to " + res.User.Key() + " after a code of their own second factor",
+		UserID:  res.User.ID, UserName: res.User.Key(), Details: map[string]any{"method": res.Method.Type, "self_service": true}})
+	return res, enrollCode, expires, nil
 }
 
 // EnrollOTP starts enrolling an authenticator app or YubiKey OATH credential.

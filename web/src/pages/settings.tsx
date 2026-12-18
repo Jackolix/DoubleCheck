@@ -86,10 +86,17 @@ export function SettingsPage() {
         <Group title="Enrollment" description="How users get their second factor.">
           <Toggle
             label="Users enroll at the Windows sign-in"
-            hint="A user without a second factor sets one up right after entering the password. Adding another one later needs an enrollment code from an administrator."
+            hint="A user without a second factor sets one up right after entering the password."
             checked={s.self_enrollment}
             disabled={ro}
             onChange={(v) => set({ self_enrollment: v })}
+          />
+          <Toggle
+            label="Users add more second factors themselves"
+            hint="From the Start menu (DoubleCheck - Add a second factor), after entering a code of one they already have. Off: adding another one needs an enrollment code from an administrator."
+            checked={s.self_service_methods}
+            disabled={ro}
+            onChange={(v) => set({ self_service_methods: v })}
           />
           <Toggle
             label="Accept Windows accounts DoubleCheck does not know yet"

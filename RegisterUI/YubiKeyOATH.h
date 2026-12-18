@@ -98,6 +98,10 @@ namespace YubiKeyOATH {
         bool PutCredential(const OATHCredential& credential);
         bool DeleteCredential(const std::string& name);
         std::vector<std::string> ListCredentials();
+        // The kind of the credential of this name (LIST): OATH_TYPE_HOTP,
+        // OATH_TYPE_TOTP, or 0 when the key has none. False if the key didn't
+        // answer the list.
+        bool GetCredentialType(const std::string& name, BYTE& type);
         std::string CalculateOTP(const std::string& name);
         std::string CalculateHOTP(const std::string& name);
         std::string CalculateTOTP(const std::string& name);

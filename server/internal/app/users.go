@@ -176,15 +176,25 @@ func (a *App) CreateEnrollmentCode(ctx context.Context, actor Actor, id string) 
 	if err != nil {
 		return "", time.Time{}, notFound(err, "user")
 	}
-	code = humanCode()
-	expires = a.now().Add(enrollmentCodeTTL)
+	code, expires, err = a.issueEnrollmentCode(ctx, u, enrollmentCodeTTL)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	a.audit(ctx, actor, Event{Type: "user.enrollment_code", Outcome: OutcomeInfo,
+		Message: "Issued an enrollment code for " + u.Key(), UserID: u.ID, UserName: u.Key()})
+	return code, expires, nil
+}
+
+// issueEnrollmentCode gives the user a new one-time enrollment code. It
+// replaces one that was issued before.
+func (a *App) issueEnrollmentCode(ctx context.Context, u *store.User, ttl time.Duration) (string, time.Time, error) {
+	code := humanCode()
+	expires := a.now().Add(ttl)
 	h := hashToken(normalizeHumanCode(code))
 	u.EnrollmentCodeHash, u.EnrollmentCodeExpiresAt, u.UpdatedAt = &h, &expires, a.now()
 	if err := a.Store.UpdateUser(ctx, u); err != nil {
 		return "", time.Time{}, err
 	}
-	a.audit(ctx, actor, Event{Type: "user.enrollment_code", Outcome: OutcomeInfo,
-		Message: "Issued an enrollment code for " + u.Key(), UserID: u.ID, UserName: u.Key()})
 	return code, expires, nil
 }
 

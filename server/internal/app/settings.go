@@ -56,6 +56,7 @@ type Settings struct {
 	LocalAccounts          string          `json:"local_accounts"`
 	LAPSAccounts           string          `json:"laps_accounts"`
 	SelfEnrollment         bool            `json:"self_enrollment"`
+	SelfServiceMethods     bool            `json:"self_service_methods"` // users add more second factors after a code of one they have
 	AutoCreateUsers        bool            `json:"auto_create_users"`
 	AllowedMethods         []string        `json:"allowed_methods"`
 	LockoutThreshold       int             `json:"lockout_threshold"`
@@ -113,6 +114,7 @@ func DefaultSettings() Settings {
 		LocalAccounts:          LocalIncluded,
 		LAPSAccounts:           LAPSPasswordOnly,
 		SelfEnrollment:         true,
+		SelfServiceMethods:     false,
 		AutoCreateUsers:        true,
 		AllowedMethods:         slices.Clone(AllMethodTypes),
 		LockoutThreshold:       5,

@@ -45,6 +45,7 @@ private:
     BackgroundTask<Jobs::VerifyResult> m_codeCheck;
     BackgroundTask<bool> m_keyDetection;
     BackgroundTask<Jobs::YubiKeyResult> m_keySetup;
+    BackgroundTask<Jobs::ConfirmResult> m_confirm;
 
     // The inside of the card, in screen coordinates
     ImVec2 m_contentMin;
@@ -60,6 +61,9 @@ private:
 
     // Background jobs
     void StartStatusCheck();
+    void ShowAddStatus(const Jobs::StatusResult& status);
+    void StartConfirm(bool withKey);
+    void BackToChoose(); // or to the confirmation, when its code is used up
     void StartAuthenticator();
     void StartCodeCheck();
     void StartKeySetup();
@@ -69,6 +73,8 @@ private:
     // Screens
     void RenderBackdrop(ImVec2 viewportSize, ImVec2 cardMin, ImVec2 cardMax);
     void RenderConnectScreen();
+    void RenderConfirmScreen();
+    void RenderUnavailableScreen();
     void RenderChooseScreen();
     void RenderAuthenticatorScreen();
     void RenderYubiKeyScreen();

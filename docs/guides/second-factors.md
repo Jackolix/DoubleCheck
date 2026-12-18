@@ -1,8 +1,14 @@
 # Second factors
 
 Which types are allowed is set in the [policy](policies.md) that applies to
-the user (**Policies → Allowed second factors**). A user can have several; the
-*primary* one is asked for first.
+the user (**Policies → Allowed second factors**). A user can have any number;
+the *primary* one is asked for first, and a code of any of them is accepted.
+
+Users set up their first one at the Windows sign-in. More come from an
+administrator (an enrollment code, or **Add** in the console), or, if the
+organization allows it, from the user: Start menu → **DoubleCheck - Add a
+second factor**, after a code of one they have (see
+[Administration](administration.md#users-add-more-second-factors-themselves)).
 
 | Type | How the user signs in | Offline sign-in |
 |---|---|---|

@@ -829,6 +829,54 @@ std::vector<std::string> YubiKeyInterface::ListCredentials() {
     return std::vector<std::string>();
 }
 
+bool YubiKeyInterface::GetCredentialType(const std::string& name, BYTE& type) {
+    type = 0;
+    if (!connected) {
+        SetLastError("Not connected to YubiKey");
+        return false;
+    }
+
+    // LIST answers one 0x72 entry per credential: the type in the high
+    // nibble of the first byte (the algorithm in the low one), then the name.
+    // A long list comes in parts (61xx, SEND REMAINING).
+    std::vector<BYTE> list;
+    BYTE command[] = { 0x00, INS_LIST, 0x00, 0x00 };
+    BYTE response[1024];
+    DWORD responseLen = sizeof(response);
+    LONG result = SendAPDU(command, sizeof(command), response, &responseLen);
+    for (int part = 0; part < 32; part++) {
+        if (result != SCARD_S_SUCCESS || responseLen < 2) {
+            SetLastError("List failed: " + std::to_string(result));
+            return false;
+        }
+        const WORD sw = GetStatusWord(response, responseLen);
+        list.insert(list.end(), response, response + responseLen - 2);
+        if ((sw & 0xFF00) == SW_MORE_DATA) {
+            BYTE more[] = { 0x00, INS_SEND_REMAINING, 0x00, 0x00 };
+            responseLen = sizeof(response);
+            result = SendAPDU(more, sizeof(more), response, &responseLen);
+            continue;
+        }
+        if (sw != SW_SUCCESS) {
+            SetLastError("List failed: " + std::to_string(sw));
+            return false;
+        }
+        break;
+    }
+
+    for (size_t at = 0; at + 2 <= list.size();) {
+        const BYTE tag = list[at], length = list[at + 1];
+        if (at + 2 + length > list.size()) break;
+        if (tag == 0x72 && length >= 1 &&
+            std::string(reinterpret_cast<const char*>(&list[at + 3]), length - 1) == name) {
+            type = static_cast<BYTE>(list[at + 2] >> 4);
+            return true;
+        }
+        at += 2 + static_cast<size_t>(length);
+    }
+    return true;
+}
+
 bool YubiKeyInterface::DeleteCredential(const std::string& name) {
     // Implementation would require DELETE command  
     return false;
