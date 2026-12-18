@@ -16,11 +16,23 @@
            Language="1033"
            Version="2.0.0.0"
            Manufacturer="DoubleCheck"
-           UpgradeCode="12345678-1234-1234-1234-123456789012">
+           UpgradeCode="E524AA91-0F25-4C75-B7AE-F07077251298">
 
     <SummaryInformation Description="DoubleCheck second-factor sign-in for Windows" />
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+
+    <!--
+      Up to 2.4.0 the MSI had a placeholder UpgradeCode. Find and replace those
+      versions too. The range ends there, so that nothing newer from another
+      vendor with the same placeholder is removed. Never change the codes again.
+    -->
+    <Upgrade Id="12345678-1234-1234-1234-123456789012">
+      <UpgradeVersion Property="PLACEHOLDER_UPGRADE_FOUND"
+                      Minimum="1.0.0" IncludeMinimum="yes"
+                      Maximum="2.4.0" IncludeMaximum="yes"
+                      MigrateFeatures="yes" />
+    </Upgrade>
 
     <MediaTemplate EmbedCab="yes" />
 
@@ -55,16 +67,18 @@
 
     <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
       <!-- Credential provider DLL (System32) -->
-      <Component Id="CredentialProviderDLL" Directory="System64Folder" Guid="B1234567-1234-1234-1234-123456789012">
+      <Component Id="CredentialProviderDLL" Directory="System64Folder" Guid="CD18B758-41DA-49CE-8011-E4FD4EEF949D">
         <File Id="CredentialProvider.dll" Source="..\windows-credential-provider\x64\Release\CredentialProvider.dll" />
       </Component>
 
-      <Component Id="DocumentationFiles" Guid="B2234567-1234-1234-1234-123456789012">
+      <Component Id="DocumentationFiles" Guid="FC2B601B-B755-43F8-9EEA-E25FC3AF8DC7">
         <File Id="README.md" Source="..\README.md" KeyPath="yes" />
+        <File Id="LICENSE.txt" Name="LICENSE.txt" Source="..\LICENSE" />
+        <File Id="THIRD_PARTY_NOTICES.txt" Source="..\THIRD_PARTY_NOTICES.txt" />
       </Component>
 
       <!-- RegisterUI runs at every sign-in (see WinlogonUserinit) and enrolls users without a second factor -->
-      <Component Id="RegisterUIApp" Guid="B6234567-1234-1234-1234-123456789012">
+      <Component Id="RegisterUIApp" Guid="1F7F60A6-0319-4402-8728-26F40F0757BF">
         <File Id="RegisterUI.exe" Source="..\RegisterUI\x64\Release\RegisterUI.exe" KeyPath="yes" />
       </Component>
 
@@ -84,7 +98,7 @@
     </ComponentGroup>
 
     <ComponentGroup Id="RegistryComponents" Directory="INSTALLFOLDER">
-      <Component Id="CredentialProviderRegistry" Guid="B3234567-1234-1234-1234-123456789012">
+      <Component Id="CredentialProviderRegistry" Guid="CCAE088E-7902-471B-A7E1-200DD5B06AFA">
         <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}">
           <RegistryValue Type="string" Value="DoubleCheck" />
         </RegistryKey>
@@ -103,7 +117,7 @@
         credentials to DoubleCheck. Settings: HideOtherProviders, AllowedProviders,
         SafeModeBreakGlass below. The keys are deleted on uninstall.
       -->
-      <Component Id="CredentialProviderFilterRegistry" Guid="B9234567-1234-1234-1234-123456789012">
+      <Component Id="CredentialProviderFilterRegistry" Guid="69CAAD24-A8D8-4777-81EC-DD3516C99DD5">
         <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Provider Filters\{ee577068-fb7d-4be2-9f2e-2153b13f415c}" ForceDeleteOnUninstall="yes">
           <RegistryValue Type="string" Value="DoubleCheck" KeyPath="yes" />
         </RegistryKey>
@@ -117,7 +131,7 @@
       </Component>
 
       <!-- Client configuration. Policy (enforcement, lockout, offline sign-in) comes from the server. -->
-      <Component Id="ClientConfiguration" Guid="B4234567-1234-1234-1234-123456789012">
+      <Component Id="ClientConfiguration" Guid="508B3FD4-0308-41F4-A3EA-E856C80E5D0D">
         <RegistryKey Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA">
           <RegistryValue Name="ServerEndpoint" Type="string" Value="[SERVER_ENDPOINT]" />
           <RegistryValue Name="TwoFAEnabled" Type="integer" Value="[TWOFA_ENABLED]" />
@@ -131,7 +145,7 @@
       </Component>
 
       <!-- Only written when a token is given; the client deletes it after registering. -->
-      <Component Id="EnrollmentToken" Guid="B8234567-1234-1234-1234-123456789012" Condition="ENROLLMENT_TOKEN">
+      <Component Id="EnrollmentToken" Guid="803DE3BB-49B4-4338-82E5-38048DD72BF4" Condition="ENROLLMENT_TOKEN">
         <RegistryKey Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA">
           <RegistryValue Name="EnrollmentToken" Type="string" Value="[ENROLLMENT_TOKEN]" KeyPath="yes" />
         </RegistryKey>
@@ -144,14 +158,14 @@
         SYSTEM's, such as credprov.log, with a link to another file.
         Users: list, add file, traverse, read attributes and permissions, synchronize.
       -->
-      <Component Id="LogsDirectory" Directory="LogsFolder" Guid="B5234567-1234-1234-1234-123456789012">
+      <Component Id="LogsDirectory" Directory="LogsFolder" Guid="6BEB2442-F54D-425A-BF5A-F63503716D08">
         <CreateFolder>
           <PermissionEx Sddl="O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200A3;;;BU)(A;OICIIO;FA;;;CO)" />
         </CreateFolder>
       </Component>
 
       <!-- Start RegisterUI instead of userinit.exe; RegisterUI starts userinit.exe itself. -->
-      <Component Id="WinlogonUserinit" Guid="B7234567-1234-1234-1234-123456789012">
+      <Component Id="WinlogonUserinit" Guid="0E223FA2-AE76-4EEA-B004-83FE2D0D1986">
         <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon">
           <RegistryValue Name="Userinit" Type="string" Value="[INSTALLFOLDER]RegisterUI.exe," />
         </RegistryKey>
