@@ -4,7 +4,7 @@
 
 | Part | Needs |
 |---|---|
-| Server | Go 1.25+ |
+| Server | Go 1.27+ |
 | Web console | Node.js 24+ |
 | Windows client | Visual Studio 2022 (C++ desktop workload), WiX 6 (`dotnet tool install --global wix --version 6.0.2`; WiX 7 requires accepting the OSMF EULA) |
 | PostgreSQL tests | Docker (or any PostgreSQL 14+) |
@@ -83,6 +83,17 @@ Add a migration to **both** `server/internal/store/migrations/postgres` and
 - no database-side time functions: pass times from Go
 - case-insensitive matching through the `*_norm` columns, not `ILIKE`
 - `LIKE ... ESCAPE '\'` for user-entered search text
+
+## Third-party licenses
+
+`THIRD_PARTY_NOTICES.txt` ships with the MSI, the container image and the
+releases. Regenerate it after adding or updating dependencies:
+
+```bash
+(cd web && npm ci)
+git submodule update --init
+python3 scripts/third-party-notices.py
+```
 
 ## Building everything
 

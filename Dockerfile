@@ -29,6 +29,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
 # ---- runtime -------------------------------------------------------------
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=server /out/doublecheck /usr/local/bin/doublecheck
+COPY LICENSE THIRD_PARTY_NOTICES.txt /licenses/
 COPY --from=server --chown=65532:65532 /out/data /data
 ENV DOUBLECHECK_DATA_DIR=/data \
     DOUBLECHECK_LISTEN=:8080

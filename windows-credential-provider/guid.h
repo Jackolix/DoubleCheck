@@ -1,3 +1,9 @@
+//
+// Based on the Microsoft Windows credential provider sample
+// (SampleV2CredentialProvider), modified for DoubleCheck.
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License; see THIRD_PARTY_NOTICES.txt.
+//
 // 5fd3d285-0dd9-4362-8855-e0abaacd4af6
 DEFINE_GUID(CLSID_Custom, 0x5fd3d285, 0x0dd9, 0x4362, 0x88, 0x55, 0xe0, 0xab, 0xaa, 0xcd, 0x4a, 0xf6);
 

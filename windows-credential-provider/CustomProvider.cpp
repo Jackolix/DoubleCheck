@@ -1,3 +1,9 @@
+//
+// Based on the Microsoft Windows credential provider sample
+// (SampleV2CredentialProvider), modified for DoubleCheck.
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License; see THIRD_PARTY_NOTICES.txt.
+//
 // CustomProvider implements ICredentialProvider, which is the main
 // interface that logonUI uses to decide which tiles to display.
 

@@ -1,3 +1,9 @@
+//
+// Based on the Microsoft Windows credential provider sample
+// (SampleV2CredentialProvider), modified for DoubleCheck.
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License; see THIRD_PARTY_NOTICES.txt.
+//
 // This file contains some global variables that describe what our
 // sample tile looks like.  For example, it defines what fields a tile has
 // and which fields show in which states of LogonUI. This sample illustrates
