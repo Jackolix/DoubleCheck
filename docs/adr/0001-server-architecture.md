@@ -74,8 +74,7 @@ middleware enforces it — no path matching.
   `X-Requested-With` header as CSRF defence.
 - **Machines:** registration returns a credential `dcm_<machineID>_<secret>`.
   The server stores `SHA-256(secret)` and identifies machine and tenant from the
-  token alone. Registration needs an enrollment token, except in single mode
-  when the admin explicitly enables automatic registration.
+  token alone. Registration always needs an enrollment token.
 
 ### Secrets at rest
 

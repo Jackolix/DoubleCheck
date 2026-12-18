@@ -40,7 +40,7 @@ func singleTenantFlow(t *testing.T, s *testServer) {
 	settings["lockout_threshold"] = 3
 	owner.must(200, "PUT", "/api/v1/settings", settings)
 
-	// Registration needs a token (automatic registration is off by default).
+	// Registration always needs a token.
 	reg := s.machine("").must(200, "POST", "/api/v1/client/register",
 		map[string]any{"machine_guid": "g-1", "hostname": "PC-1"}).m(t)
 	if reg["success"] != false || reg["error"] != "TOKEN_REQUIRED" {
@@ -292,11 +292,6 @@ func multiTenantIsolation(t *testing.T, s *testServer) {
 	globex.must(200, "POST", "/api/v1/auth/login", map[string]any{"email": "owner@globex.com", "password": testPassword})
 	// An owner of one tenant cannot sign in to another.
 	s.browser().must(401, "POST", "/api/v1/auth/login", map[string]any{"email": "owner@acme.com", "password": testPassword, "tenant": "globex"})
-
-	// Automatic registration is not allowed in multi mode.
-	settings := acme.must(200, "GET", "/api/v1/settings", nil).m(t)
-	settings["auto_registration"] = true
-	acme.must(400, "PUT", "/api/v1/settings", settings)
 
 	acmePC := registerMachine(t, s, acme, "ACME-PC")
 	globexPC := registerMachine(t, s, globex, "GLOBEX-PC")

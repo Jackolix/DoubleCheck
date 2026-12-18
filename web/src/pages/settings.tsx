@@ -45,7 +45,7 @@ const lapsAccounts = [
 
 export function SettingsPage() {
   const qc = useQueryClient()
-  const { canWrite, mode } = useRole()
+  const { canWrite } = useRole()
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => call(api.GET("/settings")) })
   const [s, setS] = useState<Settings | null>(null)
   useEffect(() => {
@@ -122,15 +122,6 @@ export function SettingsPage() {
         </Group>
 
         <Group title="Machines">
-          {mode === "single" && (
-            <Toggle
-              label="Register machines without an enrollment token"
-              hint="Any computer that can reach this server can register. Use enrollment tokens unless the server is only reachable from your network."
-              checked={s.auto_registration}
-              disabled={ro}
-              onChange={(v) => set({ auto_registration: v })}
-            />
-          )}
           <NumberField
             id="hb"
             label="Machines check in every"

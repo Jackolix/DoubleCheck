@@ -65,7 +65,6 @@ type Settings struct {
 	Unlock                 UnlockSettings  `json:"unlock"`
 	RemoteDesktop          string          `json:"remote_desktop"`
 	Policies               []Policy        `json:"policies"`
-	AutoRegistration       bool            `json:"auto_registration"`
 	ClientHeartbeatMinutes int             `json:"client_heartbeat_minutes"`
 }
 
@@ -123,7 +122,6 @@ func DefaultSettings() Settings {
 		Unlock:                 UnlockSettings{Mode: UnlockAlways, Minutes: 15},
 		RemoteDesktop:          RDPSame,
 		Policies:               []Policy{},
-		AutoRegistration:       false,
 		ClientHeartbeatMinutes: 15,
 	}
 }
@@ -246,9 +244,6 @@ func (s *Settings) Validate(mode config.Mode) error {
 	}
 	if s.ClientHeartbeatMinutes < 1 || s.ClientHeartbeatMinutes > 1440 {
 		return Invalid("heartbeat interval must be between 1 and 1440 minutes")
-	}
-	if s.AutoRegistration && mode == config.ModeMulti {
-		return Invalid("automatic registration is not available in multi-tenant mode; use enrollment tokens")
 	}
 	return s.validatePolicies()
 }

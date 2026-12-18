@@ -87,9 +87,8 @@ machines registered with it. A machine that registers again (for example after
 the client was reinstalled) keeps its console entry as long as the client's
 machine ID (`MachineGuid` under `HKLM\SOFTWARE\DoubleCheck\2FA`) is unchanged.
 
-If a single-tenant server is only reachable from your network, you can turn on
-**Settings → Machines → Register machines without an enrollment token**
-and install without `ENROLLMENT_TOKEN`.
+Every machine needs a token: a registered machine can look up users and check
+their codes, so the server never accepts a machine without one.
 
 ## Group Policy
 

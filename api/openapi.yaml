@@ -963,8 +963,7 @@ paths:
       operationId: clientRegister
       summary: Register a Windows machine
       description: |
-        Requires an enrollment token, unless the server runs in single mode
-        with automatic registration enabled. The response contains the
+        Requires an enrollment token. The response contains the
         machine credential (`client_secret`); it is only returned once.
       security: []
       requestBody:
@@ -1779,7 +1778,7 @@ components:
       description: |
         `enforcement`, `allowed_methods`, `offline_login`, `unlock` and `remote_desktop` are the
         default policy: they apply to every user that no entry of `policies` matches.
-      required: [enforcement, local_accounts, laps_accounts, self_enrollment, self_service_methods, auto_create_users, allowed_methods, lockout_threshold, lockout_minutes, offline_login, unlock, remote_desktop, policies, auto_registration, client_heartbeat_minutes]
+      required: [enforcement, local_accounts, laps_accounts, self_enrollment, self_service_methods, auto_create_users, allowed_methods, lockout_threshold, lockout_minutes, offline_login, unlock, remote_desktop, policies, client_heartbeat_minutes]
       properties:
         enforcement: { $ref: "#/components/schemas/Enforcement" }
         local_accounts: { $ref: "#/components/schemas/LocalAccountPolicy" }
@@ -1808,9 +1807,6 @@ components:
         lockout_threshold: { type: integer, minimum: 1, maximum: 100 }
         lockout_minutes: { type: integer, minimum: 1, maximum: 10080 }
         offline_login: { $ref: "#/components/schemas/OfflineLogin" }
-        auto_registration:
-          type: boolean
-          description: Machines may register without an enrollment token (single mode only)
         client_heartbeat_minutes: { type: integer, minimum: 1, maximum: 1440 }
 
     # ------------------------------------------------------------ directory

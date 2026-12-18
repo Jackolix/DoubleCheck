@@ -48,5 +48,5 @@ client must trust the certificate.
 
 Who needs a second factor, allowed factor types, unlocking and offline sign-in
 are set per tenant in the console under **Policies**; local accounts, lockouts,
-enrollment and automatic registration under **Settings**. None of it is in the
+and enrollment under **Settings**. None of it is in the
 server configuration.

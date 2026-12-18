@@ -7,14 +7,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jackolix/DoubleCheck/server/internal/config"
 	"github.com/Jackolix/DoubleCheck/server/internal/store"
 )
 
 const (
 	machineTokenPrefix    = "dcm_"
 	enrollmentTokenPrefix = "dce_"
-	registeredAutomatic   = "automatic"
 )
 
 // ---------------------------------------------------------------- console
@@ -195,52 +193,38 @@ func (a *App) RegisterMachine(ctx context.Context, in RegisterInput) (*Registrat
 	if in.MachineGUID == "" || in.Hostname == "" {
 		return nil, clientFail("INVALID_REQUEST", "machine_guid and hostname are required")
 	}
-	var tenant *store.Tenant
-	var token *store.EnrollmentToken
-	var err error
-	if in.EnrollmentToken != "" {
-		token, err = a.Store.GetEnrollmentTokenByHash(ctx, hashToken(strings.TrimSpace(in.EnrollmentToken)))
-		if err != nil || !token.Usable(a.now()) {
-			a.Log.Warn("registration with invalid enrollment token", "hostname", in.Hostname, "ip", in.IP)
-			return nil, clientFail("INVALID_TOKEN", "The enrollment token is invalid, expired or used up.")
-		}
-		if tenant, err = a.Store.GetTenant(ctx, token.TenantID); err != nil {
-			return nil, err
-		}
-		if !tenant.Enabled {
-			return nil, clientFail("TENANT_DISABLED", "This organization is disabled.")
-		}
-	} else {
-		if a.Mode() == config.ModeMulti {
-			return nil, clientFail("TOKEN_REQUIRED", "An enrollment token is required.")
-		}
-		if tenant, err = a.DefaultTenant(ctx); err != nil {
-			return nil, err
-		}
-		if !parseSettings(tenant.Settings).AutoRegistration {
-			return nil, clientFail("TOKEN_REQUIRED", "An enrollment token is required (automatic registration is off).")
-		}
+	// Every machine needs an enrollment token: a registered machine can look
+	// up users and check their codes, so registration must never be open.
+	if strings.TrimSpace(in.EnrollmentToken) == "" {
+		return nil, clientFail("TOKEN_REQUIRED", "An enrollment token is required.")
+	}
+	token, err := a.Store.GetEnrollmentTokenByHash(ctx, hashToken(strings.TrimSpace(in.EnrollmentToken)))
+	if err != nil || !token.Usable(a.now()) {
+		a.Log.Warn("registration with invalid enrollment token", "hostname", in.Hostname, "ip", in.IP)
+		return nil, clientFail("INVALID_TOKEN", "The enrollment token is invalid, expired or used up.")
+	}
+	tenant, err := a.Store.GetTenant(ctx, token.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	if !tenant.Enabled {
+		return nil, clientFail("TENANT_DISABLED", "This organization is disabled.")
 	}
 
 	secret := randomToken(32)
 	now := a.now()
 	m := &store.Machine{ID: newID(), TenantID: tenant.ID, MachineGUID: truncate(in.MachineGUID, 128),
 		Hostname: truncate(in.Hostname, 256), OSVersion: truncate(in.OSVersion, 256), ClientVersion: truncate(in.ClientVersion, 64),
-		IPAddress: truncate(in.IP, 64), SecretHash: hashToken(secret), Enabled: true, RegisteredVia: registeredAutomatic,
-		TPMAvailable: in.TPMAvailable, LastSeenAt: &now, CreatedAt: now, UpdatedAt: now}
-	if token != nil {
-		m.RegisteredVia, m.EnrollmentTokenID = token.Name, &token.ID
-	}
+		IPAddress: truncate(in.IP, 64), SecretHash: hashToken(secret), Enabled: true, RegisteredVia: token.Name,
+		TPMAvailable: in.TPMAvailable, LastSeenAt: &now, CreatedAt: now, UpdatedAt: now, EnrollmentTokenID: &token.ID}
 	var stored *store.Machine
 	err = a.Store.Tx(ctx, func(q *store.Q) error {
-		if token != nil {
-			ok, err := q.UseEnrollmentToken(ctx, token)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return clientFail("INVALID_TOKEN", "The enrollment token is used up.")
-			}
+		ok, err := q.UseEnrollmentToken(ctx, token)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return clientFail("INVALID_TOKEN", "The enrollment token is used up.")
 		}
 		stored, err = q.UpsertMachine(ctx, m)
 		return err
