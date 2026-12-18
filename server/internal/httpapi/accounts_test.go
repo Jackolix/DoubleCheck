@@ -161,15 +161,19 @@ func domainAccountsBySID(t *testing.T, s *testServer) {
 	}
 	userByID := func(id string) map[string]any { return owner.must(200, "GET", "/api/v1/users/"+id, nil).m(t) }
 
-	// A user added by hand is linked to the account's SID at its first sign-in.
+	// A user added by hand is found by name, and linked to the account's SID
+	// only once the account proved itself with a code (here: enrolling).
 	jdoe := owner.must(201, "POST", "/api/v1/users", map[string]any{"username": "jdoe", "domain": "CORP"}).m(t)["id"].(string)
 	if st := pc.must(200, "POST", "/api/v1/client/users/status", account("jdoe", sidA, nil)).m(t); st["user_exists"] != true || st["user_id"] != jdoe {
 		t.Fatalf("status of the hand-added user: %v", st)
 	}
-	if u := userByID(jdoe); u["sid"] != sidA {
-		t.Fatalf("SID not linked: %v", u)
+	if u := userByID(jdoe); u["sid"] != "" {
+		t.Fatalf("SID linked by the status check, without a code: %v", u)
 	}
 	secret := enroll(func(extra map[string]any) map[string]any { return account("jdoe", sidA, extra) })
+	if u := userByID(jdoe); u["sid"] != sidA {
+		t.Fatalf("SID not linked after enrolling: %v", u)
+	}
 
 	// jdoe leaves; a new employee gets the name jdoe (another SID). That is a
 	// new user who has to enroll and cannot use the old second factor.
@@ -226,6 +230,45 @@ func domainAccountsBySID(t *testing.T, s *testServer) {
 
 	if r := pc.must(200, "POST", "/api/v1/client/users/status", account("jdoe", "not-a-sid", nil)).m(t); r["error"] != "INVALID_REQUEST" {
 		t.Fatalf("malformed SID: %v", r)
+	}
+
+	// An enrolled user without a SID yet (enrolled by a client that sent none).
+	// Whoever holds the machine credential asks for its status with an
+	// invented SID: that must not tie the SID to the user, or the real account
+	// no longer finds its user and, with "enrolled users only", needs no code.
+	settings := owner.must(200, "GET", "/api/v1/settings", nil).m(t)
+	settings["enforcement"] = "enrolled_only"
+	owner.must(200, "PUT", "/api/v1/settings", settings)
+	bobNoSID := func(extra map[string]any) map[string]any {
+		m := map[string]any{"username": "bob", "domain": "CORP", "account_type": "domain"}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	bobSecret := enroll(bobNoSID)
+	const sidBob, sidForged = "S-1-5-21-10-20-30-3001", "S-1-5-21-9-9-9-1"
+	st = pc.must(200, "POST", "/api/v1/client/users/status", account("bob", sidForged, nil)).m(t)
+	bob := st["user_id"].(string)
+	if u := userByID(bob); u["sid"] != "" {
+		t.Fatalf("status check linked an invented SID: %v", u)
+	}
+	st = pc.must(200, "POST", "/api/v1/client/users/status", account("bob", sidBob, nil)).m(t)
+	if st["user_id"] != bob || st["twofa_enabled"] != true {
+		t.Fatalf("real account after a status check with an invented SID: %v", st)
+	}
+	// A wrong code does not link either; the right one does.
+	if v := pc.must(200, "POST", "/api/v1/client/auth/verify", account("bob", sidForged, map[string]any{"otp_code": "000000"})).m(t); v["success"] != false {
+		t.Fatalf("wrong code accepted: %v", v)
+	}
+	if u := userByID(bob); u["sid"] != "" {
+		t.Fatalf("wrong code linked the SID: %v", u)
+	}
+	if v := pc.must(200, "POST", "/api/v1/client/auth/verify", account("bob", sidBob, map[string]any{"otp_code": totpNow(t, bobSecret, s.Clock.Now())})).m(t); v["success"] != true {
+		t.Fatalf("real account sign-in: %v", v)
+	}
+	if u := userByID(bob); u["sid"] != sidBob {
+		t.Fatalf("SID not linked after a correct code: %v", u)
 	}
 }
 

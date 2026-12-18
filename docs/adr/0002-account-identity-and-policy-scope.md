@@ -94,8 +94,12 @@ with the second on Entra-joined ones.
 At sign-in, with the SID the client sends:
 
 1. the user with that SID matches;
-2. otherwise a user with that name and no SID of that kind is linked to it
-   (users added by hand, or created before SIDs were known);
+2. otherwise a user with that name and no SID of that kind matches (users
+   added by hand, or created before SIDs were known). It is linked to the SID
+   only after a correct code of its second factor, at sign-in or when a
+   factor is enrolled: the status check needs no code, and linking there
+   would let whoever holds a machine credential tie an invented SID to an
+   enrolled user, so that the real account no longer finds it;
 3. a user with that name and a different SID is another account and never
    matches, so it is created as a new user.
 

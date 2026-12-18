@@ -148,12 +148,18 @@ func (a *App) findAccount(ctx context.Context, ms *MachineSession, acc Account) 
 // sends the account's SID, the SID decides:
 //
 //  1. the user with that SID;
-//  2. else a user with that name and no SID of that kind yet, which is then
-//     linked to the SID (users added by hand or before SIDs were known);
+//  2. else a user with that name and no SID of that kind yet (users added by
+//     hand or before SIDs were known). The SID is not stored here: linkSID
+//     does that once the account proved itself with a code;
 //  3. a user with that name but another SID is a different account (deleted,
 //     renamed or recreated) and never matches.
 //
 // Without a SID (older clients) the name must be unambiguous.
+//
+// Looking an account up never changes which SID a user has: the status check
+// needs no code, and whoever holds a machine credential could otherwise tie
+// an invented SID to an enrolled user, after which the real account no
+// longer finds its user and, with "enrolled users only", needs no code.
 func (a *App) findDirectoryAccount(ctx context.Context, ms *MachineSession, acc Account) (*store.User, error) {
 	tenantID := ms.Tenant.ID
 	if acc.SID != "" {
@@ -185,27 +191,35 @@ func (a *App) findDirectoryAccount(ctx context.Context, ms *MachineSession, acc 
 		if u.SIDLike(acc.SID) != "" {
 			continue // another account that had this name
 		}
-		bound, err := a.Store.BindSID(ctx, tenantID, u.ID, acc.SID, a.now())
-		if errors.Is(err, store.ErrConflict) {
-			return a.Store.FindUserBySID(ctx, tenantID, acc.SID) // linked by a concurrent sign-in
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !bound {
-			continue
-		}
-		if store.IsEntraSID(acc.SID) {
-			u.EntraSID = acc.SID
-		} else {
-			u.SID = acc.SID
-		}
-		a.audit(ctx, ms.Actor(""), Event{Type: "user.sid_linked", Outcome: OutcomeInfo,
-			Message: "Linked " + u.Key() + " to its Windows account", UserID: u.ID, UserName: u.Key(),
-			Details: map[string]any{"sid": acc.SID}})
-		return u, nil
+		return u, nil // linked by linkSID after a code
 	}
 	return nil, store.ErrNotFound
+}
+
+// linkSID records the account's SID on a user found by name (rule 2 of
+// findDirectoryAccount). Call it only after the account proved itself with a
+// code of that user's second factor: a correct code at sign-in, or the first
+// code of a factor being enrolled.
+func (a *App) linkSID(ctx context.Context, ms *MachineSession, u *store.User, acc Account, ip string) {
+	if acc.Type == store.AccountLocal || acc.SID == "" || u.SIDLike(acc.SID) != "" {
+		return
+	}
+	bound, err := a.Store.BindSID(ctx, ms.Tenant.ID, u.ID, acc.SID, a.now())
+	if err != nil || !bound {
+		// Another user has the SID, or a concurrent sign-in linked this one first.
+		if err != nil && !errors.Is(err, store.ErrConflict) {
+			a.Log.Error("link SID", "user", u.ID, "err", err)
+		}
+		return
+	}
+	if store.IsEntraSID(acc.SID) {
+		u.EntraSID = acc.SID
+	} else {
+		u.SID = acc.SID
+	}
+	a.audit(ctx, ms.Actor(ip), Event{Type: "user.sid_linked", Outcome: OutcomeInfo,
+		Message: "Linked " + u.Key() + " to its Windows account", UserID: u.ID, UserName: u.Key(),
+		Details: map[string]any{"sid": acc.SID}})
 }
 
 // followRename keeps the name of a user found by SID current. Directory users
@@ -497,6 +511,9 @@ func (a *App) Verify(ctx context.Context, ms *MachineSession, in VerifyInput, ip
 	if err := a.Store.RecordSuccessfulLogin(ctx, ms.Tenant.ID, u.ID, now); err != nil {
 		return nil, err
 	}
+	if !technician {
+		a.linkSID(ctx, ms, u, in.Account, ip)
+	}
 	res.Success, res.Method = true, matched
 	record(res)
 
@@ -779,6 +796,7 @@ func (a *App) EnrollVerify(ctx context.Context, ms *MachineSession, acc Account,
 	if err := a.activate(ctx, m); err != nil {
 		return err
 	}
+	a.linkSID(ctx, ms, u, acc, ip)
 	a.audit(ctx, ms.Actor(ip), Event{Type: "method.enrolled", Outcome: OutcomeSuccess, Message: "Enrolled " + m.Name,
 		UserID: u.ID, UserName: u.Key(), Details: map[string]any{"method_id": m.ID, "type": m.Type}})
 	return nil

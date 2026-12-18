@@ -58,7 +58,8 @@ DoubleCheck recognizes accounts by their SID (security identifier), which
 Windows never reuses. Names are compared case-insensitively, the way Windows
 does, but only until the SID is known:
 
-- A user added by hand is linked to the account's SID at its first sign-in.
+- A user added by hand is linked to the account's SID at its first sign-in
+  with a correct code (or when it enrolls its first second factor).
   Directory sync stores the SIDs of the users it syncs.
 - Renaming an account (or, for local accounts, the machine) keeps the user and
   its second factors.
