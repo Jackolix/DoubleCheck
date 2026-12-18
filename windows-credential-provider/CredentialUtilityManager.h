@@ -12,10 +12,6 @@ class CredentialUtilityManager
 public:
     static CredentialUtilityManager& GetInstance();
     
-    // Registry and user management
-    bool IsUserRegisteredFor2FA(const std::wstring& qualifiedUsername);
-    bool MarkUserAsRegistered(const std::wstring& qualifiedUsername);
-    
     // TOTP/HOTP generation
     std::wstring GenerateTOTPSecret();
     std::wstring GenerateQRCodeData(const std::wstring& secret, const std::wstring& username);

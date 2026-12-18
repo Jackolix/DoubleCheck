@@ -426,8 +426,8 @@ bool CustomProvider::_CheckServerConnectivity()
                 ApplicationLogger::GetInstance().LogInfo(L"Using offline mode due to server unavailability", L"CustomProvider");
                 return false; // Server not connected but offline mode available
             } else {
-                OutputDebugStringW(L"[2FA-DEBUG] Offline mode disabled - 2FA will be bypassed\n");
-                ApplicationLogger::GetInstance().LogWarning(L"Server unreachable and offline mode disabled - 2FA bypassed", L"CustomProvider");
+                OutputDebugStringW(L"[2FA-DEBUG] Offline mode disabled - codes cannot be checked until the server is back\n");
+                ApplicationLogger::GetInstance().LogWarning(L"Server unreachable and offline sign-in disabled - sign-ins need the server", L"CustomProvider");
                 return false;
             }
         }

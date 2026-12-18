@@ -49,7 +49,12 @@ Sign-in steps, on each submit (`Connect`, then `GetSerialization`):
    code* mode also the field for the technician's user name); verify with
    `POST /client/auth/verify`.
 8. Server unreachable → the LAPS-managed account continues with its password;
-   everyone else needs a code that matches the offline secret, if any. If the
+   everyone else needs a code that matches the offline secret, if any. The
+   same holds when the server answers the status check with an error (a
+   blocked machine, a rate limit, a server error): without the server's
+   answer about the account, the sign-in never continues without a code, and
+   a code the server rejects stays rejected. An account without a second
+   factor cannot enroll then and is refused until the server answers. If the
    server's last answer named a time-based YubiKey as the account's primary
    factor and the machine holds an offline secret for the account, the client
    reads the key as in step 6 (wait in `Connect`, touch, code field when it

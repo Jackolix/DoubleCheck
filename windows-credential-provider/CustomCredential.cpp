@@ -1755,12 +1755,17 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                     }
                 }
                 
-                // Fall back to local check if server info not available
+                // Without the server's answer about the account (no connection,
+                // an HTTP error, a blocked machine, a rate limit, an answer that
+                // does not parse) the sign-in never continues without a code:
+                // the code step checks it with the server, or offline against
+                // this machine's secret, or refuses (ValidateOtpCode). Enrolling
+                // a first factor needs the server, so it cannot happen here.
                 if (!hasServerInfo) {
-                    // An account with an offline secret on this machine has a second factor
-                    isRegistered = _fOfflineYubiKey ||
-                        CredentialUtilityManager::GetInstance().IsUserRegisteredFor2FA(_pszQualifiedUserName ? _pszQualifiedUserName : L"");
-                    OutputDebugStringW(L"[2FA-DEBUG] Using local registry for registration status\n");
+                    isRegistered = true;
+                    ApplicationLogger::GetInstance().LogWarning(status.reached_server
+                        ? L"The server did not answer the account status check - asking for a code"
+                        : L"Server unreachable - asking for a code to check offline", L"CustomCredential");
                 }
                 
                 std::wstring regMsg = L"[2FA-DEBUG] User registered: " + std::wstring(isRegistered ? L"YES" : L"NO") + L"\n";
@@ -1794,9 +1799,6 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                     // Set post-login 2FA flag (RegisterUI will handle this)
                     SetPostLogin2FARequired();
 
-                    // Mark as pending registration (so they won't be asked again this session)
-                    CredentialUtilityManager::GetInstance().MarkUserAsRegistered(_pszQualifiedUserName ? _pszQualifiedUserName : L"");
-
                     CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Password valid, 2FA setup deferred to RegisterUI");
                     // Continue to credential serialization below
                 }
@@ -1818,11 +1820,9 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                             }
                             // On success, continue to credential serialization below
                             OutputDebugStringW(L"[2FA-DEBUG] Seamless auth succeeded - continuing to credential serialization\n");
-                        } else if (!_smartLoginFlow.show_otp_field) {
-                            // Don't show OTP field - proceed directly to login (this shouldn't happen if configured correctly)
-                            OutputDebugStringW(L"[2FA-DEBUG] OTP field disabled but seamless auth not enabled - proceeding with login\n");
-                            // Continue to credential serialization below
                         } else {
+                            // A code is needed whenever the client does not read it
+                            // from the key itself, whatever show_otp_field says.
                             // Show OTP field with appropriate UI based on method type
                             OutputDebugStringW(L"[2FA-DEBUG] Showing OTP field with smart UI controls\n");
                             hr = SwitchToSmartOtpStep();
@@ -1842,13 +1842,17 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                         }
                         // On success, continue to credential serialization below
                     } else {
-                        // Fallback to traditional OTP step if no server info
+                        // No answer from the server about the account: ask for a code
                         OutputDebugStringW(L"[2FA-DEBUG] No smart flow info - falling back to traditional OTP step\n");
                         hr = SwitchToOtpStep();
                         if (SUCCEEDED(hr))
                         {
                             *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-                            hr = S_OK;
+                            hr = SHStrDupW(status.reached_server
+                                ? L"The DoubleCheck server could not check this account. Enter a code from your second factor."
+                                : L"The DoubleCheck server cannot be reached. Enter a code from your second factor.",
+                                ppwszOptionalStatusText);
+                            *pcpsiOptionalStatusIcon = CPSI_WARNING;
                         }
                         return hr;
                     }
@@ -2087,23 +2091,12 @@ bool CustomCredential::Is2FARequiredForUser()
         bool requestSuccess = networkService.CheckUserStatus(request, response);
 
         if (!requestSuccess) {
-            OutputDebugStringW(L"[2FA-DEBUG] User status check failed - checking server connectivity\n");
-            
-            // Check if server is completely unreachable
-            if (!networkService.CheckServerHealth()) {
-                const auto& configData = config.GetConfig();
-                if (!configData.offline.enabled) {
-                    OutputDebugStringW(L"[2FA-DEBUG] Server unreachable and offline mode disabled - DISABLING 2FA\n");
-                    ApplicationLogger::GetInstance().LogWarning(L"2FA disabled due to server unavailability", L"CustomCredential");
-                    return false;
-                } else {
-                    OutputDebugStringW(L"[2FA-DEBUG] Server unreachable but offline mode enabled - ENABLING 2FA\n");
-                    return true;
-                }
-            } else {
-                OutputDebugStringW(L"[2FA-DEBUG] Server healthy but user status check failed - ENABLING 2FA as fallback\n");
-                return true;
-            }
+            // No answer (or an error answer): the second factor is still required.
+            // GetSerialization asks for a code and checks it with the server or
+            // offline; with offline sign-in off, only the LAPS-managed account
+            // gets in while the server cannot be reached.
+            OutputDebugStringW(L"[2FA-DEBUG] User status check failed - 2FA stays required\n");
+            return true;
         }
 
         // Process server response
