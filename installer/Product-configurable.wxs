@@ -39,6 +39,18 @@
     <MediaTemplate EmbedCab="yes" />
 
     <!--
+      Only for x64. Windows on ARM installs x64 MSIs too, but its sign-in
+      screen cannot load an x64 credential provider, while Winlogon would
+      start the x64 DoubleCheckLogon.exe. This value names the machine's own
+      architecture, also to a program that runs in emulation.
+    -->
+    <Property Id="MACHINE_ARCHITECTURE" Secure="yes">
+      <RegistrySearch Id="MachineArchitecture" Root="HKLM" Key="SYSTEM\CurrentControlSet\Control\Session Manager\Environment" Name="PROCESSOR_ARCHITECTURE" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR NOT (MACHINE_ARCHITECTURE ~= &quot;ARM64&quot;)"
+            Message="[ProductName] does not run on PCs with an ARM processor. It needs Windows on an x64 processor (Intel or AMD)." />
+
+    <!--
       MSI properties, set on the command line or in a transform. They have no
       default value here, because a default would look the same as a value the
       caller passed. See "Settings" below.

@@ -11,7 +11,7 @@ The client MSI installs:
 | RegisterUI | `C:\Program Files\DoubleCheck\RegisterUI.exe` | Runs at every sign-in before the desktop; enrolls users without a second factor |
 | Settings | `HKLM\SOFTWARE\DoubleCheck\2FA` | Server address, machine credential, log settings |
 
-Supported: Windows 11 x64.
+Supported: Windows 11 x64. The MSI refuses to install on PCs with an ARM processor.
 
 ## Install
 
