@@ -188,7 +188,7 @@ func (a *App) CreateEnrollmentCode(ctx context.Context, actor Actor, id string) 
 // issueEnrollmentCode gives the user a new one-time enrollment code. It
 // replaces one that was issued before.
 func (a *App) issueEnrollmentCode(ctx context.Context, u *store.User, ttl time.Duration) (string, time.Time, error) {
-	code := humanCode()
+	code := humanCode(2)
 	expires := a.now().Add(ttl)
 	h := hashToken(normalizeHumanCode(code))
 	u.EnrollmentCodeHash, u.EnrollmentCodeExpiresAt, u.UpdatedAt = &h, &expires, a.now()

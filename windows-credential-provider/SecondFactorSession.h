@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <windows.h>
 #include <string>
 
 namespace SecondFactorSession {
@@ -54,5 +55,9 @@ void RecordSecondFactor(const std::wstring& sid);
 // Call for CPUS_UNLOCK_WORKSTATION only. Without a session of the account the
 // "unlock" is a sign-in (another user on the lock screen) and always asks.
 bool CanSkipAtUnlock(const std::wstring& sid, const Policy& policy);
+
+// When the account's session on this machine was signed in to (the newest, if
+// it has several), as a FILETIME value. False if the account has no session.
+bool SessionLogonTime(const std::wstring& sid, ULONGLONG& logon);
 
 } // namespace SecondFactorSession

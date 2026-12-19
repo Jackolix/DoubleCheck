@@ -1,14 +1,15 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowLeft, Search, Trash2 } from "lucide-react"
+import { ArrowLeft, LifeBuoy, Search, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router"
 import { toast } from "sonner"
 
-import { api, call, errorMessage, type Machine } from "@/api/client"
+import { api, call, errorMessage, type Machine, type Schemas } from "@/api/client"
 import { ActivityList } from "@/components/activity"
 import { CopyValue, Empty, ErrorNote, Facts, LoadingRows, Page, Pager, Section, Tag } from "@/components/common"
 import { useConfirm } from "@/components/confirm"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
@@ -125,6 +126,46 @@ export function MachinesPage() {
   )
 }
 
+/** The machine's recovery code, shown once it was asked for. */
+function RecoveryCodeDialog({ machine, codes, onClose }: { machine: Machine; codes: Schemas["RecoveryCode"][] | null; onClose: () => void }) {
+  return (
+    <Dialog open={codes !== null} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Recovery code of {machine.hostname}</DialogTitle>
+          <DialogDescription>
+            It replaces the verification code for one sign-in at this machine. The Windows password is still needed.
+          </DialogDescription>
+        </DialogHeader>
+        {codes?.length ? (
+          <>
+            <CopyValue value={codes[0].code} reveal />
+            {codes.length > 1 && (
+              <p>
+                If the machine does not accept it, it already has its next code: <CopyValue value={codes[1].code} reveal className="mt-1" />
+              </p>
+            )}
+            <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+              <li>Make sure you know who is asking before you read it out.</li>
+              <li>At the sign-in, enter the Windows password first, then this code in place of the verification code.</li>
+              <li>The same code unlocks the screen again until that person signs out.</li>
+              <li>The machine gets a new code when this one was used, and at its first contact after 24 hours.</li>
+            </ul>
+          </>
+        ) : (
+          <p>
+            This machine has no recovery code. It fetches one the next time its sign-in screen reaches the server, if its
+            client is new enough.
+          </p>
+        )}
+        <DialogFooter>
+          <Button onClick={onClose}>Done</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export function MachineDetailPage() {
   const { id = "" } = useParams()
   const qc = useQueryClient()
@@ -132,6 +173,7 @@ export function MachineDetailPage() {
   const { canWrite } = useRole()
   const [ask, confirmDialog] = useConfirm()
   const [notes, setNotes] = useState<string | null>(null)
+  const [codes, setCodes] = useState<Schemas["RecoveryCode"][] | null>(null)
 
   const machine = useQuery({
     queryKey: ["machine", id],
@@ -149,6 +191,14 @@ export function MachineDetailPage() {
       qc.invalidateQueries({ queryKey: ["machines"] })
       setNotes(null)
       toast.success("Saved")
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const showCodes = useMutation({
+    mutationFn: () => call(api.POST("/machines/{machineId}/recovery-codes", { params: { path: { machineId: id } } })),
+    onSuccess: (r) => {
+      setCodes(r.items)
+      qc.invalidateQueries({ queryKey: ["audit"] })
     },
     onError: (e) => toast.error(errorMessage(e)),
   })
@@ -189,7 +239,7 @@ export function MachineDetailPage() {
                 if (
                   await ask({
                     title: `Remove ${m.hostname}?`,
-                    body: "Its credential stops working at once. Users cannot sign in there with a second factor until the client registers again with an enrollment token. The machine's local accounts and their second factors are removed too.",
+                    body: "Its credential stops working at once. Users cannot sign in there with a second factor until the client registers again with an enrollment token. The machine's local accounts and their second factors are removed too, and its recovery code can no longer be read.",
                     action: "Remove machine",
                     destructive: true,
                   })
@@ -235,6 +285,23 @@ export function MachineDetailPage() {
           ]}
         />
       </Section>
+      <Section
+        title="Recovery code"
+        description="For someone who has the Windows password but cannot use a second factor, for example a lost phone on a PC without a network. Works for one sign-in, also while the machine cannot reach the server."
+        actions={
+          canWrite && (
+            <Button variant="outline" size="sm" disabled={showCodes.isPending} onClick={() => showCodes.mutate()}>
+              <LifeBuoy className="size-4" /> Show code
+            </Button>
+          )
+        }
+      >
+        <p className="text-muted-foreground">
+          {m.recovery_code_at
+            ? "Ready. Showing the code is recorded in the activity log."
+            : "The machine has no code now. It fetches one the next time its sign-in screen reaches the server, if its client is new enough."}
+        </p>
+      </Section>
       <Section title="Notes" description="For your team: location, owner, ticket numbers.">
         <Textarea
           value={notes ?? m.notes}
@@ -257,6 +324,7 @@ export function MachineDetailPage() {
       <Section title="Activity">
         {activity.data?.items.length ? <ActivityList events={activity.data.items} hideMachine /> : <p className="text-muted-foreground">No activity yet.</p>}
       </Section>
+      <RecoveryCodeDialog machine={m} codes={codes} onClose={() => setCodes(null)} />
       {confirmDialog}
     </Page>
   )

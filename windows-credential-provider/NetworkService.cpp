@@ -18,6 +18,7 @@
 #include "NetworkService.h"
 #include "ApplicationLogger.h"
 #include "ConfigService.h"
+#include "RecoveryCode.h"
 #include "ServerClock.h"
 #include <sstream>
 
@@ -719,6 +720,52 @@ static int JsonIntValue(const std::wstring& json, const std::wstring& key, int f
         return fallback;
     }
     return _wtoi(json.c_str() + start + needle.length());
+}
+
+bool NetworkService::SyncRecoveryCode() {
+    if (!initialized_ && !Initialize()) {
+        return false;
+    }
+    ApplicationLogger& appLogger = ApplicationLogger::GetInstance();
+
+    // A new code is confirmed with a second request, so that the server forgets
+    // the old one only when this machine has the new one. The third is for a
+    // code that is already due for replacement when it is confirmed.
+    for (int i = 0; i < 3; ++i) {
+        RecoveryCode::Code current;
+        RecoveryCode::Use use;
+        const bool report = RecoveryCode::Load(use) && !use.reported;
+
+        std::wstring json = L"{";
+        if (RecoveryCode::Load(current)) {
+            json += L"\"code_id\":\"" + current.id + L"\"";
+        }
+        if (report) {
+            json += (json.size() > 1 ? L",\"used\":{" : L"\"used\":{") + AccountJson(use.account) +
+                    L",\"code_id\":\"" + use.code.id + L"\",\"used_at\":" + std::to_wstring(RecoveryCode::UnixTime(use.at)) + L"}";
+        }
+        json += L"}";
+
+        std::wstring jsonResponse;
+        if (!SendHttpRequest(serverPath_ + L"/client/recovery-code", json, jsonResponse)) {
+            return false; // no connection, or a server without recovery codes
+        }
+        if (report) {
+            RecoveryCode::MarkReported(use.code.id);
+        }
+        RecoveryCode::Code offered;
+        offered.id = JsonStringValue(jsonResponse, L"code_id");
+        offered.verifier = JsonStringValue(jsonResponse, L"verifier");
+        if (offered.verifier.empty()) {
+            return true; // this machine has the right code
+        }
+        if (!RecoveryCode::Store(offered)) {
+            appLogger.LogError(L"Could not store the new recovery code", L"NetworkService");
+            return true;
+        }
+        appLogger.LogInfo(L"Stored a new recovery code", L"NetworkService");
+    }
+    return true;
 }
 
 bool NetworkService::ParseAuthResponse(const std::wstring& jsonResponse, AuthResponse& response) {

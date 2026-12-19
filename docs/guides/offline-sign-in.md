@@ -37,6 +37,9 @@ server at all**. If the server answers (wrong code, locked account, blocked
 machine), that answer is final. A reverse proxy that answers 502, 503 or 504
 because the server behind it is down does not count as the server.
 
+Someone without offline sign-in, or without their second factor, gets in with
+the machine's [recovery code](recovery.md#recovery-code).
+
 Offline, the machine counts wrong codes per user. After three, each further
 try has to wait (30 seconds, doubling up to an hour). After twenty, the
 machine deletes the offline secret: the user has to sign in online again. A

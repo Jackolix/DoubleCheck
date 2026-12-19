@@ -180,6 +180,8 @@ private:
                               CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
     bool WaitForYubiKey(IQueryContinueWithStatus* pqcws);
     bool HasTypedCode() const;
+    bool HasTypedRecoveryCode() const;
+    bool SignInWithRecoveryCode();
 
     // Post-login helper
     void SetPostLogin2FARequired();

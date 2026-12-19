@@ -38,6 +38,7 @@
 | Directory bind password / Entra client secret | Encrypted with the tenant key |
 | Admin passwords | bcrypt (cost 12) |
 | Console sessions, machine credentials, enrollment tokens | SHA-256 of 256-bit random values |
+| Recovery codes of machines | Encrypted with the tenant key; the machine only gets a salted SHA-256 (see [below](#recovery-codes)) |
 | Enrollment codes | SHA-256, single use; 24 hours from an administrator, 10 minutes after the user's own code |
 
 Binding ciphertexts to their row means a database attacker cannot, for example,
@@ -86,6 +87,35 @@ copy a known TOTP seed onto another user's row.
   default its (unique, rotating) password is enough; with *technician's code*
   the person using it proves who they are with their own second factor, and
   the sign-in is recorded under their name.
+
+### Recovery codes
+
+A [recovery code](../guides/recovery.md#recovery-code) replaces the second
+factor for one sign-in at one machine, without the server. How it works is
+public, so nothing in it depends on being hidden:
+
+- **The server makes the code** at random: 20 characters, about 98 bits. The
+  machine stores only its SHA-256, salted with the code's ID. Reading the
+  registry or the disk does not lead to the code, and no key in the client
+  could produce one. Guessing is hopeless, so wrong codes are not counted.
+- **The Windows password comes first,** as for every second factor. The code
+  alone opens nothing.
+- **It works once.** The machine deletes the hash before it lets the user in;
+  of several sign-in screens that check it at the same moment, one succeeds.
+  Afterwards the same code only unlocks the session it started, for the same
+  account. Without that, a user without a network would be locked out by the
+  first screen lock.
+- **A code that was shown does not last.** The server offers the machine a new
+  one at its first contact after 24 hours. It keeps the old one until the
+  machine confirms the new one, so the console never loses the code of a
+  machine that is offline.
+- **It gives administrators no new power:** whoever may show a code may also
+  exempt a user from the second factor. Showing and using codes is in the audit
+  log; a use without a network is reported later, by the machine's word.
+- **Local administrators** can replace the stored hash with one of their own.
+  They can turn DoubleCheck off as well (see [Known limits](#known-limits)).
+- Someone who restores an old image of the disk gets the used code's hash back.
+  They still need that code and the Windows password.
 
 ### Sign-in options
 

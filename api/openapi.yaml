@@ -525,6 +525,35 @@ paths:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /machines/{machineId}/recovery-codes:
+    parameters:
+      - name: machineId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [machines]
+      operationId: showRecoveryCodes
+      summary: Show the recovery code of a machine
+      description: |
+        The code replaces the second factor for one sign-in at this machine, also while the machine
+        cannot reach the server. The Windows password is still needed. Every call is recorded in the
+        audit log, and the machine gets a new code at its first contact 24 hours after the old one
+        was shown.
+
+        Empty while the machine has not fetched a code. Two codes when the machine was offered a
+        new one and has not confirmed it: the code that it confirmed comes first.
+      security:
+        - adminSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecoveryCodes" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   # ------------------------------------------------------ enrollment tokens
   /enrollment-tokens:
     get:
@@ -1050,6 +1079,35 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ClientVerifyResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /client/recovery-code:
+    post:
+      tags: [client]
+      operationId: clientRecoveryCode
+      summary: Keep the machine's recovery code up to date
+      description: |
+        The machine says which recovery code it has (`code_id`) and whether one was used. The
+        answer names the code it should have. With a `verifier` that is a new one: the machine
+        stores it and calls again with its `code_id` to confirm. The server keeps the old code
+        until then.
+
+        The machine never sees a code, only its verifier: the SHA-256, in lower-case hex, of
+        `doublecheck-recovery-code:<code_id>:<code>` with the code in upper case and without dashes.
+      security:
+        - machineToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClientRecoveryCodeRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientRecoveryCodeResponse" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
 
@@ -1585,8 +1643,30 @@ components:
           description: |
             The machine's clock minus the server's at its last request, in seconds (positive: the
             machine is ahead). Null until the client has reported its time.
+        recovery_code_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            When the machine confirmed the recovery code it has now. Null while it has none: the
+            client is too old or has not been in contact, or the last code was used.
         last_seen_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
+
+    RecoveryCodes:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/RecoveryCode" }
+
+    RecoveryCode:
+      type: object
+      required: [code, confirmed]
+      properties:
+        code: { type: string, example: 7KQ2M-X9HTR-4CDWP-8ZNBV }
+        confirmed: { type: boolean, description: The machine has confirmed that it has this code }
 
     MachinePage:
       type: object
@@ -2095,6 +2175,31 @@ components:
           description: |
             The local account whose password Windows LAPS manages on this machine, as the client
             reads it from the LAPS policy. Such an account is shared and never enrolls.
+
+    ClientRecoveryCodeRequest:
+      type: object
+      properties:
+        code_id: { type: string, format: uuid, description: The code the machine has. Absent when it has none. }
+        used: { $ref: "#/components/schemas/ClientRecoveryCodeUse" }
+
+    ClientRecoveryCodeUse:
+      description: A code that was used at this machine. Reported until the server has answered.
+      allOf:
+        - $ref: "#/components/schemas/ClientUserRef"
+        - type: object
+          required: [code_id, used_at]
+          properties:
+            code_id: { type: string, format: uuid }
+            used_at: { type: integer, format: int64, description: The machine's clock in Unix seconds }
+
+    ClientRecoveryCodeResponse:
+      allOf:
+        - $ref: "#/components/schemas/ClientResult"
+        - type: object
+          required: [code_id]
+          properties:
+            code_id: { type: string }
+            verifier: { type: string, description: Present only when the machine has to store this code }
 
     ClientMethodInfo:
       type: object

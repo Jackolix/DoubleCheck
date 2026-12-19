@@ -79,7 +79,7 @@ func toMachine(m *store.Machine) api.Machine {
 	return api.Machine{Id: m.ID, MachineGuid: m.MachineGUID, Hostname: m.Hostname, OsVersion: m.OSVersion,
 		ClientVersion: m.ClientVersion, IpAddress: m.IPAddress, Enabled: m.Enabled, Notes: m.Notes,
 		RegisteredVia: m.RegisteredVia, TpmAvailable: &m.TPMAvailable, ClockSkewSeconds: m.ClockSkewSeconds,
-		LastSeenAt: m.LastSeenAt, CreatedAt: m.CreatedAt}
+		RecoveryCodeAt: m.RecoveryCodeAt, LastSeenAt: m.LastSeenAt, CreatedAt: m.CreatedAt}
 }
 
 func toToken(t *store.EnrollmentToken) api.EnrollmentToken {

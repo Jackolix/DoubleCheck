@@ -145,6 +145,28 @@ func (h *Handler) ClientVerify(ctx context.Context, req api.ClientVerifyRequestO
 	return api.ClientVerify200JSONResponse(out), nil
 }
 
+func (h *Handler) ClientRecoveryCode(ctx context.Context, req api.ClientRecoveryCodeRequestObject) (api.ClientRecoveryCodeResponseObject, error) {
+	b := req.Body
+	current := ""
+	if b.CodeId != nil {
+		current = b.CodeId.String()
+	}
+	var used *app.RecoveryUse
+	if u := b.Used; u != nil {
+		used = &app.RecoveryUse{Account: account(u.Username, u.Domain, u.AccountType, u.Sid, u.LapsManaged),
+			CodeID: u.CodeId.String(), At: time.Unix(u.UsedAt, 0)}
+	}
+	offer, err := h.app.SyncRecoveryCode(ctx, machineFrom(ctx), current, used, info(ctx).IP)
+	if err != nil {
+		return nil, err
+	}
+	out := api.ClientRecoveryCode200JSONResponse{Success: true, CodeId: offer.CodeID}
+	if offer.Verifier != "" {
+		out.Verifier = &offer.Verifier
+	}
+	return out, nil
+}
+
 func (h *Handler) ClientEnrollOtp(ctx context.Context, req api.ClientEnrollOtpRequestObject) (api.ClientEnrollOtpResponseObject, error) {
 	b := req.Body
 	in := app.EnrollInput{Account: account(b.Username, b.Domain, b.AccountType, b.Sid, b.LapsManaged), DeviceName: b.DeviceName,

@@ -24,6 +24,7 @@
 #include "CredentialUtilityManager.h"
 #include "YubiKeyOATH.h"
 #include "LocalSecretManager.h"
+#include "RecoveryCode.h"
 #include "SecondFactorSession.h"
 #include "resource.h"
 #include <string>
@@ -927,7 +928,7 @@ HRESULT CustomCredential::SwitchToSmartOtpStep()
         }
         if (_fOfflineYubiKey) {
             // This machine holds the secret of the YubiKey only
-            instructionText = L"The DoubleCheck server cannot be reached. Connect your YubiKey and press Enter.";
+            instructionText = L"The DoubleCheck server cannot be reached. Connect your YubiKey and press Enter, or enter a recovery code from your administrator.";
         }
 
         // LAPS-managed account: the account is shared, so the person signing in
@@ -975,6 +976,42 @@ static bool IsYubiKeyConnected()
 bool CustomCredential::HasTypedCode() const
 {
     return _fOtpStep && _rgFieldStrings[SFI_OTP_CODE] && _rgFieldStrings[SFI_OTP_CODE][0] != L'\0';
+}
+
+// Whether it has the form of the machine's recovery code (see RecoveryCode.h).
+bool CustomCredential::HasTypedRecoveryCode() const
+{
+    return HasTypedCode() && RecoveryCode::LooksLike(_rgFieldStrings[SFI_OTP_CODE]);
+}
+
+// Checks the typed recovery code, on this machine and whatever the server says
+// about the account: an administrator gave it out for this sign-in. Call it
+// only after Windows accepted the password.
+bool CustomCredential::SignInWithRecoveryCode()
+{
+    const std::wstring who = _pszQualifiedUserName ? _pszQualifiedUserName : L"";
+    const RecoveryCode::Result result = RecoveryCode::Check(_rgFieldStrings[SFI_OTP_CODE], Account());
+    if (result == RecoveryCode::Result::Refused)
+    {
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, false, L"Recovery code refused");
+        ApplicationLogger::GetInstance().LogWarning(L"A recovery code was refused: wrong, used already, or this machine has none", L"CustomCredential");
+        return false;
+    }
+
+    RecordSecondFactor();
+    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, true, result == RecoveryCode::Result::Accepted
+        ? L"Recovery code accepted" : L"Recovery code accepted again, for the session it started");
+    ApplicationLogger::GetInstance().LogWarning(L"Sign-in with the machine's recovery code", L"CustomCredential");
+
+    // Report it and get a new code now, if the server answered the status
+    // check of this submit (Is2FARequiredForUser); else the next sign-in screen
+    // that reaches the server does. The sign-in does not wait for a server
+    // that is not there.
+    if (result == RecoveryCode::Result::Accepted && NetworkService::GetInstance().ServerAnswered())
+    {
+        NetworkService::GetInstance().SyncRecoveryCode();
+    }
+    return true;
 }
 
 // Seamless sign-in needs the YubiKey. While it is not connected, asks for it
@@ -1181,7 +1218,7 @@ HRESULT CustomCredential::PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SER
         // The next submit checks the key's code on this machine, if it can
         UpdateOfflineYubiKey(UserStatusResponse());
         status = _fOfflineYubiKey ? L"The DoubleCheck server cannot be reached. Press Enter to sign in with your YubiKey without it."
-                                  : L"The DoubleCheck server cannot be reached. Enter a code from your second factor.";
+                                  : L"The DoubleCheck server cannot be reached. Enter a code from your second factor, or a recovery code from your administrator.";
     }
     else if (response.error == L"INVALID_CODE" || response.message.empty())
     {
@@ -1495,6 +1532,15 @@ void CustomCredential::VerifyCodeWithServer(const std::wstring& otpCode, const s
     }
 
     RecordSecondFactor();
+
+    // The server is there: a machine whose sign-in screen came up before its
+    // network gets its recovery code now (see CustomProvider).
+    static bool fRecoveryCodeSynced = false;
+    if (!fRecoveryCodeSynced)
+    {
+        fRecoveryCodeSynced = NetworkService::GetInstance().SyncRecoveryCode();
+    }
+
     if (!authResponse.offline_secret.empty())
     {
         if (secretStore.StoreSecret(userKey, WideStringToString(authResponse.offline_secret), authResponse.offline_max_days))
@@ -1856,7 +1902,7 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                             *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
                             hr = SHStrDupW(status.reached_server
                                 ? L"The DoubleCheck server could not check this account. Enter a code from your second factor."
-                                : L"The DoubleCheck server cannot be reached. Enter a code from your second factor.",
+                                : L"The DoubleCheck server cannot be reached. Enter a code from your second factor, or a recovery code from your administrator.",
                                 ppwszOptionalStatusText);
                             *pcpsiOptionalStatusIcon = CPSI_WARNING;
                         }
@@ -1923,6 +1969,18 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                 OutputDebugStringW(L"[2FA-DEBUG] OTP field is empty, waiting for user input\n");
                 *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
                 return S_OK;
+            }
+
+            if (HasTypedRecoveryCode())
+            {
+                if (SignInWithRecoveryCode())
+                {
+                    goto SerializeCredentials;
+                }
+                *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+                hr = SHStrDupW(L"This recovery code is not valid for this PC, or it was used already. Ask your administrator for the current one.", ppwszOptionalStatusText);
+                *pcpsiOptionalStatusIcon = CPSI_ERROR;
+                return hr;
             }
 
             if (_smartLoginFlow.technician_required && (!_rgFieldStrings[SFI_TECHNICIAN] || wcslen(_rgFieldStrings[SFI_TECHNICIAN]) == 0))

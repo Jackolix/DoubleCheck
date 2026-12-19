@@ -104,16 +104,17 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// humanCode returns a code like "7KQ2M-X9HTR" (Crockford base32, no 0/O/1/I/L/U).
-func humanCode() string {
+// humanCode returns a code like "7KQ2M-X9HTR" with that many groups of five
+// characters, about 24 bits each (Crockford base32, no 0/O/1/I/L/U).
+func humanCode(groups int) string {
 	const alphabet = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
-	b := make([]byte, 10)
+	b := make([]byte, 5*groups)
 	if _, err := rand.Read(b); err != nil {
 		panic(err)
 	}
-	out := make([]byte, 0, 11)
+	out := make([]byte, 0, 6*groups)
 	for i, c := range b {
-		if i == 5 {
+		if i > 0 && i%5 == 0 {
 			out = append(out, '-')
 		}
 		out = append(out, alphabet[int(c)%len(alphabet)])

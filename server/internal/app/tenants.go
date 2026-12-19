@@ -58,7 +58,7 @@ func (a *App) Bootstrap(ctx context.Context) (setupToken string, err error) {
 	// Reuse the token across restarts (and replicas) until setup completes.
 	token, err := a.Store.GetState(ctx, setupTokenKey)
 	if errors.Is(err, store.ErrNotFound) {
-		token = humanCode() + "-" + humanCode()
+		token = humanCode(4)
 		err = a.Store.SetState(ctx, setupTokenKey, token)
 	}
 	return token, err

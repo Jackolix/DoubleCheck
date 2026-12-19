@@ -109,8 +109,8 @@ std::wstring SessionUserSid(DWORD sessionId)
     return result;
 }
 
-// When the account's session on this machine was signed in to (the newest, if
-// it has several). False if the account has no session.
+} // namespace
+
 bool SessionLogonTime(const std::wstring& sid, ULONGLONG& logon)
 {
     PWTS_SESSION_INFOW sessions = nullptr;
@@ -137,8 +137,6 @@ bool SessionLogonTime(const std::wstring& sid, ULONGLONG& logon)
     WTSFreeMemory(sessions);
     return found;
 }
-
-} // namespace
 
 void RememberPolicy(const std::wstring& sid, const Policy& policy)
 {

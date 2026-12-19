@@ -208,6 +208,18 @@ func (h *Handler) DeleteMachine(ctx context.Context, req api.DeleteMachineReques
 	return api.DeleteMachine204Response{}, nil
 }
 
+func (h *Handler) ShowRecoveryCodes(ctx context.Context, req api.ShowRecoveryCodesRequestObject) (api.ShowRecoveryCodesResponseObject, error) {
+	codes, err := h.app.ShowRecoveryCodes(ctx, actor(ctx), req.MachineId.String())
+	if err != nil {
+		return nil, err
+	}
+	out := api.ShowRecoveryCodes200JSONResponse{Items: make([]api.RecoveryCode, len(codes))}
+	for i, c := range codes {
+		out.Items[i] = api.RecoveryCode{Code: c.Code, Confirmed: c.Confirmed}
+	}
+	return out, nil
+}
+
 // ----------------------------------------------------- enrollment tokens
 
 func (h *Handler) ListEnrollmentTokens(ctx context.Context, _ api.ListEnrollmentTokensRequestObject) (api.ListEnrollmentTokensResponseObject, error) {

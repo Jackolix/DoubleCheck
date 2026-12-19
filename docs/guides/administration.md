@@ -121,6 +121,9 @@ early on the user's page with **Unlock**.
    enrollment.
 3. At the next Windows sign-in the user enrolls the new device with that code.
 
+If their PC has no network now, give them the machine's
+[recovery code](recovery.md#recovery-code) for one sign-in.
+
 Adding a second factor from a workstation needs an enrollment code when the
 user already has one. Otherwise anyone who learned the password could register
 their own authenticator.

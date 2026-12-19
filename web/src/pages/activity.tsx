@@ -11,6 +11,7 @@ const kinds = [
   ["auth.", "Windows sign-ins"],
   ["method.", "Enrollment"],
   ["offline.", "Offline sign-in"],
+  ["recovery.", "Recovery codes"],
   ["user.", "User changes"],
   ["machine.", "Machines"],
   ["token.", "Enrollment tokens"],

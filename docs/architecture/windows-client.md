@@ -20,6 +20,7 @@ CLSID `{5fd3d285-0dd9-4362-8855-e0abaacd4af6}`.
 | `CustomFilter.cpp` | Credential provider filter: hides the other sign-in options, redirects Remote Desktop credentials |
 | `NetworkService.cpp` | WinHTTP client for the client API |
 | `LocalSecretManager.cpp` | Offline secrets: TPM sealing, DPAPI fallback, expiry, replay protection |
+| `RecoveryCode.cpp` | The machine's one-time recovery code: check, storage, what to report |
 | `TOTPGenerator.cpp` | RFC 6238 codes for offline checks |
 | `YubiKeyOATH.cpp`, `YubiKeyOTP.cpp` | PC/SC access to YubiKey OATH and OTP slots |
 | `ConfigService.cpp` | Settings in `HKLM\SOFTWARE\DoubleCheck\2FA` |
@@ -49,6 +50,8 @@ Sign-in steps, on each submit (`Connect`, then `GetSerialization`):
 7. Otherwise show the code field (for a LAPS-managed account in *technician's
    code* mode also the field for the technician's user name); verify with
    `POST /client/auth/verify`.
+   A typed code with the form of a [recovery code](#recovery-code) is checked on
+   the machine instead, whether or not the server can be reached.
 8. Server unreachable (no answer, or a 502, 503 or 504 of a proxy before it: one
    without `X-Server-Time`, see `IsServerAnswer`) → the LAPS-managed account continues with its password;
    everyone else needs a code that matches the offline secret, if any. The
@@ -71,6 +74,17 @@ step 1 has passed. Each status request, answered or not, decides anew whether
 the YubiKey is read for the server or for the offline secret
 (`UpdateOfflineYubiKey`). If that changes between a touch in `Connect` and
 `GetSerialization`, the code is dropped and the tile asks for the touch again.
+
+### Recovery code
+
+The machine's code (see [Security](security.md#recovery-codes)) is typed into
+the code field. `RecoveryCode::LooksLike` tells it apart by its form: 20 letters
+and digits, which no other code has. `NetworkService::SyncRecoveryCode` sends
+`POST /client/recovery-code` with the ID of the code the machine has and the
+last use, if it was not reported yet. An answer with a `verifier` is a new code:
+the client stores it and asks again, which confirms it. This happens when the
+sign-in screen comes up and the server answers, after the first accepted code
+if it could not then, and after a use with the server in reach.
 
 ### Clocks
 
@@ -330,6 +344,10 @@ opposite, and the MSI removes `Disabled` when it installs. See
 one binary value per `domain\user` with the sealed secret, expiry and last used
 time step.
 
+`HKLM\SOFTWARE\DoubleCheck\2FA\Recovery` (SYSTEM and Administrators only):
+`Code` (ID and verifier of the unused recovery code) and `Used` (the last used
+one, by whom and when, and whether the server knows).
+
 `HKLM\SOFTWARE\DoubleCheck\2FA\Sessions\<SID>`: `LastSecondFactor` (time of the
 account's last accepted second factor on this machine) and `UnlockMode`,
 `UnlockMinutes`, `RemoteDesktopMode` (its policy as of the server's last
@@ -446,6 +464,18 @@ sign-in:
 Check a server behind a reverse proxy, with the server stopped and the proxy
 running: offline sign-in and the LAPS-managed account work as without network,
 and `application.log` says that a proxy answered.
+
+Check the recovery code:
+
+- After the first sign-in screen with the server in reach, the machine's page
+  says *Ready*.
+- Without network: the Windows password and then the code sign in. Locking and
+  unlocking with the same code works, also after the PC slept. After a sign-out
+  or a restart the same code is refused, and so it is for another account.
+- With a YubiKey as the second factor, *Cancel* while the tile waits for the key
+  leads to the code field, and the code works there.
+- With the server in reach, Activity shows the sign-in at once, and the console
+  shows another code.
 
 Check LAPS on a machine with a Windows LAPS policy (and one with a custom
 `AdministratorAccountName`):

@@ -119,5 +119,6 @@ sequenceDiagram
 | `mfa_methods` | Second factors: encrypted secret, counters and last time step for replay protection |
 | `machines`, `enrollment_tokens` | Registered clients and the tokens that register them |
 | `offline_grants` | Which machine holds which user's offline secret |
+| `recovery_codes` | One-time recovery code of each machine (encrypted) |
 | `audit_events` | Activity log |
 | `directory_configs`, `directory_runs` | Directory sync settings (encrypted secret) and history |

@@ -49,6 +49,7 @@ func malformedIDs(t *testing.T, s *testServer) {
 		{owner, "GET", "/machines/{machineId}", nil},
 		{owner, "PATCH", "/machines/{machineId}", map[string]any{"notes": "x"}},
 		{owner, "DELETE", "/machines/{machineId}", nil},
+		{owner, "POST", "/machines/{machineId}/recovery-codes", nil},
 		{owner, "PATCH", "/enrollment-tokens/{tokenId}", map[string]any{"enabled": false}},
 		{owner, "DELETE", "/enrollment-tokens/{tokenId}", nil},
 		{owner, "PATCH", "/admins/{adminId}", map[string]any{"name": "X"}},

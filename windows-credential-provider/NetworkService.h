@@ -241,6 +241,13 @@ public:
     
     // Configuration management
     bool FetchServerConfig(MachineRegistrationResponse& config);
+
+    // Reports a used recovery code and fetches a new one when the server has
+    // one (see RecoveryCode.h). Returns whether the server answered.
+    bool SyncRecoveryCode();
+
+    // Whether the last request was answered by the server (IsServerAnswer)
+    bool ServerAnswered() const { return serverAnswered_; }
     
     // Logging
     bool SendLogsToServer(const std::wstring& jsonLogs);

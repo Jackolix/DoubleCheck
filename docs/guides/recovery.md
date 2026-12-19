@@ -16,6 +16,9 @@ For a single user who lost a phone or is locked out, see
   server whether an account is exempt.
 - **Keep LAPS passwords and BitLocker recovery keys where you can read them**
   without a machine that DoubleCheck protects.
+- **Update the server, then the clients,** to a version after 2.4.0, so that
+  every machine has a [recovery code](#recovery-code). The machine's page in the
+  console says *Ready* when it has one.
 - **Encrypt the disks with BitLocker.** Without it, anyone who starts a machine
   from a USB stick can take DoubleCheck out of its sign-in.
 - **Keep a copy of the recovery script** `disable-doublecheck.cmd` on a USB
@@ -33,11 +36,46 @@ For a single user who lost a phone or is locked out, see
 | What happens | What to do |
 |---|---|
 | Wrong policy: people are asked who should not be | In the console, set **Who needs a second factor** to *Nobody* in the [policy](policies.md). Works while the server and the sign-in tile work |
+| One person cannot use their second factor, and the PC has no network | [Recovery code](#recovery-code) |
 | The server is down | [The server is down](#the-server-is-down) |
 | The DoubleCheck tile crashes or is missing, or the sign-in screen stays black | [Safe Mode](#safe-mode), or the script [over the network](#another-machine-over-the-network) |
 | The sign-in works, but no desktop appears | The script [over the network](#another-machine-over-the-network) or [from the recovery environment](#a-windows-that-does-not-start). Safe Mode can have the same problem |
 | Windows does not get to the sign-in screen | The script [from the recovery environment](#a-windows-that-does-not-start) |
 | Many machines at once | [Many machines](#many-machines) |
+
+## Recovery code
+
+Every machine has a code of its own that replaces the second factor for one
+sign-in. The machine checks it without the server, so it also helps on the
+road, after a lost phone. The Windows password is still needed.
+
+1. Make sure you know who is asking. With the code and the Windows password,
+   anyone signs in to that machine.
+2. In the console, open the machine under **Machines** and click **Show code**.
+3. The user enters the Windows password, and then the code where the sign-in
+   asks for the verification code. Dashes and upper or lower case do not matter.
+   If the tile waits for a YubiKey instead, *Cancel* leads to the code field.
+
+Good to know:
+
+- The code works for any account on that machine, once. The same person can
+  unlock the screen with it again until they sign out or restart the PC.
+- **Signing out or restarting without a network needs another code, and the PC
+  has none** until it reaches the server again. Tell the user to lock the PC or
+  let it sleep, and to connect it to the network soon.
+- After a use, the machine reports it and gets a new code the next time its
+  sign-in screen reaches the server. A code that was shown but not used is
+  replaced the same way after 24 hours.
+- If the console shows two codes, the machine was offered a new one and did not
+  confirm it yet. The first one is the likely one.
+- **Activity** shows who looked at a code, and who signed in with it. A use
+  without a network appears there once the machine is back in contact.
+- Owners and administrators can show codes, viewers cannot.
+
+A recovery code does not help when the DoubleCheck tile itself is broken, or
+when the server answers that the account is locked or disabled: unlock it in the
+console. When the server is down, the console is too, and you cannot look up
+codes: use the [LAPS account](#the-server-is-down).
 
 ## The server is down
 
@@ -47,6 +85,7 @@ While the server cannot be reached:
 |---|---|
 | User with [offline sign-in](offline-sign-in.md) on this machine | Yes, with a code or YubiKey as usual |
 | Local administrator managed by Windows LAPS | Yes, with the LAPS password |
+| Anyone with the machine's [recovery code](#recovery-code) | Yes, once, if you looked it up before |
 | Everyone else, *exempt* and *password only* accounts included | No |
 
 Get the server back first: that fixes every machine at once.

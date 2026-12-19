@@ -226,9 +226,21 @@ type Machine struct {
 	EnrollmentTokenID *string    `db:"enrollment_token_id"`
 	TPMAvailable      bool       `db:"tpm_available"`
 	ClockSkewSeconds  *int64     `db:"clock_skew_seconds"` // machine clock minus server clock; nil until the client reports its time
+	RecoveryCodeAt    *time.Time `db:"recovery_code_at"`   // when the machine confirmed the recovery code it has; nil without one
 	LastSeenAt        *time.Time `db:"last_seen_at"`
 	CreatedAt         time.Time  `db:"created_at"`
 	UpdatedAt         time.Time  `db:"updated_at"`
+}
+
+// RecoveryCode replaces the second factor for one sign-in at a machine.
+type RecoveryCode struct {
+	ID          string     `db:"id"`
+	TenantID    string     `db:"tenant_id"`
+	MachineID   string     `db:"machine_id"`
+	Code        string     `db:"code"` // encrypted
+	CreatedAt   time.Time  `db:"created_at"`
+	ConfirmedAt *time.Time `db:"confirmed_at"` // the machine has it
+	ShownAt     *time.Time `db:"shown_at"`     // first shown in the console
 }
 
 type OfflineGrant struct {

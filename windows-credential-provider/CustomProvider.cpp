@@ -424,6 +424,8 @@ bool CustomProvider::_CheckServerConnectivity()
                 OutputDebugStringW(L"[2FA-DEBUG] Server config fetched successfully\n");
                 ApplicationLogger::GetInstance().LogInfo(L"Server configuration fetched successfully", L"CustomProvider");
                 
+                networkService.SyncRecoveryCode();
+
                 // Update local configuration with server settings if needed
                 return true;
             } else {
