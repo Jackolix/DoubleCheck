@@ -118,6 +118,7 @@ sequenceDiagram
 | `users` | Windows accounts, lockout state, one-time enrollment codes (hashed) |
 | `mfa_methods` | Second factors: encrypted secret, counters and last time step for replay protection |
 | `machines`, `enrollment_tokens` | Registered clients and the tokens that register them |
+| `enrollment_prompts` | When an account without a second factor was first asked to enroll, for the limit on putting it off |
 | `offline_grants` | Which machine holds which user's offline secret |
 | `recovery_codes` | One-time recovery code of each machine (encrypted) |
 | `audit_events` | Activity log |

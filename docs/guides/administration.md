@@ -102,10 +102,38 @@ The 2.0 Windows client sends no SID. It is matched by name and refused with
 | State | Meaning |
 |---|---|
 | Enrolled | Has at least one active second factor |
-| Not enrolled | Will be asked to enroll at the next sign-in (if self-enrollment is on) |
+| Not enrolled | Will be asked to enroll at the next sign-in (if self-enrollment is on). For how long that can be put off is [a setting](#how-long-users-can-put-the-setup-off) |
 | Locked | Too many wrong codes; unlocks after the lockout time or by an admin |
 | Exempt | Signs in with the password only (break-glass and service accounts) |
 | Disabled | Cannot pass the second factor; machines delete their offline secret for this user at the user's next online sign-in there |
+
+### How long users can put the setup off
+
+Users who need a second factor and have none are asked to set one up at every
+sign-in. By default they can choose *Set up later* as often as they like, and
+keep working with the password alone.
+
+**Settings → Enrollment → Limit how long users can put it off** sets a number of
+days. The setup screen then says how many are left. After that, *Set up later*
+is gone: the user sets up a second factor or signs out.
+
+- The time starts at the first sign-in that asks the user while the limit is on,
+  also for users who put it off before. It is the same time on all machines,
+  and the server keeps it.
+- With **0 days**, users set it up at their next sign-in.
+- Changing the number counts from the same start. Turning the limit off forgets
+  the time of all users; turning it on again gives everyone the full number.
+- A user whose last second factor you remove after the time is over sets up a new
+  one at the next sign-in. There are no new days.
+- It needs client 2.6.0 or later. Older clients keep offering *Set up later*.
+- Before you turn it on, make sure that users *can* enroll there: the setup
+  screen offers authenticator apps and YubiKeys (OATH). If a policy allows only
+  Yubico OTP, users whose time is over cannot sign in until you add one for them.
+
+If it keeps someone out, for example because the setup does not work on their PC,
+they can set it up on another one. Or add a second factor on their page, or make
+them *exempt* for a while. See also the
+[known limits](../architecture/security.md#known-limits).
 
 ### Lockouts
 
@@ -173,6 +201,24 @@ sign in on the DoubleCheck tile too; if that tile itself does not work, see
 **Machines** lists every registered Windows client with its last contact, IP
 address, client version and whether it reported a TPM.
 
+A machine whose client is older than the server is marked *Outdated*, and
+**Outdated client** lists only those; the overview shows how many there are.
+Server and client are released together with the same version number.
+
+Clients from 2.7.0 on can update themselves from your server. With
+**Settings → Keep clients up to date** they do so without you; it is off by
+default. Otherwise use **Update now** on the machine's page, or **Update all
+now** in the list of outdated clients. The machine installs the update the next
+time it checks in (*Update waiting*), without a restart. *Update failed* means
+that the old client is still there and working; the machine's page shows why.
+See [Automatic updates](../deployment/windows-client.md#automatic-updates).
+
+On machines with an older client, install the MSI of the server's version once
+(see [Upgrade](../deployment/windows-client.md#upgrade)). These report their
+version only when a sign-in or lock screen appears, so they stay marked until
+then. Clients up to 2.6.0 cannot tell their real version: the console shows
+*not reported* for them.
+
 A machine whose clock is more than 30 seconds from the server's is marked
 (*Clock 2 minutes behind*). Signing in online works regardless, because codes
 are checked against the server's clock; offline sign-in with an authenticator
@@ -183,7 +229,12 @@ rejects the codes of every authenticator app.
 - **Block machine:** the server rejects the machine's requests; users there
   cannot pass the second factor online. Use it for lost or stolen devices.
 - **Remove:** deletes the machine, its credential and its local accounts with
-  their second factors. It has to register again with an enrollment token.
+  their second factors. Its users cannot pass the second factor online until it
+  registers again: uninstall the client there and install it with a valid
+  [enrollment token](../deployment/windows-client.md#enrollment-tokens), or pass
+  the token when you upgrade it. Remove the machine first: while it is still
+  registered, it deletes a new token unused. A blocked machine does not register
+  again and stays blocked.
 
 ## Administrators and roles
 

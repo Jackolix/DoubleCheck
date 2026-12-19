@@ -1,0 +1,32 @@
+// The file version of CredentialProvider.dll, RegisterUI.exe and
+// DoubleCheckLogon.exe. Directory.Build.targets adds it to each of them and
+// sets the CLIENT_VERSION_... macros.
+#include <windows.h>
+
+#define QUOTE(x) #x
+#define STRING(x) QUOTE(x)
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION CLIENT_VERSION_MAJOR, CLIENT_VERSION_MINOR, CLIENT_VERSION_PATCH, 0
+PRODUCTVERSION CLIENT_VERSION_MAJOR, CLIENT_VERSION_MINOR, CLIENT_VERSION_PATCH, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "DoubleCheck"
+            VALUE "FileDescription", "DoubleCheck"
+            VALUE "FileVersion", STRING(CLIENT_VERSION_NUMBER)
+            VALUE "ProductName", "DoubleCheck"
+            VALUE "ProductVersion", STRING(CLIENT_VERSION_NUMBER)
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

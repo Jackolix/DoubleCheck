@@ -47,6 +47,13 @@ clock) with every request; the difference is the machine's
 | `POST /client/enroll/verify` | Activate the pending factor with a first code |
 | `POST /client/enroll/confirm` | A code of one of the user's factors; returns a one-time `enrollment_code` to add another (when `self_service_methods` is on) |
 | `POST /client/logs` | Upload client log lines |
+| `POST /client/update` | The updater reports the client version, or a failed update; returns the signed update to install, if any |
+| `GET /client/update/msi` | The MSI of that update |
+
+A request with a machine credential that is not valid (any more), because the
+machine was removed or registered again, gets 401 with the code
+`unknown_machine`. A blocked machine or a disabled organization gets 401 with
+`unauthorized`.
 
 Requests about a user carry the Windows account: `username`, `domain`,
 `account_type` (`domain`, `entra` or `local`) and `sid`. The server finds the

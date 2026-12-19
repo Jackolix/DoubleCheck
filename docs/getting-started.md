@@ -54,6 +54,10 @@ Under **Settings**:
 
 - **Users enroll at the Windows sign-in:** leave this on. Users without a
   second factor set one up right after entering their password.
+- **Limit how long users can put it off:** off by default, so users can choose
+  *Set up later* at every sign-in. Turn it on when all machines have client
+  2.6.0 or later, see
+  [Administration](guides/administration.md#how-long-users-can-put-the-setup-off).
 
 Groups of users can get rules of their own later; see
 [Policies](guides/policies.md).

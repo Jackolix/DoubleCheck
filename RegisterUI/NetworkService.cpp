@@ -466,6 +466,12 @@ bool NetworkService::ParseUserStatusResponse(const std::string& jsonResponse, Us
 
         response.require_setup = jsonResponse.find("\"require_setup\":true") != std::string::npos;
         response.can_enroll = jsonResponse.find("\"can_enroll\":true") != std::string::npos;
+        // Servers that do not send it have no limit
+        response.can_skip_setup = jsonResponse.find("\"can_skip_setup\":false") == std::string::npos;
+        const size_t daysLeft = jsonResponse.find("\"setup_days_left\":");
+        if (daysLeft != std::string::npos) {
+            response.setup_days_left = atoi(jsonResponse.c_str() + daysLeft + 18); // Length of "\"setup_days_left\":"
+        }
         response.can_add_methods = jsonResponse.find("\"can_add_methods\":true") != std::string::npos;
         // Only the account's factors (available_methods) have a "type" field
         response.has_yubikey_oath = jsonResponse.find("\"type\":\"yubikey_totp\"") != std::string::npos ||

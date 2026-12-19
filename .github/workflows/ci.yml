@@ -55,7 +55,7 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -72,6 +72,17 @@ jobs:
         with:
           submodules: recursive
       - uses: microsoft/setup-msbuild@v2
+      # One patch version after the latest release, so that the MSI installs over it.
+      # MSBuild reads ClientVersion from the environment (Directory.Build.targets).
+      - name: Version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = gh release view --json tagName --jq .tagName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $v = [version]$tag.TrimStart("v")
+          "ClientVersion=$($v.Major).$($v.Minor).$($v.Build + 1)" | Tee-Object -Append $env:GITHUB_ENV
       - name: Build credential provider
         run: msbuild windows-credential-provider\CredentialProvider.sln /p:Configuration=Release /p:Platform=x64 /m /verbosity:minimal
       - name: Build RegisterUI and DoubleCheckLogon
@@ -80,12 +91,28 @@ jobs:
         run: |
           dotnet tool install --global wix --version 6.0.2  # WiX 7 requires accepting the OSMF EULA
           cd installer
-          wix build Product-configurable.wxs -arch x64 -o DoubleCheck.msi
+          wix build Product-configurable.wxs -arch x64 -d Version=$env:ClientVersion -o DoubleCheck.msi
       - uses: actions/upload-artifact@v4
         with:
           name: DoubleCheck-msi
           path: installer/DoubleCheck.msi
           retention-days: 14
+      # From the latest release, and from 2.4.0, the last version with the placeholder UpgradeCode
+      - name: Test upgrading the MSI
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          gh release download --pattern "DoubleCheck-*.msi" --dir old
+          git fetch --depth 1 origin tag v2.4.0
+          cd installer
+          (git show v2.4.0:installer/Product-configurable.wxs) -replace 'Version="2\.0\.0\.0"', 'Version="2.4.0"' | Set-Content Product-2.4.0.wxs
+          wix build Product-2.4.0.wxs -arch x64 -o ..\old\DoubleCheck-2.4.0.msi
+          foreach ($old in Get-ChildItem ..\old\*.msi) {
+            powershell -NoProfile -ExecutionPolicy Bypass -File test-upgrade.ps1 -Old $old.FullName -New DoubleCheck.msi -NewVersion $env:ClientVersion
+          }
       # Last: it starts the desktop of the CI machine's account
       - name: Test the recovery script and the desktop launcher
         shell: powershell

@@ -1794,6 +1794,12 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                     UpdateOfflineYubiKey(status);
                 }
 
+                // RegisterUI gives no desktop before the setup when the time to put
+                // it off is over. Without the server's answer the sign-in needs a
+                // code, and whoever has one (a recovery code too) gets in.
+                SecondFactorSession::RememberSetupRequired(Account().sid,
+                    hasServerInfo && status.require_setup && status.can_enroll && !status.can_skip_setup);
+
                 // The server cannot be reached
                 if (!hasServerInfo && !status.reached_server) {
                     if (Account().laps_managed) {
@@ -2339,13 +2345,9 @@ void CustomCredential::SetPostLogin2FARequired()
 
 // Whether this unlock may skip the second factor. With an answer from the
 // server its policy decides; while the server cannot be reached, the policy of
-// its last answer does. Sign-ins always ask.
+// its last answer does. Sign-ins always ask: CanSkipAtUnlock tells them apart.
 bool CustomCredential::CanSkipSecondFactor(const UserStatusResponse& status)
 {
-    if (_cpus != CPUS_UNLOCK_WORKSTATION)
-    {
-        return false;
-    }
     const AccountIdentity& account = Account();
     SecondFactorSession::Policy policy;
     if (status.success)

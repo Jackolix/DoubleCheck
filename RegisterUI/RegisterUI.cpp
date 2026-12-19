@@ -116,6 +116,8 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         }
     }
 
+    if (Launch::DesktopFlag())
+        result = Launch::kExitDesktop;
     if (Launch::SignedOutFlag())
         result = Launch::kExitSignedOut;
 

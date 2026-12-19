@@ -24,6 +24,11 @@ struct StatusResult {
 
 Decision Decide(const StatusResult& result);
 
+// Whether the account gets no desktop before it has set up a second factor:
+// the server says so, or the server does not answer now but told the sign-in
+// screen (SetupRequired.h).
+bool MustSetUp(const StatusResult& result);
+
 // Adding another second factor (RegisterUI --add): may this account do it here?
 enum class AddDecision {
     Confirm,      // yes, after a code of a factor it has

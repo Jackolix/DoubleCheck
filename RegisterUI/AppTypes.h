@@ -17,7 +17,8 @@ enum class Screen {
 enum class Outcome {
     None,     // still open
     Desktop,  // enrolled, or put off: start the desktop
-    SignOut   // a second factor is required and cannot be set up here
+    SignOut,  // a second factor is required and cannot be set up here
+    Leave     // the setup cannot be put off, and the user signs out instead
 };
 
 enum class EnrolledWith { Nothing, Authenticator, YubiKey, YubiKeyWithTouch };
@@ -75,6 +76,8 @@ struct AppState {
     bool enrollmentCodeUsed = false; // sent with a setup: the next one needs a new confirmation
 
     // Connect
+    bool mustSetUp = false;         // no desktop before the setup (Jobs::MustSetUp)
+    int daysLeft = 0;               // for how many days it can still be put off; 0: without a limit
     bool unreachable = false;       // the server did not answer the last request
     double nextStatusCheck = 0.0;
 

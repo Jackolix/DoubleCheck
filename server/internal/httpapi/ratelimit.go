@@ -32,6 +32,8 @@ var (
 		"clientEnrollConfirm":    {6 * time.Second, 10},
 		"clientLogs":             {10 * time.Second, 10},
 		"clientRecoveryCode":     {6 * time.Second, 10},
+		"clientUpdate":           {10 * time.Second, 10},
+		"clientUpdateMsi":        {60 * time.Second, 5},
 	}
 	// Every API call, per client IP.
 	globalLimit = limit{50 * time.Millisecond, 200}

@@ -83,6 +83,7 @@ private:
     // The row of buttons at the bottom of the card
     bool FooterLeft(const char* label, bool quiet = false, bool enabled = true);
     bool FooterRight(const char* label, bool enabled = true);
+    void FooterSignOut();
 
     // QR code texture
     bool LoadQRCodeTexture(const std::string& base64PngData);

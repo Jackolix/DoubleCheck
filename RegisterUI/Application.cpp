@@ -22,6 +22,7 @@ RenderSystem* g_currentRenderSystem = nullptr;
 void launchexplorer()
 {
     if (Preview::Enabled()) return;
+    Launch::DesktopFlag() = true;
     if (Launch::LauncherWaits()) return; // DoubleCheckLogon.exe starts it when this process ends
     ShellExecute(NULL, NULL, L"C:\\Windows\\System32\\userinit.exe", NULL, NULL, SW_HIDE);
 }
@@ -53,6 +54,14 @@ void RefuseAndSignOut() {
     MessageBoxW(nullptr,
         L"A second factor is required for this account. Contact your administrator to set one up.",
         L"DoubleCheck", MB_OK | MB_ICONWARNING | MB_SYSTEMMODAL);
+    ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED);
+}
+
+// The user signs out instead of setting up the second factor they need now.
+void SignOut() {
+    FileLogger::GetInstance().Flush();
+    if (Preview::Enabled()) return;
+    Launch::SignedOutFlag() = true;
     ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED);
 }
 
@@ -156,6 +165,11 @@ bool Application::Initialize(HINSTANCE hInstance) {
         if (!answered) check.TryTake(status);
         if (Jobs::Decide(status) == Decision::SignOut) {
             RefuseAndSignOut();
+        } else if (Jobs::MustSetUp(status)) {
+            MessageBoxW(nullptr,
+                L"Your account needs a second factor before you can use this PC, and the setup can’t be shown. Contact your administrator.",
+                L"DoubleCheck", MB_OK | MB_ICONWARNING | MB_SYSTEMMODAL);
+            SignOut();
         } else {
             ContinueToDesktop();
         }
@@ -434,6 +448,8 @@ void Application::Shutdown() {
         launchexplorer();
     } else if (outcome == Outcome::SignOut) {
         RefuseAndSignOut();
+    } else if (outcome == Outcome::Leave) {
+        SignOut();
     }
 
     logger.LogInfo("Application shutdown complete", "Application");

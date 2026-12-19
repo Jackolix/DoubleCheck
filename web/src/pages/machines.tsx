@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowLeft, LifeBuoy, Search, Trash2 } from "lucide-react"
+import { ArrowLeft, Download, LifeBuoy, Search, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router"
 import { toast } from "sonner"
@@ -13,8 +13,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { clockTolerance, dateTime, duration, relative } from "@/lib/format"
-import { useRole } from "@/lib/session"
+import { useMeta, useRole } from "@/lib/session"
 
 function seenRecently(m: Machine) {
   return m.last_seen_at && Date.now() - new Date(m.last_seen_at).getTime() < 24 * 3600_000
@@ -27,6 +28,68 @@ function clockOff(m: Machine): string | null {
   return `${duration(s)} ${s > 0 ? "ahead" : "behind"}`
 }
 
+/** The client's version. Old clients all said 1.1.0, whatever their real version was. */
+function clientVersion(m: Machine): string {
+  if (m.client_version === "1.1.0") return "not reported"
+  return m.client_version || "unknown"
+}
+
+/** What the list says about an outdated client. */
+function UpdateTag({ m }: { m: Machine }) {
+  if (m.update_state === "none") return null
+  if (m.update_state === "waiting") return <Tag tone="locked">Update waiting</Tag>
+  if (m.update_state === "failed") return <Tag tone="fail">Update failed</Tag>
+  return <Tag tone="locked">Outdated</Tag>
+}
+
+/** Asks one machine, or every one with an outdated client, to install the update. */
+function useUpdateNow() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (machineId?: string) => call(api.POST("/client-updates", { body: { machine_id: machineId } })),
+    onSuccess: (r, machineId) => {
+      qc.invalidateQueries({ queryKey: ["machine"] })
+      qc.invalidateQueries({ queryKey: ["machines"] })
+      qc.invalidateQueries({ queryKey: ["audit"] })
+      if (machineId) toast.success("The machine updates the next time it checks in")
+      else if (r.machines === 0) toast.info("No outdated machine can update itself. Install the new MSI on them once.")
+      else toast.success(r.machines === 1 ? "1 machine updates the next time it checks in" : `${r.machines} machines update the next time they check in`)
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+}
+
+/** Explains an outdated client on the machine's page, and what can be done. */
+function UpdateNotice({ m, server, canWrite }: { m: Machine; server?: string; canWrite: boolean }) {
+  const updateNow = useUpdateNow()
+  if (m.update_state === "none") return null
+  const failed = m.update_state === "failed"
+  return (
+    <div
+      className={`mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 ${failed ? "border-fail/30 bg-fail-soft" : "border-locked/30 bg-locked-soft"}`}
+    >
+      <p className="max-w-3xl">
+        This machine's client is older than the server{server && ` (${server})`}.{" "}
+        {m.update_state === "manual" &&
+          "It has not asked for an update yet, or this server was built without the client. Clients up to 2.6.1 cannot update themselves: install the MSI of the server's version over it once; the machine keeps its registration and settings. Newer ones ask within 20 minutes after they were installed."}
+        {m.update_state === "available" && "It can update itself, but only does so when you ask for it."}
+        {m.update_state === "waiting" && "It installs the update the next time it checks in."}
+        {failed && (
+          <>
+            The last attempt to update it failed {relative(m.update_failed_at)}, and the old client stays:{" "}
+            <span className="font-medium">{m.update_error}</span>
+          </>
+        )}
+      </p>
+      {canWrite && m.enabled && (failed || m.update_state === "available") && (
+        <Button variant="outline" size="sm" disabled={updateNow.isPending} onClick={() => updateNow.mutate(m.id)}>
+          <Download className="size-4" /> {failed ? "Try again" : "Update now"}
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function MachineState({ m }: { m: Machine }) {
   if (!m.enabled) return <Tag tone="fail">Blocked</Tag>
   if (!seenRecently(m)) return <Tag tone="locked">Quiet</Tag>
@@ -37,6 +100,9 @@ export function MachinesPage() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const page = Number(params.get("page") || 1)
+  const outdated = params.get("outdated") === "true"
+  const { canWrite } = useRole()
+  const updateNow = useUpdateNow()
   const [q, setQ] = useState(params.get("q") || "")
   const [dq, setDq] = useState(q)
   useEffect(() => {
@@ -45,10 +111,19 @@ export function MachinesPage() {
   }, [q])
 
   const machines = useQuery({
-    queryKey: ["machines", { page, q: dq }],
-    queryFn: () => call(api.GET("/machines", { params: { query: { page, page_size: 50, q: dq || undefined } } })),
+    queryKey: ["machines", { page, q: dq, outdated }],
+    queryFn: () => call(api.GET("/machines", { params: { query: { page, page_size: 50, q: dq || undefined, outdated: outdated || undefined } } })),
     placeholderData: keepPreviousData,
   })
+
+  const setFilter = (f: string) => {
+    if (!f) return
+    const p = new URLSearchParams(params)
+    if (f === "outdated") p.set("outdated", "true")
+    else p.delete("outdated")
+    p.delete("page")
+    setParams(p)
+  }
 
   return (
     <Page
@@ -60,9 +135,20 @@ export function MachinesPage() {
         </Button>
       }
     >
-      <div className="relative mb-4 w-full max-w-xs">
-        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input className="pl-8" placeholder="Search host name, GUID or IP" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search machines" />
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div className="relative w-full max-w-xs">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input className="pl-8" placeholder="Search host name, GUID or IP" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search machines" />
+        </div>
+        <ToggleGroup type="single" value={outdated ? "outdated" : "all"} onValueChange={setFilter} variant="outline" size="sm" aria-label="Filter machines">
+          <ToggleGroupItem value="all" className="px-3">All</ToggleGroupItem>
+          <ToggleGroupItem value="outdated" className="px-3">Outdated client</ToggleGroupItem>
+        </ToggleGroup>
+        {outdated && canWrite && !!machines.data?.total && (
+          <Button variant="outline" size="sm" className="ml-auto" disabled={updateNow.isPending} onClick={() => updateNow.mutate(undefined)}>
+            <Download className="size-4" /> Update all now
+          </Button>
+        )}
       </div>
       {machines.isPending ? (
         <LoadingRows />
@@ -70,16 +156,16 @@ export function MachinesPage() {
         <ErrorNote error={machines.error} />
       ) : machines.data.items.length === 0 ? (
         <Empty
-          title={dq ? "No machines match" : "No machines yet"}
+          title={dq ? "No machines match" : outdated ? "No outdated clients" : "No machines yet"}
           action={
-            !dq && (
+            !dq && !outdated && (
               <Button asChild>
                 <Link to="/enrollment-tokens">Create an enrollment token</Link>
               </Button>
             )
           }
         >
-          {!dq && "Install the DoubleCheck client with an enrollment token; the machine shows up here after its first start."}
+          {!dq && !outdated && "Install the DoubleCheck client with an enrollment token; the machine shows up here after its first start."}
         </Empty>
       ) : (
         <>
@@ -103,11 +189,12 @@ export function MachinesPage() {
                       <span className="flex flex-wrap gap-1">
                         <MachineState m={m} />
                         {clockOff(m) && <Tag tone="locked">Clock {clockOff(m)}</Tag>}
+                        <UpdateTag m={m} />
                       </span>
                     </TableCell>
                     <TableCell className="text-muted-foreground">{relative(m.last_seen_at)}</TableCell>
                     <TableCell className="font-mono text-xs">{m.ip_address}</TableCell>
-                    <TableCell className="text-muted-foreground">{m.client_version || "unknown"}</TableCell>
+                    <TableCell className="text-muted-foreground">{clientVersion(m)}</TableCell>
                     <TableCell className="text-muted-foreground">{m.registered_via === "automatic" ? "Automatic registration" : m.registered_via}</TableCell>
                   </TableRow>
                 ))}
@@ -171,6 +258,7 @@ export function MachineDetailPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const { canWrite } = useRole()
+  const meta = useMeta()
   const [ask, confirmDialog] = useConfirm()
   const [notes, setNotes] = useState<string | null>(null)
   const [codes, setCodes] = useState<Schemas["RecoveryCode"][] | null>(null)
@@ -264,12 +352,13 @@ export function MachineDetailPage() {
           machine then checks codes against its own clock. Correct the time on the machine.
         </p>
       )}
+      <UpdateNotice m={m} server={meta.data?.version} canWrite={canWrite} />
       <Section title="Details">
         <Facts
           items={[
             ["Machine GUID", <CopyValue value={m.machine_guid} />],
             ["Operating system", m.os_version || "unknown"],
-            ["Client version", m.client_version || "unknown"],
+            ["Client version", clientVersion(m)],
             ["IP address", <span className="font-mono">{m.ip_address || "unknown"}</span>],
             ["TPM", m.tpm_available ? "Available: offline secrets are sealed with the TPM" : "Not reported"],
             ["Registered", `${dateTime(m.created_at)} with ${m.registered_via === "automatic" ? "automatic registration" : `token "${m.registered_via}"`}`],

@@ -46,6 +46,9 @@ public:
     // Remove a user's secret.
     bool RemoveSecret(const std::string& userKey);
 
+    // Remove the secrets of all users.
+    static bool RemoveAll();
+
     // True when the Microsoft Platform Crypto Provider (TPM) is usable.
     static bool IsTpmAvailable();
 

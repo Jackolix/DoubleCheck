@@ -218,22 +218,25 @@ bool NetworkService::RegisterMachine(const MachineRegistrationRequest& request, 
     }
 }
 
-bool NetworkService::SendHeartbeat(const std::wstring& machineGuid, const std::wstring& status) {
+bool NetworkService::SendHeartbeat(const MachineRegistrationRequest& machine, MachineRegistrationResponse& config) {
     OutputDebugStringW(L"[2FA-DEBUG] NetworkService::SendHeartbeat\n");
-    
+
     if (!initialized_ && !Initialize()) {
         return false;
     }
 
-    std::wstring escapedMachineGuid = EscapeJsonString(machineGuid);
-    std::wstring escapedStatus = EscapeJsonString(status);
-    
-    std::wstring jsonRequest = L"{\"machine_guid\":\"" + escapedMachineGuid + 
-                              L"\",\"status\":\"" + escapedStatus + L"\"}";
+    MachineRegistrationRequest report = machine;
+    report.enrollment_token.clear();
     std::wstring jsonResponse;
-    
-    std::wstring path = serverPath_ + L"/client/heartbeat";
-    return SendHttpRequest(path, jsonRequest, jsonResponse);
+    if (!SendHttpRequest(serverPath_ + L"/client/heartbeat", CreateJsonFromMachineRequest(report), jsonResponse)) {
+        // Only the DoubleCheck server answers with this code (unknownMachine in
+        // server/internal/app/machines.go); a proxy's 401 does not have it.
+        config.unknown_machine = lastStatusCode_ == 401 &&
+            jsonResponse.find(L"\"code\":\"unknown_machine\"") != std::wstring::npos;
+        return false;
+    }
+    // The answer has the policy in the same form as a registration's
+    return ParseMachineResponse(jsonResponse, config);
 }
 
 bool NetworkService::CheckUserStatus(const UserStatusRequest& request, UserStatusResponse& response) {
@@ -1047,6 +1050,8 @@ bool NetworkService::ParseUserStatusResponse(const std::wstring& jsonResponse, U
         // Enrollment and account state
         response.require_setup = jsonResponse.find(L"\"require_setup\":true") != std::wstring::npos;
         response.can_enroll = jsonResponse.find(L"\"can_enroll\":true") != std::wstring::npos;
+        // Servers that do not send it have no limit
+        response.can_skip_setup = jsonResponse.find(L"\"can_skip_setup\":false") == std::wstring::npos;
         response.is_locked = jsonResponse.find(L"\"is_locked\":true") != std::wstring::npos;
         response.message = JsonStringValue(jsonResponse, L"message");
 

@@ -230,6 +230,12 @@ type Machine struct {
 	LastSeenAt        *time.Time `db:"last_seen_at"`
 	CreatedAt         time.Time  `db:"created_at"`
 	UpdatedAt         time.Time  `db:"updated_at"`
+	// Updates of the client, see migration 00009
+	UpdateCheckedAt     *time.Time `db:"update_checked_at"`
+	UpdateRequestedAt   *time.Time `db:"update_requested_at"`
+	UpdateFailedAt      *time.Time `db:"update_failed_at"`
+	UpdateFailedVersion string     `db:"update_failed_version"`
+	UpdateError         string     `db:"update_error"`
 }
 
 // RecoveryCode replaces the second factor for one sign-in at a machine.

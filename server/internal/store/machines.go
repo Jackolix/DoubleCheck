@@ -40,12 +40,29 @@ func (q *Q) GetMachineByID(ctx context.Context, id string) (*Machine, error) {
 	return &m, q.get(ctx, &m, `SELECT * FROM machines WHERE id = ?`, id)
 }
 
-func (q *Q) ListMachines(ctx context.Context, tenantID, query string, offset, limit int) ([]Machine, int, error) {
+// MachineFilter narrows ListMachines.
+type MachineFilter struct {
+	Query          string
+	ByVersion      bool     // only machines with one of ClientVersions
+	ClientVersions []string // none: no machine matches
+	Offset, Limit  int
+}
+
+func (q *Q) ListMachines(ctx context.Context, tenantID string, f MachineFilter) ([]Machine, int, error) {
 	where := []string{"tenant_id = ?"}
 	args := []any{tenantID}
-	if query != "" {
+	if f.ByVersion {
+		if len(f.ClientVersions) == 0 {
+			return nil, 0, nil
+		}
+		where = append(where, "client_version IN (?"+strings.Repeat(", ?", len(f.ClientVersions)-1)+")")
+		for _, v := range f.ClientVersions {
+			args = append(args, v)
+		}
+	}
+	if f.Query != "" {
 		where = append(where, `(lower(hostname) LIKE ? ESCAPE '\' OR lower(machine_guid) LIKE ? ESCAPE '\' OR lower(ip_address) LIKE ? ESCAPE '\')`)
-		p := likePattern(query)
+		p := likePattern(f.Query)
 		args = append(args, p, p, p)
 	}
 	cond := " WHERE " + strings.Join(where, " AND ")
@@ -55,7 +72,7 @@ func (q *Q) ListMachines(ctx context.Context, tenantID, query string, offset, li
 	}
 	var ms []Machine
 	err := q.sel(ctx, &ms, `SELECT * FROM machines`+cond+` ORDER BY lower(hostname) LIMIT ? OFFSET ?`,
-		append(args, limit, offset)...)
+		append(args, f.Limit, f.Offset)...)
 	return ms, total, err
 }
 
@@ -65,6 +82,51 @@ func (q *Q) UpdateMachine(ctx context.Context, m *Machine) error {
 		WHERE tenant_id = ? AND id = ?`,
 		m.Hostname, m.OSVersion, m.ClientVersion, m.IPAddress, m.Enabled, m.Notes, m.TPMAvailable, m.LastSeenAt,
 		m.UpdatedAt, m.TenantID, m.ID)
+}
+
+// ReportMachine stores what a machine says about itself. What administrators
+// decide (enabled, notes) is not written, so a report cannot undo a change
+// that is made at the same time.
+func (q *Q) ReportMachine(ctx context.Context, m *Machine) error {
+	return q.execOne(ctx, `UPDATE machines SET hostname = ?, os_version = ?, client_version = ?, ip_address = ?,
+			tpm_available = ?, last_seen_at = ?, updated_at = ?
+		WHERE tenant_id = ? AND id = ?`,
+		m.Hostname, m.OSVersion, m.ClientVersion, m.IPAddress, m.TPMAvailable, m.LastSeenAt, m.UpdatedAt, m.TenantID, m.ID)
+}
+
+// SetUpdateChecked stores that the machine's updater asked for an update.
+func (q *Q) SetUpdateChecked(ctx context.Context, m *Machine) error {
+	return q.execOne(ctx, `UPDATE machines SET client_version = ?, update_checked_at = ?, last_seen_at = ?
+		WHERE tenant_id = ? AND id = ?`, m.ClientVersion, m.UpdateCheckedAt, m.LastSeenAt, m.TenantID, m.ID)
+}
+
+// SetUpdateResult stores how the last update ended, and whether one is requested.
+func (q *Q) SetUpdateResult(ctx context.Context, m *Machine) error {
+	return q.execOne(ctx, `UPDATE machines SET update_requested_at = ?, update_failed_at = ?, update_failed_version = ?,
+			update_error = ?
+		WHERE tenant_id = ? AND id = ?`,
+		m.UpdateRequestedAt, m.UpdateFailedAt, m.UpdateFailedVersion, m.UpdateError, m.TenantID, m.ID)
+}
+
+// RequestUpdates asks machines with one of the client versions to update, or
+// only the one with the ID, and returns how many. Machines that are blocked or
+// whose client has no updater are left out.
+func (q *Q) RequestUpdates(ctx context.Context, tenantID, id string, versions []string, now time.Time) (int, error) {
+	if len(versions) == 0 {
+		return 0, nil
+	}
+	query := `UPDATE machines SET update_requested_at = ? WHERE tenant_id = ? AND enabled = ?
+		AND update_checked_at IS NOT NULL AND client_version IN (?` + strings.Repeat(", ?", len(versions)-1) + `)`
+	args := []any{now, tenantID, true}
+	for _, v := range versions {
+		args = append(args, v)
+	}
+	if id != "" {
+		query += ` AND id = ?`
+		args = append(args, id)
+	}
+	n, err := q.exec(ctx, query, args...)
+	return int(n), err
 }
 
 func (q *Q) TouchMachine(ctx context.Context, tenantID, id string, now time.Time) error {
@@ -93,6 +155,19 @@ func (q *Q) CountMachines(ctx context.Context, tenantID string, since time.Time)
 			COALESCE(SUM(CASE WHEN last_seen_at >= ? THEN 1 ELSE 0 END), 0) AS recent
 		FROM machines WHERE tenant_id = ?`, since, tenantID)
 	return c, err
+}
+
+// ClientVersionCount is how many machines have a client version.
+type ClientVersionCount struct {
+	ClientVersion string `db:"client_version"`
+	Machines      int    `db:"machines"`
+}
+
+func (q *Q) CountClientVersions(ctx context.Context, tenantID string) ([]ClientVersionCount, error) {
+	var cs []ClientVersionCount
+	err := q.sel(ctx, &cs, `SELECT client_version, COUNT(*) AS machines FROM machines
+		WHERE tenant_id = ? GROUP BY client_version`, tenantID)
+	return cs, err
 }
 
 // ------------------------------------------------------- enrollment tokens

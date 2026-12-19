@@ -109,6 +109,34 @@ git submodule update --init
 python3 scripts/third-party-notices.py
 ```
 
+## Releases
+
+The server contains the Windows client, and machines only install a client that
+is signed with a key in `RegisterUI/Updater/update-keys.pem`. The key stays off
+GitHub, so one step of a release runs on the maintainer's computer:
+
+1. Push the tag `vX.Y.Z`. GitHub builds the MSI and a draft release.
+2. Write the release notes into the draft.
+3. Sign and publish:
+
+   ```bash
+   scripts/publish-release.sh X.Y.Z ~/somewhere/doublecheck-update-key.pem
+   ```
+
+   GitHub then builds the container image and the server programs with the
+   signed MSI in them. Images built from `main` contain no client.
+
+Create a key once with `scripts/new-update-key.sh FILE` and commit the changed
+`update-keys.pem`. Create a second one as a reserve and keep its file somewhere
+else: machines only accept keys that were in the client they already have. If
+the only key is lost, every machine needs an MSI installed by hand again. To
+retire a key that may have been stolen, release a client without it, signed with
+the other key.
+
+To sign a client of your own build, use `scripts/sign-client.sh` and put
+`DoubleCheck.msi`, `update.txt` and `update.sig` into
+`server/internal/clientmsi/dist` before building the server.
+
 ## Building everything
 
 ```bash

@@ -255,20 +255,23 @@ RegisterUI never shows enrollment for it.
 
 The user status carries the account's policy: `unlock_mode` (`always`,
 `after_minutes`, `never`), `unlock_minutes` and `remote_desktop_mode` (`same`,
-`always`). `SecondFactorSession.cpp` lets an unlock (`CPUS_UNLOCK_WORKSTATION`)
-continue after the password when all of this holds:
+`always`). `SecondFactorSession.cpp` lets an unlock continue after the password
+when all of this holds:
 
 - the mode is `never`, or `after_minutes` and the account's last second factor
   on this machine is at most that old;
-- the account has a session on this machine (found by its SID through
-  `WTSQueryUserToken`), and its last second factor is not older than five
-  minutes before that session's logon: the session began with a second factor,
-  or had one since;
+- LogonUI runs in a session of the account itself (found by its SID and the name of
+  the session's user among the logons that LSA knows; `WTSQueryUserToken` needs
+  a privilege that LogonUI does not have), and its last second factor is not
+  older than five minutes before that session's logon: the session began with a
+  second factor, or had one since;
 - the mode for Remote Desktop is `same`, or LogonUI does not run in a remote
   session.
 
-Otherwise it asks as at a sign-in. `CPUS_LOGON` always asks. Another account
-on the lock screen has no session of its own and is asked too.
+Otherwise it asks as at a sign-in. The usage scenario does not decide: since
+Windows 10 the lock screen usually has `CPUS_LOGON`, like a sign-in. After a
+start of Windows, LogonUI's session has no user yet, and on the lock screen it
+has a different one than another account that signs in there: both are asked.
 
 The time of each accepted second factor (online, seamless YubiKey or offline)
 and the policy from the server's last answer are kept per SID under
@@ -285,16 +288,29 @@ it, and starts the desktop.
 
 | RegisterUI | Then |
 |---|---|
-| ends with any exit code but `0x4443`, a crash included | desktop |
+| ends with `0x4442` (`Launch::kExitDesktop`) | desktop |
 | ends with `0x4443` (`Launch::kExitSignedOut`): it signs the user out | no desktop |
-| is missing or does not start | desktop |
-| has a window that does not respond for a minute, or no window for two minutes | it is ended, desktop |
+| ends with any other exit code, a crash included | desktop, or sign-out if the setup is overdue |
+| is missing or does not start | the same |
+| has a window that does not respond for a minute, or no window for two minutes | it is ended, then the same |
 | Safe Mode and `SafeModeBreakGlass` ≠ 0 | not started, desktop |
+
+The setup is *overdue* when the server limits how long users may put it off and
+the user's time is over (`can_skip_setup` is false in the user status).
+RegisterUI runs as the user, so it cannot be the only one to know: otherwise
+ending it, or unplugging the network after the password, would lead to the
+desktop. The credential provider, which runs as SYSTEM and has just had the
+server's answer, writes the time of that answer to `SetupRequiredAt` under
+`Sessions\<SID>` (`SetupRequired.h`), where the user can read but not write. The
+launcher and RegisterUI follow it when it is from at most five minutes before
+the session's logon. Any other answer removes it, and so does a sign-in without
+the server's answer: that one needs a code, for example a recovery code, and
+must not end at a setup that needs the server.
 
 If `userinit.exe` does not start, it tries `explorer.exe`. Starting the
 desktop when RegisterUI fails does not skip a second factor: the credential
-provider has asked for it before. It skips an enrollment that was due, as
-*Continue to desktop* does; the next sign-in asks again.
+provider has asked for it before. It puts off an enrollment that is not overdue
+yet, as *Continue to desktop* does; the next sign-in asks again.
 
 RegisterUI runs after every sign-in, asks the server whether the user needs to enroll, and if
 so shows the enrollment screens (Dear ImGui on Direct3D 11, filling the
@@ -308,7 +324,8 @@ Requests to the server and commands to the YubiKey run on their own threads
 window only appears when there is something to set up, or when the server
 takes longer than 1.5 seconds to say so. If the server does not answer,
 RegisterUI says so, tries again every few seconds, and offers *Continue to
-desktop*. If the screens cannot be drawn at all, it starts the desktop.
+desktop*. If the screens cannot be drawn at all, it starts the desktop. When the
+setup is overdue, it offers *Sign out* instead, and signs the user out.
 
 The screens can be worked on without a server or a sign-in: see
 [RegisterUI/README.md](../../RegisterUI/README.md#working-on-the-screens).
@@ -331,9 +348,9 @@ opposite, and the MSI removes `Disabled` when it installs. See
 | Value | Written by | Meaning |
 |---|---|---|
 | `ServerEndpoint` | MSI | API base URL |
-| `EnrollmentToken` | MSI | Deleted after registration |
+| `EnrollmentToken` | MSI | Deleted after registration, or when the machine is already registered |
 | `MachineGuid` | Client | Random ID of this installation |
-| `MachineClientSecret` | Client | Machine credential `dcm_...` |
+| `MachineClientSecret` | Client | Machine credential `dcm_...`; replaced when the server does not know it any more and there is an `EnrollmentToken` |
 | `TwoFAEnabled`, `TwoFARequireForRdp` | MSI | Local switches; the filter follows them too |
 | `HideOtherProviders` | MSI (`HIDE_OTHER_PROVIDERS`) | 1: the filter hides the other sign-in options; 0: exemption |
 | `AllowedProviders` | Administrator (REG_MULTI_SZ) | Provider CLSIDs that stay available; replaces the default list (FIDO2) |
@@ -353,7 +370,9 @@ account's last accepted second factor on this machine) and `UnlockMode`,
 `UnlockMinutes`, `RemoteDesktopMode` (its policy as of the server's last
 answer, see [Unlocking](#unlocking)), and `PrimaryMethod`, `TouchPolicy` (its
 primary second factor as of the server's last answer, for example
-`yubikey_totp` and `ALWAYS`). An account without a SID (a domain account on an
+`yubikey_totp` and `ALWAYS`). `SetupRequiredAt` is there after a sign-in that
+must not get a desktop before the user has set up a second factor, see
+[RegisterUI](#registerui). An account without a SID (a domain account on an
 *Other user* tile whose name cannot be resolved) has no such key and gets the
 code field while the server cannot be reached.
 
@@ -363,11 +382,55 @@ Visual Studio 2022 with the *Desktop development with C++* workload:
 
 ```powershell
 git submodule update --init   # Dear ImGui for RegisterUI
-msbuild windows-credential-provider\CredentialProvider.sln /p:Configuration=Release /p:Platform=x64
-msbuild RegisterUI\RegisterUI.sln /p:Configuration=Release /p:Platform=x64
+msbuild windows-credential-provider\CredentialProvider.sln /p:Configuration=Release /p:Platform=x64 /p:ClientVersion=2.6.0
+msbuild RegisterUI\RegisterUI.sln /p:Configuration=Release /p:Platform=x64 /p:ClientVersion=2.6.0
 dotnet tool install --global wix --version 6.0.2
-wix build installer\Product-configurable.wxs -arch x64 -o DoubleCheck.msi
+wix build installer\Product-configurable.wxs -arch x64 -d Version=2.6.0 -o DoubleCheck.msi
 ```
+
+`ClientVersion` is what the client reports to the server and the file version
+of the DLL and the programs (`Directory.Build.targets`). The MSI needs the
+same version. Without them both are 0.0.1, which does not install over a
+release. The release workflow takes the version from the tag; CI uses one patch
+version after the latest release.
+
+## Updater
+
+`DoubleCheckUpdate.exe` (`RegisterUI/Updater`) is started by the scheduled task
+*DoubleCheck Update* as SYSTEM, every 15 minutes and two minutes after a start
+of Windows. The MSI creates and deletes the task (`/register`, `/unregister`).
+
+1. It skips the run if the last check was less than **Machines check in every**
+   ago (`LastCheck` and `CheckMinutes` under `HKLM\SOFTWARE\DoubleCheck\Update`)
+   and waits up to two minutes, so that not all machines ask at once.
+2. `POST /client/update` reports the client's version. The answer contains a
+   signed manifest if this machine should update now.
+3. It checks the signature against `update-keys.pem`, which is built in, and that
+   the version is newer and DoubleCheck is not switched off. Then it downloads
+   the MSI (`GET /client/update/msi`) and checks size and SHA-256.
+4. A copy of the updater, `Update\DoubleCheckInstall.exe`, runs `msiexec`,
+   because the MSI replaces the updater itself. Then the new updater reports the
+   new version, or the old one the error.
+
+The manifest is this text, and the signature covers every byte of it:
+
+```text
+DoubleCheck client update 1
+version 2.7.0
+size 1241774
+sha256 <64 hex digits>
+```
+
+When the MSI replaces 2.7.0 or later, the old version leaves its files and
+registry values for the new one to overwrite (`NOT UPGRADINGPRODUCTCODE` in
+`Product-configurable.wxs`), so the provider and the filter stay registered.
+Only the DLL is missing for a few milliseconds while Windows Installer exchanges
+it. A file or value that a new version no longer has must therefore be
+removed by that version explicitly.
+
+`installer/test-upgrade.ps1` installs an old MSI, lets an upgrade fail and then
+succeed, and checks that the machine is protected after each. CI runs it; run it
+yourself only on a throwaway machine.
 
 ## Testing
 
@@ -398,6 +461,9 @@ Check the way to the desktop (`logon-*.log` says what the launcher did):
 - With `RegisterUI.exe` renamed, and with another program in its place that
   crashes, a sign-in still ends on the desktop.
 - Ending RegisterUI in Task Manager during an enrollment starts the desktop.
+- With the limit on putting the enrollment off at 0 days, a user without a
+  second factor gets no desktop: not in the cases above, and not when the server
+  is stopped right after the password. A new second factor leads to the desktop.
 - An account that needs a second factor but may not enroll is signed out.
 - Signing in in Safe Mode starts the desktop without RegisterUI.
 

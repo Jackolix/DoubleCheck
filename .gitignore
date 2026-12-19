@@ -79,6 +79,10 @@ go.work.sum
 server/internal/web/dist/*
 !server/internal/web/dist/.gitkeep
 
+# Windows client for updates (embedded into the server binary)
+server/internal/clientmsi/dist/*
+!server/internal/clientmsi/dist/.gitkeep
+
 # Local server data (database, master key) from `go run` in server/
 server/data/
 

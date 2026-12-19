@@ -16,8 +16,17 @@
 namespace Launch {
 
 // Exit code of "this user is being signed out: do not start the desktop".
-// Every other exit code, a crash included, lets the desktop start.
 constexpr int kExitSignedOut = 0x4443;
+
+// Exit code of "the desktop may start". Every other exit code, a crash
+// included, lets the desktop start too, unless the account must set up a
+// second factor first (SetupRequired.h).
+constexpr int kExitDesktop = 0x4442;
+
+inline bool& DesktopFlag() {
+    static bool desktop = false;
+    return desktop;
+}
 
 inline bool& AddModeFlag() {
     static bool add = false;

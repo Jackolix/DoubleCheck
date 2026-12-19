@@ -64,6 +64,11 @@ if errorlevel 1 (
     exit /b 1
 )
 call :disable
+if defined FAILED (
+    echo.
+    echo If access is denied: over the network, Windows gives no administrator rights to
+    echo local accounts other than the built-in Administrator. Use a domain account.
+)
 goto result
 
 :offline
