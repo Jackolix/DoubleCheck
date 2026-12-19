@@ -255,20 +255,23 @@ RegisterUI never shows enrollment for it.
 
 The user status carries the account's policy: `unlock_mode` (`always`,
 `after_minutes`, `never`), `unlock_minutes` and `remote_desktop_mode` (`same`,
-`always`). `SecondFactorSession.cpp` lets an unlock (`CPUS_UNLOCK_WORKSTATION`)
-continue after the password when all of this holds:
+`always`). `SecondFactorSession.cpp` lets an unlock continue after the password
+when all of this holds:
 
 - the mode is `never`, or `after_minutes` and the account's last second factor
   on this machine is at most that old;
-- the account has a session on this machine (found by its SID through
-  `WTSQueryUserToken`), and its last second factor is not older than five
-  minutes before that session's logon: the session began with a second factor,
-  or had one since;
+- LogonUI runs in a session of the account itself (found by its SID and the name of
+  the session's user among the logons that LSA knows; `WTSQueryUserToken` needs
+  a privilege that LogonUI does not have), and its last second factor is not
+  older than five minutes before that session's logon: the session began with a
+  second factor, or had one since;
 - the mode for Remote Desktop is `same`, or LogonUI does not run in a remote
   session.
 
-Otherwise it asks as at a sign-in. `CPUS_LOGON` always asks. Another account
-on the lock screen has no session of its own and is asked too.
+Otherwise it asks as at a sign-in. The usage scenario does not decide: since
+Windows 10 the lock screen usually has `CPUS_LOGON`, like a sign-in. After a
+start of Windows, LogonUI's session has no user yet, and on the lock screen it
+has a different one than another account that signs in there: both are asked.
 
 The time of each accepted second factor (online, seamless YubiKey or offline)
 and the policy from the server's last answer are kept per SID under

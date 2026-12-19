@@ -49,11 +49,14 @@ bool CachedPrimaryMethod(const std::wstring& sid, PrimaryMethod& method);
 // The account passed the second factor now.
 void RecordSecondFactor(const std::wstring& sid);
 
-// Whether unlocking a session of the account may skip the second factor: the
-// policy allows it, the account has a session on this machine that began with
-// a second factor (or had one since), and that second factor is recent enough.
-// Call for CPUS_UNLOCK_WORKSTATION only. Without a session of the account the
-// "unlock" is a sign-in (another user on the lock screen) and always asks.
+// Whether the account may skip the second factor because it unlocks its
+// session: the policy allows it, LogonUI runs in a session of the account that
+// began with a second factor (or had one since), and that second factor is
+// recent enough. Everything else is a sign-in and always asks: after a start
+// of Windows, another user on the lock screen, a new Remote Desktop session.
+//
+// The usage scenario does not tell: since Windows 10 the lock screen usually
+// has CPUS_LOGON too.
 bool CanSkipAtUnlock(const std::wstring& sid, const Policy& policy);
 
 // When the account's session on this machine was signed in to (the newest, if

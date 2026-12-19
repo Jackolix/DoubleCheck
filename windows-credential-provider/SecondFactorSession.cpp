@@ -4,6 +4,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <ntsecapi.h>
 #include <sddl.h>
 #include <wtsapi32.h>
 #include <vector>
@@ -12,6 +13,7 @@
 
 #pragma comment(lib, "wtsapi32.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "secur32.lib")
 
 namespace SecondFactorSession {
 
@@ -87,26 +89,73 @@ bool LastSecondFactor(const std::wstring& sid, ULONGLONG& when)
     return ok;
 }
 
-// SID of the user signed in to a session, or empty.
-std::wstring SessionUserSid(DWORD sessionId)
+// One text field of a session, or empty.
+std::wstring SessionText(DWORD sessionId, WTS_INFO_CLASS field)
 {
-    std::wstring result;
-    HANDLE token = nullptr;
-    if (!WTSQueryUserToken(sessionId, &token)) return result; // needs SeTcbPrivilege, which LogonUI has
-    DWORD size = 0;
-    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
-    std::vector<BYTE> buffer(size);
-    if (size && GetTokenInformation(token, TokenUser, buffer.data(), size, &size))
+    PWSTR buffer = nullptr;
+    DWORD bytes = 0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, sessionId, field, &buffer, &bytes) || !buffer) return L"";
+    const std::wstring text = buffer;
+    WTSFreeMemory(buffer);
+    return text;
+}
+
+bool SameText(const LSA_UNICODE_STRING& a, const std::wstring& b)
+{
+    return a.Buffer && CompareStringOrdinal(a.Buffer, a.Length / sizeof(wchar_t), b.c_str(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+}
+
+// Whether the account with this SID is the user of a session.
+//
+// LogonUI runs without SeTcbPrivilege, so WTSQueryUserToken fails there. The
+// logons that LSA knows have the SID, and reading them needs no privilege. A
+// session can have logons of other accounts too ("Run as administrator"), so
+// the logon must also have the name of the session's user.
+bool IsSessionOf(DWORD sessionId, const std::wstring& sid)
+{
+    const std::wstring user = SessionText(sessionId, WTSUserName);
+    const std::wstring domain = SessionText(sessionId, WTSDomainName);
+    if (user.empty() || domain.empty()) return false; // nobody is signed in
+
+    ULONG count = 0;
+    PLUID logons = nullptr;
+    if (LsaEnumerateLogonSessions(&count, &logons) != 0) return false;
+    bool found = false;
+    for (ULONG i = 0; i < count && !found; ++i)
     {
-        LPWSTR s = nullptr;
-        if (ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid, &s))
+        PSECURITY_LOGON_SESSION_DATA logon = nullptr;
+        if (LsaGetLogonSessionData(&logons[i], &logon) != 0 || !logon) continue;
+        LPWSTR text = nullptr;
+        if (logon->Session == sessionId && logon->Sid && SameText(logon->UserName, user) && SameText(logon->LogonDomain, domain) &&
+            ConvertSidToStringSidW(logon->Sid, &text))
         {
-            result = s;
-            LocalFree(s);
+            found = _wcsicmp(text, sid.c_str()) == 0;
+            LocalFree(text);
         }
+        LsaFreeReturnBuffer(logon);
     }
-    CloseHandle(token);
-    return result;
+    LsaFreeReturnBuffer(logons);
+    return found;
+}
+
+// When a session was signed in to, as a FILETIME value.
+bool LogonTimeOf(DWORD sessionId, ULONGLONG& logon)
+{
+    PWSTR buffer = nullptr;
+    DWORD bytes = 0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, sessionId, WTSSessionInfo, &buffer, &bytes) || !buffer) return false;
+    const bool ok = bytes >= sizeof(WTSINFOW);
+    if (ok) logon = static_cast<ULONGLONG>(reinterpret_cast<WTSINFOW*>(buffer)->LogonTime.QuadPart);
+    WTSFreeMemory(buffer);
+    return ok;
+}
+
+// When this session was signed in to, if it is the account's own: LogonUI then
+// shows the lock screen of that session.
+bool OwnSessionLogonTime(const std::wstring& sid, ULONGLONG& logon)
+{
+    DWORD sessionId = 0;
+    return ProcessIdToSessionId(GetCurrentProcessId(), &sessionId) && IsSessionOf(sessionId, sid) && LogonTimeOf(sessionId, logon);
 }
 
 } // namespace
@@ -120,19 +169,10 @@ bool SessionLogonTime(const std::wstring& sid, ULONGLONG& logon)
     for (DWORD i = 0; i < count; ++i)
     {
         if (sessions[i].State != WTSActive && sessions[i].State != WTSDisconnected) continue;
-        if (_wcsicmp(SessionUserSid(sessions[i].SessionId).c_str(), sid.c_str()) != 0) continue;
-        PWSTR buffer = nullptr;
-        DWORD bytes = 0;
-        if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, sessions[i].SessionId, WTSSessionInfo, &buffer, &bytes) && buffer)
-        {
-            if (bytes >= sizeof(WTSINFOW))
-            {
-                const ULONGLONG t = static_cast<ULONGLONG>(reinterpret_cast<WTSINFOW*>(buffer)->LogonTime.QuadPart);
-                if (!found || t > logon) logon = t;
-                found = true;
-            }
-            WTSFreeMemory(buffer);
-        }
+        ULONGLONG t = 0;
+        if (!IsSessionOf(sessions[i].SessionId, sid) || !LogonTimeOf(sessions[i].SessionId, t)) continue;
+        if (!found || t > logon) logon = t;
+        found = true;
     }
     WTSFreeMemory(sessions);
     return found;
@@ -203,7 +243,7 @@ bool CanSkipAtUnlock(const std::wstring& sid, const Policy& policy)
     if (policy.remote_desktop_mode != L"same" && GetSystemMetrics(SM_REMOTESESSION) != 0) return false;
 
     ULONGLONG last = 0, logon = 0;
-    if (!LastSecondFactor(sid, last) || !SessionLogonTime(sid, logon)) return false;
+    if (!LastSecondFactor(sid, last) || !OwnSessionLogonTime(sid, logon)) return false;
     const ULONGLONG now = Now();
     if (last > now) return false;                 // the clock was set back
     if (last + kLogonSlack < logon) return false; // the session was signed in to without a second factor
