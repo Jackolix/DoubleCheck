@@ -34,7 +34,8 @@ a secret to the machine nor works offline.
 
 A machine only falls back to offline checking when it **cannot reach the
 server at all**. If the server answers (wrong code, locked account, blocked
-machine), that answer is final.
+machine), that answer is final. A reverse proxy that answers 502, 503 or 504
+because the server behind it is down does not count as the server.
 
 Offline, the machine counts wrong codes per user. After three, each further
 try has to wait (30 seconds, doubling up to an hour). After twenty, the

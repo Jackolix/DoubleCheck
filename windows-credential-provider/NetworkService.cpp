@@ -183,9 +183,8 @@ bool NetworkService::ValidateOTP(const AuthRequest& request, AuthResponse& respo
     std::wstring jsonResponse;
     
     std::wstring path = serverPath_ + L"/client/auth/verify";
-    lastStatusCode_ = 0;
     bool ok = SendHttpRequest(path, jsonRequest, jsonResponse);
-    response.reached_server = lastStatusCode_ != 0;
+    response.reached_server = serverAnswered_;
     if (ok) {
         return ParseAuthResponse(jsonResponse, response);
     }
@@ -253,9 +252,8 @@ bool NetworkService::CheckUserStatus(const UserStatusRequest& request, UserStatu
     std::wstring debugMsg = L"[2FA-DEBUG] Checking user status for: " + request.account.Display() + L"\n";
     OutputDebugStringW(debugMsg.c_str());
     
-    lastStatusCode_ = 0;
     const bool ok = SendHttpRequest(path, jsonRequest, jsonResponse);
-    response.reached_server = lastStatusCode_ != 0;
+    response.reached_server = serverAnswered_;
     if (ok) {
         return ParseUserStatusResponse(jsonResponse, response);
     } else {
@@ -503,7 +501,16 @@ bool NetworkService::FetchServerConfig(MachineRegistrationResponse& config) {
     return false;
 }
 
+static_assert(!IsServerAnswer(0, false), "no answer");
+static_assert(!IsServerAnswer(502, false) && !IsServerAnswer(503, false) && !IsServerAnswer(504, false), "a proxy without its server");
+static_assert(IsServerAnswer(503, true), "the server itself");
+static_assert(IsServerAnswer(200, false) && IsServerAnswer(401, false) && IsServerAnswer(403, false) &&
+              IsServerAnswer(429, false) && IsServerAnswer(500, false), "refusals stay final");
+
 bool NetworkService::SendHttpRequest(const std::wstring& path, const std::wstring& jsonData, std::wstring& response) {
+    lastStatusCode_ = 0;
+    serverAnswered_ = false;
+
     HINTERNET hRequest = WinHttpOpenRequest(
         hConnect_,
         L"POST",
@@ -565,7 +572,11 @@ bool NetworkService::SendHttpRequest(const std::wstring& path, const std::wstrin
             
             lastStatusCode_ = statusCode;
             LogNetworkRequest(L"POST", path, std::to_wstring(statusCode));
-            LearnServerTime(hRequest);
+            serverAnswered_ = IsServerAnswer(statusCode, LearnServerTime(hRequest));
+            if (!serverAnswered_) {
+                ApplicationLogger::GetInstance().LogWarning(L"A proxy answered instead of the DoubleCheck server (HTTP " +
+                    std::to_wstring(statusCode) + L") - the server counts as unreachable", L"NetworkService");
+            }
 
             // Read response data - handle large responses by reading in chunks
             std::string responseData;
@@ -1285,16 +1296,16 @@ cleanup:
 }
 
 // Reads the server's clock from an answer (X-Server-Time, see ServerClock.h)
-// and logs when the PC's clock is off.
-void NetworkService::LearnServerTime(HINTERNET hRequest) {
+// and logs when the PC's clock is off. Returns whether the answer has it.
+bool NetworkService::LearnServerTime(HINTERNET hRequest) {
     WCHAR szServerTime[32] = {};
     DWORD cbServerTime = sizeof(szServerTime);
     if (!WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_CUSTOM, L"X-Server-Time", szServerTime, &cbServerTime, WINHTTP_NO_HEADER_INDEX)) {
-        return; // a server before X-Server-Time: the key gets the PC's time
+        return false; // a proxy, or a server before X-Server-Time: the key gets the PC's time
     }
     const long long serverTime = _wtoi64(szServerTime);
     if (serverTime <= 0) {
-        return;
+        return false;
     }
     ServerClock::Learn(serverTime);
 
@@ -1307,6 +1318,7 @@ void NetworkService::LearnServerTime(HINTERNET hRequest) {
             (offset > 0 ? L" seconds behind" : L" seconds ahead of") + L" the server's. YubiKey codes use the server's time; "
             L"offline sign-in needs the PC's clock to be right.", L"NetworkService");
     }
+    return true;
 }
 
 void NetworkService::LogNetworkRequest(const std::wstring& method, const std::wstring& path, const std::wstring& status) {

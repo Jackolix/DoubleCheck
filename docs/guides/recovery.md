@@ -20,7 +20,7 @@ For a single user who lost a phone or is locked out, see
   from a USB stick can take DoubleCheck out of its sign-in.
 - **Keep a copy of the recovery script** `disable-doublecheck.cmd` on a USB
   stick and a file share. It is attached to every
-  [release](https://github.com/Jackolix/DoubleCheck/releases/latest).
+  [release](https://github.com/Jackolix/DoubleCheck/releases) after 2.4.0.
 - **Have a way to run commands on the machines from a distance** that does not
   need the sign-in screen: Intune, Configuration Manager or the *Remote
   Registry* service.
@@ -51,15 +51,19 @@ While the server cannot be reached:
 
 Get the server back first: that fixes every machine at once.
 
-**If a reverse proxy or load balancer stands before the server, stop it too**
-until the server is back. A machine counts every HTTP answer as an answer of the
-server, also the proxy's *502 Bad Gateway* or *503 Service Unavailable*. It
-then refuses offline sign-in and the LAPS account, which both need a server that
-does not answer at all. Disconnecting a single machine from the network has the
-same effect for that machine.
+A reverse proxy or load balancer before the server may answer in its place. The
+machines count *502 Bad Gateway*, *503 Service Unavailable* and *504 Gateway
+Timeout* from it as a server that cannot be reached. **Any other answer counts as
+the server's and refuses these sign-ins too,** for example a *404* of a proxy that
+no longer knows the server, a maintenance page, or an error number of your
+provider's own (Cloudflare's 52x). Then, and with clients up to version 2.4.0,
+stop the proxy until the server is back. For a single machine, disconnecting it
+from the network does the same.
 
-A machine that is blocked under **Machines** gets an answer too. Unblock it, or
-disconnect it from the network.
+A server that runs but answers with an error, for example because its database is
+down, is not *unreachable* either. Stop it while you repair it. A machine that is
+blocked under **Machines** gets an answer as well: unblock it, or disconnect it
+from the network.
 
 ## Safe Mode
 

@@ -49,7 +49,8 @@ Sign-in steps, on each submit (`Connect`, then `GetSerialization`):
 7. Otherwise show the code field (for a LAPS-managed account in *technician's
    code* mode also the field for the technician's user name); verify with
    `POST /client/auth/verify`.
-8. Server unreachable → the LAPS-managed account continues with its password;
+8. Server unreachable (no answer, or a 502, 503 or 504 of a proxy before it: one
+   without `X-Server-Time`, see `IsServerAnswer`) → the LAPS-managed account continues with its password;
    everyone else needs a code that matches the offline secret, if any. The
    same holds when the server answers the status check with an error (a
    blocked machine, a rate limit, a server error): without the server's
@@ -441,6 +442,10 @@ sign-in:
   removes the value under `OfflineSecrets`, and without network the tile shows
   the code field.
 - A counter-based YubiKey gets no offline secret and the code field offline.
+
+Check a server behind a reverse proxy, with the server stopped and the proxy
+running: offline sign-in and the LAPS-managed account work as without network,
+and `application.log` says that a proxy answered.
 
 Check LAPS on a machine with a Windows LAPS policy (and one with a custom
 `AdministratorAccountName`):

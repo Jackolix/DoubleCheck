@@ -73,7 +73,10 @@ copy a known TOTP seed onto another user's row.
   readable only by SYSTEM and Administrators. See
   [Offline sign-in](../guides/offline-sign-in.md#what-this-trusts).
 - The client falls back to offline checking only if the server cannot be
-  reached at all; a rejection from the server is final.
+  reached at all; a rejection from the server is final. A 502, 503 or 504 without
+  the server's `X-Server-Time` header comes from a proxy whose server is down and
+  counts as not reached. That gives an attacker nothing new: whoever can forge
+  it can also cut the connection.
 - A [policy](../guides/policies.md#unlocking) can let an unlock skip the second
   factor. The client only does so for the account's own session, when that
   session began with a second factor on this machine, and records the time of

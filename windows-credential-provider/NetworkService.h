@@ -37,12 +37,23 @@ struct AuthRequest {
     std::wstring technician;
 };
 
+// Whether an HTTP answer came from the DoubleCheck server. A reverse proxy or
+// load balancer whose server is down answers in its place, with 502, 503 or
+// 504. That must count as a server that cannot be reached: otherwise offline
+// sign-in and the LAPS-managed account, the ways in while the server is down,
+// are refused on every machine. Any other answer is the server's, and final;
+// so is one of these three with X-Server-Time, which every API answer of the
+// server carries. status is 0 when there was no answer at all.
+constexpr bool IsServerAnswer(unsigned long status, bool hasServerTime) {
+    return status != 0 && (hasServerTime || (status != 502 && status != 503 && status != 504));
+}
+
 // Authentication response structure
 struct AuthResponse {
     bool success = false;
     std::wstring message;
     std::wstring error;            // machine-readable reason, e.g. INVALID_CODE, ACCOUNT_LOCKED
-    bool reached_server = false;   // the server answered (any HTTP status); offline fallback is only allowed when false
+    bool reached_server = false;   // the server answered (IsServerAnswer); offline fallback is only allowed when false
     bool requires_registration = false;
     std::wstring offline_secret;   // base32 TOTP secret for offline sign-in (empty if not granted)
     int offline_max_days = 0;      // 0 = no limit
@@ -153,7 +164,7 @@ struct UserStatusResponse {
     bool can_enroll = false;            // enrolling at this workstation is allowed now
     bool is_locked = false;             // locked out or disabled
 
-    // The server answered (any HTTP status). Rules for an unreachable server apply only when false.
+    // The server answered (IsServerAnswer). Rules for an unreachable server apply only when false.
     bool reached_server = false;
 
     // LAPS-managed account: ask who is signing in, and for a code of their second factor
@@ -267,7 +278,7 @@ private:
     std::wstring AccountJson(const AccountIdentity& account);
     std::wstring GetMachineGuid();
     void LogNetworkRequest(const std::wstring& method, const std::wstring& path, const std::wstring& status);
-    void LearnServerTime(HINTERNET hRequest);
+    bool LearnServerTime(HINTERNET hRequest);
 
     // Member variables
     HINTERNET hSession_ = nullptr;
@@ -278,6 +289,7 @@ private:
     DWORD timeoutMs_ = 30000; // 30 seconds
     bool initialized_ = false;
     bool useHttps_ = false;
-    DWORD lastStatusCode_ = 0; // HTTP status of the last request, 0 if the server was not reached
+    DWORD lastStatusCode_ = 0; // HTTP status of the last request, 0 without an answer
+    bool serverAnswered_ = false; // the last request's answer came from the server (IsServerAnswer)
     long long loggedClockOffset_ = 0; // the clock difference that was last written to the log
 };
