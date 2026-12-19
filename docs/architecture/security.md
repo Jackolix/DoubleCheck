@@ -69,7 +69,13 @@ copy a known TOTP seed onto another user's row.
   account's second factor with wrong codes.
 - The machine credential identifies the machine and its tenant. It is stored in
   `HKLM\SOFTWARE\DoubleCheck\2FA`.
-- The enrollment token is deleted from the registry after registration.
+- The enrollment token is deleted from the registry after registration, or
+  unused if the machine is already registered. So a machine that an administrator
+  removes cannot register again by itself.
+- A machine replaces its credential only when the server answers that it does
+  not know it (401 with the code `unknown_machine`), and only once the new
+  registration succeeded. An unreachable server, a proxy's error or a blocked
+  machine changes nothing.
 - Offline secrets are sealed with a TPM key (DPAPI fallback) in a registry key
   readable only by SYSTEM and Administrators. See
   [Offline sign-in](../guides/offline-sign-in.md#what-this-trusts).
@@ -87,6 +93,29 @@ copy a known TOTP seed onto another user's row.
   default its (unique, rotating) password is enough; with *technician's code*
   the person using it proves who they are with their own second factor, and
   the sign-in is recorded under their name.
+
+### Client updates
+
+The [updater](../deployment/windows-client.md#automatic-updates) installs an MSI
+as SYSTEM, so whoever decides what it installs controls every machine. That is
+not the server:
+
+- **The maintainer signs every client** (RSA-3072, SHA-256) with a key that is
+  kept away from GitHub and from every server. The client has the public keys
+  built in and checks the signature, which covers the version, the size and the
+  SHA-256 of the MSI. Someone who takes over a DoubleCheck server or the
+  network cannot make machines install a program of their own.
+- **GitHub builds the MSI that is signed.** Someone who takes over the
+  repository cannot publish an update alone, but could have a changed MSI signed
+  with the next release if the maintainer does not notice.
+- **No way back:** the updater and the MSI refuse an older version, so a signed
+  client with a known flaw cannot be put back.
+- The MSI is downloaded to a folder that only SYSTEM and administrators can
+  open.
+- The server decides *when* a machine updates, so a server that was taken over
+  can withhold updates.
+- The MSI has no Authenticode signature. Windows shows an unknown publisher when
+  someone installs it by hand.
 
 ### Recovery codes
 
@@ -196,10 +225,23 @@ handed to DoubleCheck, which asks only for the second factor.
   password of a not-yet-enrolled account can enroll first. Roll out with
   *Enrolled users only*, enroll accounts quickly, or turn self-enrollment off
   and enroll in the console.
-- **Enrollment can be put off.** If RegisterUI is ended, crashes or cannot reach
-  the server, the desktop starts without the enrollment, so that a fault in it
-  locks nobody out. The next sign-in asks again. An enrolled user's second
-  factor is not affected: the sign-in screen has checked it by then.
+- **Enrollment can be put off, without a limit by default.** A user without a
+  second factor can choose *Set up later* at every sign-in, and so can anyone
+  who knows that user's password. Set a
+  [limit](../guides/administration.md#how-long-users-can-put-the-setup-off).
+  Until it is reached, the desktop also starts when RegisterUI is ended,
+  crashes or cannot reach the server, so that a fault in it locks nobody out.
+  An enrolled user's second factor is not affected: the sign-in screen has
+  checked it by then.
+- **The limit is enforced in the user's own session.** Windows has signed the
+  user in when the setup appears. After the limit, the desktop does not start
+  without a second factor, also when RegisterUI is ended or the network is
+  unplugged. But someone with the password can open Task Manager from
+  *Ctrl*+*Alt*+*Del* and start programs from there. Where that matters, turn
+  self-enrollment off and enroll in the console: then the sign-in screen itself
+  refuses users without a second factor. The limit needs client 2.6.0 or later;
+  older clients keep offering *Set up later*. It applies at sign-ins, not when
+  a session is unlocked, and not to sign-in options that bypass DoubleCheck.
 - **Offline secrets on machines without a TPM** can be read by local
   administrators of that machine. Require a TPM for offline sign-in.
 - **Rate limits are per replica.** With N replicas an attacker gets N times the

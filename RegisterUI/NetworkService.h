@@ -128,6 +128,8 @@ struct UserStatusResponse {
 
     bool require_setup = false; // must enroll before continuing
     bool can_enroll = false;    // enrolling here is allowed (the server creates unknown accounts)
+    bool can_skip_setup = true; // the user may put the enrollment off this time
+    int setup_days_left = 0;    // ... and for how many more days; 0: without a limit
     bool can_add_methods = false;  // may add another factor after a code of one it has
     bool has_yubikey_oath = false; // one of its factors is a YubiKey OATH credential (time- or counter-based)
     bool has_yubico_otp = false;   // one of its factors is a YubiKey that types a Yubico OTP when touched

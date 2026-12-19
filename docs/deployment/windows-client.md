@@ -8,10 +8,11 @@ The client MSI installs:
 | Credential provider filter | Same DLL | Hides the sign-in options that would skip the second factor (the Windows password tile under *Sign-in options*) |
 | Desktop launcher | `C:\Program Files\DoubleCheck\DoubleCheckLogon.exe` | Runs RegisterUI at every sign-in, then starts the desktop, also when RegisterUI is missing, crashes or hangs |
 | Recovery script | `C:\Program Files\DoubleCheck\disable-doublecheck.cmd` | For administrators: takes DoubleCheck out of the sign-in, see [When nobody can sign in](../guides/recovery.md#the-recovery-script) |
+| Updater | `C:\Program Files\DoubleCheck\DoubleCheckUpdate.exe` | Installs new versions from your server, see [Automatic updates](#automatic-updates). Runs as the scheduled task *DoubleCheck Update* |
 | RegisterUI | `C:\Program Files\DoubleCheck\RegisterUI.exe` | Runs at every sign-in before the desktop; enrolls users without a second factor |
 | Settings | `HKLM\SOFTWARE\DoubleCheck\2FA` | Server address, machine credential, log settings |
 
-Supported: Windows 11 x64.
+Supported: Windows 11 x64. The MSI refuses to install on PCs with an ARM processor.
 
 ## Install
 
@@ -93,6 +94,17 @@ machines registered with it. A machine that registers again (for example after
 the client was reinstalled) keeps its console entry as long as the client's
 machine ID (`MachineGuid` under `HKLM\SOFTWARE\DoubleCheck\2FA`) is unchanged.
 
+A registered machine does not use a token you pass; it deletes it at the next
+sign-in screen. If the machine was
+[removed in the console](../guides/administration.md#machines), it registers
+again with the token. It then deletes the offline secrets of its earlier
+registration, so each user has to sign in online once before offline sign-in
+works again.
+
+Registering again needs server and client later than 2.6.1. With an older one,
+delete the value `MachineClientSecret` under `HKLM\SOFTWARE\DoubleCheck\2FA`
+before you install with the new token.
+
 Every machine needs a token: a registered machine can look up users and check
 their codes, so the server never accepts a machine without one.
 
@@ -149,9 +161,49 @@ Then lock the machine: *Sign-in options* must not offer the key icon
 Remote Desktop sign-in, changing an expired password, and your break-glass
 path.
 
+## Automatic updates
+
+From 2.7.0 on, machines can update their client themselves. Every server
+release contains the client of the same version, and machines download it from
+your server; they need no access to GitHub. So you update the server, and the
+machines follow.
+
+1. Roll out client 2.7.0 or later once, the way you installed the client
+   before (see [Upgrade](#upgrade)). Older clients have no updater.
+2. Turn on **Settings → Keep clients up to date**. It is off by default. While
+   it is off, nothing installs by itself, and **Update now** under **Machines**
+   updates one machine or all outdated ones.
+
+A scheduled task asks the server for an update every 15 minutes, or less often
+if you raise **Machines check in every** in the settings. The update installs
+in the background, also while someone works. It never restarts the machine; a
+sign-in screen that is open keeps the old version, and the next one uses the
+new version. Registration and settings stay.
+
+If an update fails, the old client stays installed and keeps working. The
+console shows the reason on the machine's page, and the machine tries again
+when you choose **Try again**, or by itself after 24 hours if **Keep clients up
+to date** is on. A machine where the
+[recovery script](../guides/recovery.md#the-recovery-script) switched
+DoubleCheck off is not updated, because an update would switch it on again.
+
+For details on a machine, as an administrator:
+
+```powershell
+Get-ScheduledTask "DoubleCheck Update"
+Get-Content "C:\Program Files\DoubleCheck\Update\update.log"   # msi.log: the last installation
+& "C:\Program Files\DoubleCheck\DoubleCheckUpdate.exe" /now      # ask the server right away
+```
+
+Machines only install an MSI that the DoubleCheck project has signed, see
+[Security model](../architecture/security.md#client-updates). A server you
+built yourself contains no client and cannot update machines, unless you
+[sign your own](../development.md#releases).
+
 ## Upgrade
 
-Install the new MSI over the old one, without any properties:
+Machines from 2.7.0 on can [do this themselves](#automatic-updates). By hand,
+install the new MSI over the old one, without any properties:
 
 ```powershell
 msiexec /i DoubleCheck.msi /qn
@@ -182,7 +234,25 @@ you leave out to its default. A machine that lost its server address this way
 cannot reach the server, and only users with offline sign-in can still sign in.
 Install again with `SERVER_ENDPOINT` to repair it.
 
-Uninstalling deletes the settings, so do not uninstall the old version first.
+Uninstalling deletes these settings, so do not uninstall the old version first.
+The registration stays, see [Uninstall](#uninstall).
+
+If the installation fails, Windows Installer puts the old version back, and the
+machine stays protected. This is a property of the new MSI, whatever version it
+replaces. MSIs up to 2.6.0 remove the old version first: when one of those
+fails to install, the machine can be left without DoubleCheck, and Windows
+then accepts the password alone.
+
+While 2.6.1 or an older version is being replaced, the machine is without
+DoubleCheck for less than a second. From 2.7.0 on, the registration stays in
+place, and only the DLL is missing for a few milliseconds while it is exchanged.
+
+The MSI never restarts the machine; `msiexec` returns 3010 if a restart is
+needed to finish. A sign-in screen that is open during the upgrade needs none:
+it keeps the old version, and the next one uses the new version.
+
+The console shows which machines still need the new version, see
+[Machines](../guides/administration.md#machines).
 
 ## Uninstall
 
@@ -194,6 +264,18 @@ Uninstalling removes the credential provider and the filter, which brings
 back all Windows sign-in options, and restores the standard Winlogon
 `Userinit` value (`C:\Windows\system32\userinit.exe,`). Remove the machine in
 the console afterwards to revoke its credential.
+
+The settings from the [table above](#install) are deleted. What the client wrote
+itself stays under `HKLM\SOFTWARE\DoubleCheck\2FA`: the machine ID, the machine
+credential, and sealed offline secrets and recovery data. So a machine that you
+did not remove in the console keeps its registration when you install the client
+again. To delete everything after uninstalling, as an administrator:
+
+```powershell
+Remove-Item HKLM:\SOFTWARE\DoubleCheck\2FA -Recurse
+```
+
+The machine then registers as a new one if you install the client again.
 
 On a machine that was upgraded from 2.4.0 or older, Windows may keep a count
 for the removed DLL: the value `C:\Windows\System32\CredentialProvider.dll`

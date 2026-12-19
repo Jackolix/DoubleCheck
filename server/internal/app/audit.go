@@ -105,6 +105,7 @@ func (a *App) ListAudit(ctx context.Context, actor Actor, f store.AuditFilter) (
 type Stats struct {
 	Users        store.UserCounts
 	Machines     store.MachineCounts
+	Outdated     int // machines whose client is older than the server
 	Success24h   int
 	Failure24h   int
 	Daily        []DailyAuth
@@ -125,6 +126,9 @@ func (a *App) GetStats(ctx context.Context, actor Actor) (*Stats, error) {
 		return nil, err
 	}
 	if s.Machines, err = a.Store.CountMachines(ctx, actor.TenantID, now.Add(-24*time.Hour)); err != nil {
+		return nil, err
+	}
+	if _, s.Outdated, err = a.outdatedClients(ctx, actor.TenantID); err != nil {
 		return nil, err
 	}
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)

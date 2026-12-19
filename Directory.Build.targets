@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MSBuild reads this file for every Visual Studio project in the repository.
+
+  It gives the credential provider, RegisterUI and DoubleCheckLogon their
+  version: what the client reports to the server (version.h) and what Windows
+  shows as the file version (version.rc). Releases set it:
+
+    msbuild ... /p:ClientVersion=2.6.0
+
+  Give the MSI the same one (wix build -d Version=2.6.0). 0.0.1 is a local build.
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <ClientVersion Condition="'$(ClientVersion)' == ''">0.0.1</ClientVersion>
+    <_ClientVersionMacros>CLIENT_VERSION_NUMBER=$(ClientVersion);CLIENT_VERSION_MAJOR=$([System.Version]::Parse('$(ClientVersion)').Major);CLIENT_VERSION_MINOR=$([System.Version]::Parse('$(ClientVersion)').Minor);CLIENT_VERSION_PATCH=$([System.Version]::Parse('$(ClientVersion)').Build)</_ClientVersionMacros>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>$(_ClientVersionMacros);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ResourceCompile>
+      <PreprocessorDefinitions>$(_ClientVersionMacros);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ResourceCompile Include="$(MSBuildThisFileDirectory)windows-credential-provider\version.rc" />
+  </ItemGroup>
+  <Target Name="CheckClientVersion" BeforeTargets="PrepareForBuild">
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(ClientVersion)', '^[0-9]+\.[0-9]+\.[0-9]+$'))"
+           Text="ClientVersion must be three numbers such as 2.6.0, not '$(ClientVersion)'" />
+  </Target>
+</Project>

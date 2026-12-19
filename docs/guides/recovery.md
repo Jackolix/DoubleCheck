@@ -161,6 +161,14 @@ Run it from a copy of the script, as an administrator of the other machine. Its
 disable-doublecheck.cmd /computer PC01
 ```
 
+Use a domain account that is an administrator there. Over the network, Windows
+gives no administrator rights to local accounts, a LAPS-managed one included,
+except the built-in *Administrator*. The script then says *NOT everything was
+changed*. To allow it for all local administrators of a machine, set
+`LocalAccountTokenFilterPolicy` to `1` (DWORD) under
+`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System` before you need
+it, and weigh that against the protection it removes.
+
 Then restart the other machine, for example with
 `shutdown /r /t 0 /m \\PC01`.
 

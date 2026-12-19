@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Jackolix/DoubleCheck/server/internal/app"
+	"github.com/Jackolix/DoubleCheck/server/internal/clientmsi"
 	"github.com/Jackolix/DoubleCheck/server/internal/config"
 	"github.com/Jackolix/DoubleCheck/server/internal/secrets"
 	"github.com/Jackolix/DoubleCheck/server/internal/store"
@@ -127,6 +128,9 @@ func openApp(ctx context.Context, logOut io.Writer) (*app.App, error) {
 		return nil, err
 	}
 	a := app.New(st, keys, cfg, log)
+	if a.ClientMSI, err = clientmsi.Embedded(app.Version); err != nil && !errors.Is(err, clientmsi.ErrNone) {
+		log.Error("machines cannot update their client from this server", "err", err)
+	}
 	if _, err := a.Bootstrap(ctx); err != nil {
 		st.Close()
 		return nil, err

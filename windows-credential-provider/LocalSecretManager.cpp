@@ -343,6 +343,18 @@ bool LocalSecretManager::RemoveSecret(const std::string& userKey)
     return true;
 }
 
+bool LocalSecretManager::RemoveAll()
+{
+    // The key has only values; OpenStore creates it again
+    const LONG result = RegDeleteKeyExW(HKEY_LOCAL_MACHINE, kStorePath, KEY_WOW64_64KEY, 0);
+    if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND)
+    {
+        Log(L"Cannot delete the offline secrets (error " + std::to_wstring(result) + L")", true);
+        return false;
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------- sealing
 
 bool LocalSecretManager::IsTpmAvailable()

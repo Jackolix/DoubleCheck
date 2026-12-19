@@ -165,6 +165,7 @@
     <ClInclude Include="CurrentAccount.h" />
     <ClInclude Include="..\windows-credential-provider\AccountIdentity.h" />
     <ClInclude Include="..\windows-credential-provider\ServerClock.h" />
+    <ClInclude Include="..\windows-credential-provider\SetupRequired.h" />
     <ClInclude Include="Application.h" />
     <ClInclude Include="WindowManager.h" />
     <ClInclude Include="RenderSystem.h" />

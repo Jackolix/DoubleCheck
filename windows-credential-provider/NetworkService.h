@@ -162,6 +162,7 @@ struct UserStatusResponse {
     // Enrollment and account state
     bool require_setup = false;         // must enroll a second factor before the sign-in completes
     bool can_enroll = false;            // enrolling at this workstation is allowed now
+    bool can_skip_setup = true;         // the user may put the enrollment off this time
     bool is_locked = false;             // locked out or disabled
 
     // The server answered (IsServerAnswer). Rules for an unreachable server apply only when false.
@@ -194,6 +195,10 @@ struct MachineRegistrationResponse {
     std::wstring machine_id;
     std::wstring client_secret;
     std::wstring error;
+    // The server does not know this machine's credential: it was removed in the
+    // console or registered again. False for a blocked machine, a disabled
+    // organization, and every error in between.
+    bool unknown_machine = false;
     
     // Server configuration
     struct {
@@ -217,7 +222,10 @@ public:
     // Authentication methods
     bool ValidateOTP(const AuthRequest& request, AuthResponse& response);
     bool RegisterMachine(const MachineRegistrationRequest& request, MachineRegistrationResponse& response);
-    bool SendHeartbeat(const std::wstring& machineGuid, const std::wstring& status);
+    // Reports what this machine is and which client it runs, and returns the
+    // server's policy. The enrollment token of the request is not used.
+    // Sets config.unknown_machine when the credential is no longer valid.
+    bool SendHeartbeat(const MachineRegistrationRequest& machine, MachineRegistrationResponse& config);
     
     // User status check
     bool CheckUserStatus(const UserStatusRequest& request, UserStatusResponse& response);

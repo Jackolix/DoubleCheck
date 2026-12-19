@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -71,6 +72,28 @@ func (h *Handler) ClientConfig(ctx context.Context, _ api.ClientConfigRequestObj
 	return api.ClientConfig200JSONResponse{Success: true, ServerConfig: clientConfig(h.app.Config(machineFrom(ctx)))}, nil
 }
 
+func (h *Handler) ClientUpdate(ctx context.Context, req api.ClientUpdateRequestObject) (api.ClientUpdateResponseObject, error) {
+	b := req.Body
+	o, err := h.app.CheckUpdate(ctx, machineFrom(ctx), app.UpdateCheck{ClientVersion: b.ClientVersion,
+		FailedVersion: deref(b.FailedVersion), Error: deref(b.Error), IP: info(ctx).IP})
+	if err != nil {
+		return nil, err
+	}
+	out := api.ClientUpdate200JSONResponse{Success: true, CheckMinutes: o.CheckMinutes}
+	if o.Manifest != nil {
+		out.Manifest, out.Signature = &o.Manifest, &o.Signature
+	}
+	return out, nil
+}
+
+func (h *Handler) ClientUpdateMsi(_ context.Context, _ api.ClientUpdateMsiRequestObject) (api.ClientUpdateMsiResponseObject, error) {
+	msi, err := h.app.ClientMSIFile()
+	if err != nil {
+		return nil, err
+	}
+	return api.ClientUpdateMsi200ApplicationoctetStreamResponse{Body: bytes.NewReader(msi), ContentLength: int64(len(msi))}, nil
+}
+
 func (h *Handler) ClientUserStatus(ctx context.Context, req api.ClientUserStatusRequestObject) (api.ClientUserStatusResponseObject, error) {
 	b := req.Body
 	st, err := h.app.UserStatus(ctx, machineFrom(ctx), account(b.Username, b.Domain, b.AccountType, b.Sid, b.LapsManaged))
@@ -82,6 +105,7 @@ func (h *Handler) ClientUserStatus(ctx context.Context, req api.ClientUserStatus
 	}
 	out := api.ClientUserStatus{Success: true, UserExists: st.User != nil, TwofaEnabled: st.TwoFA,
 		HasRegisteredMethod: len(st.Methods) > 0, RequireSetup: st.RequireSetup, CanEnroll: st.CanEnroll, CanAddMethods: st.CanAddMethods,
+		CanSkipSetup: st.CanSkipSetup, SetupDaysLeft: st.SetupDaysLeft,
 		IsLocked: st.Locked, LockedUntil: st.LockedUntil, EnforcementMode: api.Enforcement(st.Policy.Enforcement),
 		AvailableMethods: []api.ClientMethodInfo{}, AllowedMethodTypes: []api.MethodType{}, ShowOtpField: true,
 		SeamlessAuth: st.SeamlessAuth, TouchPolicy: api.TouchPolicy(st.TouchPolicy), OfflineEnabled: st.Policy.Offline.Enabled,
