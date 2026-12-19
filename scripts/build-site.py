@@ -92,6 +92,21 @@ def link(href, source):
     return f"{REPO}/{kind}/main/{path}{anchor}"
 
 
+def picture(token, source):
+    """An image of docs/images, with its dark version where there is one (name-light.png, name-dark.png)."""
+    file = posixpath.normpath(posixpath.join(posixpath.dirname(source), token.attrGet("src")))
+    if not file.startswith("docs/images/") or not (ROOT / file).exists():
+        errors.append(f"{source}: {token.attrGet('src')} is not an image in docs/images")
+    here = posixpath.dirname(f"wiki/{target(source)}")
+    src = posixpath.relpath(posixpath.relpath(file, "docs"), here)
+    html = f'<img src="{escape(src)}" loading="lazy" alt="{escape(token.content)}">'
+    dark = re.sub(r"-light(\.\w+)$", r"-dark\1", file)
+    if dark != file and (ROOT / dark).exists():
+        srcset = posixpath.join(posixpath.dirname(src), posixpath.basename(dark))
+        html = f'<source media="(prefers-color-scheme: dark)" srcset="{escape(srcset)}">{html}'
+    return f"<picture>{html}</picture>"
+
+
 def navigation():
     """[(group, [(title, source)])] from docs/README.md"""
     groups, tokens = [], md.parse(read("docs/README.md"))
@@ -133,6 +148,9 @@ def render(source):
             for child in token.children:
                 if child.type == "link_open":
                     child.attrSet("href", link(child.attrGet("href"), source))
+                elif child.type == "image":
+                    child.content = picture(child, source)
+                    child.type = "html_inline"
         elif token.type == "fence" and token.info != "mermaid":
             sections[-1]["text"].append(token.content)
     html = md.renderer.render(tokens, md.options, {})

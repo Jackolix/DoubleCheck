@@ -22,6 +22,10 @@ user's code itself while the server is unreachable.
 4. When the server cannot be reached, the credential provider checks the code
    against the sealed secret. The same code is never accepted twice.
 
+The sign-in screen says that the server cannot be reached and asks for a code:
+
+![Windows sign-in screen with the message that the DoubleCheck server cannot be reached](../images/signin-offline.png)
+
 With an authenticator app, the user types the code as usual. With a YubiKey,
 the machine remembers from the server's last answer that the account signs in
 with a time-based key, and whether the key wants a touch. It then asks for
@@ -36,6 +40,12 @@ A machine only falls back to offline checking when it **cannot reach the
 server at all**. If the server answers (wrong code, locked account, blocked
 machine), that answer is final. A reverse proxy that answers 502, 503 or 504
 because the server behind it is down does not count as the server.
+
+After the sign-in, DoubleCheck cannot find out whether the account still has to
+set up a second factor. It says so and keeps trying; *Continue to desktop* goes
+on without waiting:
+
+![Message after the sign-in that the DoubleCheck server cannot be reached, with the buttons Continue to desktop and Try again](../images/enroll-server-unreachable-light.png)
 
 Someone without offline sign-in, or without their second factor, gets in with
 the machine's [recovery code](recovery.md#recovery-code).

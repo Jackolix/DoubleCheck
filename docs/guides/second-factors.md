@@ -29,6 +29,8 @@ RegisterUI programs an OATH credential onto the YubiKey during enrollment. At
 sign-in the credential provider reads the code from the key over PC/SC, so the
 user does not type anything.
 
+![Setting up a YubiKey: its name, and whether it waits for a touch at sign-in](../images/enroll-yubikey-light.png)
+
 If the key is not connected at sign-in, Windows shows *Connect your YubiKey to
 sign in* and continues as soon as it is there. *Cancel* leads to a code field:
 connect the key and press Enter, or type a code of another second factor of
@@ -49,7 +51,10 @@ factor is not accepted offline. Counter-based keys need the server.
 **Touch policy:**
 
 - `NEVER`: the code is read without touching the key (fastest).
-- `ALWAYS`: the user touches the key at every sign-in (proves presence).
+- `ALWAYS`: the user touches the key at every sign-in (proves presence). The
+  first touch is already part of the setup:
+
+![Setting up a YubiKey: DoubleCheck asks the user to touch the blinking key](../images/enroll-yubikey-touch-light.png)
 
 Counter-based (HOTP) credentials tolerate up to 10 unused codes (20 while
 enrolling) before they need to be enrolled again.

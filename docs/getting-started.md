@@ -73,12 +73,27 @@ Groups of users can get rules of their own later; see
 
 ## 5. Enroll and sign in
 
-Sign in on that machine with a normal Windows account. After the password,
-DoubleCheck opens the enrollment screen: scan the QR code with an
-authenticator app (or set up a YubiKey) and enter the first code. The user now
-appears under **Users** as *Enrolled*.
+Sign in on that machine with a normal Windows account. The sign-in screen looks
+as before:
 
-From now on the sign-in asks for a 6-digit code after the password.
+![Windows sign-in screen of Alex Miller with the password field](images/signin-password.png)
+
+After the password, DoubleCheck opens the enrollment screen:
+
+![Enrollment screen that offers an authenticator app or a YubiKey](images/enroll-choose-light.png)
+
+Scan the QR code with an authenticator app (or set up a
+[YubiKey](guides/second-factors.md#yubikey-oath-time-based-or-counter)) and
+enter the first code:
+
+![Setting up an authenticator app: a QR code to scan and six boxes for the code](images/enroll-authenticator-light.png)
+
+![Confirmation that the second factor is set up, with a button to continue to the desktop](images/enroll-done-light.png)
+
+The user now appears under **Users** as *Enrolled*. From now on the sign-in asks
+for a 6-digit code after the password:
+
+![Windows sign-in screen of Alex Miller with a field for the verification code](images/signin-code.png)
 
 ## Next steps
 

@@ -32,7 +32,11 @@ at the console, over Remote Desktop, and on laptops that are offline.
 |---|---|
 | <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-users-dark.png">  <img src="docs/images/console-users-light.png" alt="List of users with their status: enrolled, locked or not enrolled"></picture> | <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-user-dark.png">  <img src="docs/images/console-user-light.png" alt="Page of one user with an authenticator app and a laptop that is allowed to sign in offline"></picture> |
 
-<sub>Screenshots show the web console with made-up data.</sub>
+| The code after the Windows password | Enrollment before the desktop starts |
+|---|---|
+| <img src="docs/images/signin-code.png" alt="Windows sign-in screen of Alex Miller with a field for the verification code"> | <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/enroll-choose-dark.png">  <img src="docs/images/enroll-choose-light.png" alt="Enrollment screen that offers an authenticator app or a YubiKey"></picture> |
+
+<sub>Screenshots show made-up names and data.</sub>
 
 ## Ways to run the server
 

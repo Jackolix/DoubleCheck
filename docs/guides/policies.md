@@ -42,7 +42,10 @@ user.
 
 With **Always ask**, the unlock exception does not apply inside a Remote
 Desktop session: unlocking there asks for the second factor every time.
-Connecting over Remote Desktop is a sign-in and always asks.
+Connecting over Remote Desktop is a sign-in and always asks. The password comes
+from the Remote Desktop client, so only the code is missing:
+
+![Sign-in screen in a Remote Desktop session: the user name is filled in, the verification code is asked for](../images/signin-rdp.png)
 
 ## Policies for directory groups
 
