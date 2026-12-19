@@ -30,6 +30,10 @@ msiexec /i DoubleCheck.msi /qn SERVER_ENDPOINT="https://2fa.example.com/api/v1" 
 | `LOGGING_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `SEND_LOGS_TO_SERVER` | `0` | Upload client logs to the server log |
 
+The defaults apply to a new installation. On a machine that already has
+DoubleCheck, a property you leave out keeps its current value, see
+[Upgrade](#upgrade).
+
 Everything else (who needs a second factor, how often, lockouts, offline
 sign-in) comes from the server's **Policies** and **Settings** and applies
 without reinstalling.
@@ -97,7 +101,8 @@ their codes, so the server never accepts a machine without one.
 1. Copy `DoubleCheck.msi` to a share readable by domain computers.
 2. Create a transform with the properties, because GPO software installation
    cannot pass properties on the command line (use Orca or
-   `wix msi transform`), or deploy with a startup script instead:
+   `wix msi transform`; add a row to the `Property` table for each property you
+   set, the MSI has none for them), or deploy with a startup script instead:
 
    ```bat
    msiexec /i \\fileserver\software\DoubleCheck.msi /qn SERVER_ENDPOINT="https://2fa.example.com/api/v1" ENROLLMENT_TOKEN="dce_..."
@@ -144,6 +149,41 @@ Then lock the machine: *Sign-in options* must not offer the key icon
 Remote Desktop sign-in, changing an expired password, and your break-glass
 path.
 
+## Upgrade
+
+Install the new MSI over the old one, without any properties:
+
+```powershell
+msiexec /i DoubleCheck.msi /qn
+```
+
+The machine keeps its registration and needs no new enrollment token. It also
+keeps its settings. For each property in the [table above](#install), the
+installer uses the first of:
+
+1. the property you pass,
+2. the value in `HKLM\SOFTWARE\DoubleCheck\2FA`, also when it was changed
+   there after the installation,
+3. the default.
+
+So pass only what you want to change, for example a new server address:
+
+```powershell
+msiexec /i DoubleCheck.msi /qn SERVER_ENDPOINT="https://new-2fa.example.com/api/v1"
+```
+
+An installation program in Intune, SCCM or a startup script that passes
+properties can stay as it is; it sets them again at every upgrade.
+
+Check the server address afterwards (see
+[Verify an installation](#verify-an-installation)). 2.4.0 and older do not
+keep the settings: an upgrade **to** one of those versions sets every property
+you leave out to its default. A machine that lost its server address this way
+cannot reach the server, and only users with offline sign-in can still sign in.
+Install again with `SERVER_ENDPOINT` to repair it.
+
+Uninstalling deletes the settings, so do not uninstall the old version first.
+
 ## Uninstall
 
 ```powershell
@@ -154,6 +194,12 @@ Uninstalling removes the credential provider and the filter, which brings
 back all Windows sign-in options, and restores the standard Winlogon
 `Userinit` value (`C:\Windows\system32\userinit.exe,`). Remove the machine in
 the console afterwards to revoke its credential.
+
+On a machine that was upgraded from 2.4.0 or older, Windows may keep a count
+for the removed DLL: the value `C:\Windows\System32\CredentialProvider.dll`
+under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs`. It has no
+effect. Should the DLL itself still be in `C:\Windows\System32` after a restart,
+you can delete it: without its registration, Windows does not load it.
 
 ## Recovery
 

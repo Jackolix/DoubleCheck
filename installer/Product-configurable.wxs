@@ -10,6 +10,8 @@
   HIDE_OTHER_PROVIDERS   1 (default): at sign-in and unlock only DoubleCheck and FIDO2 keys are offered;
                          0 leaves the Windows password tile under "Sign-in options" (bypasses DoubleCheck)
   SAFE_MODE_BREAK_GLASS  1 (default): all sign-in options in Safe Mode; 0 protects Safe Mode too
+
+  Upgrading keeps the settings of the machine; only the properties that are passed change.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="DoubleCheck"
@@ -36,15 +38,96 @@
 
     <MediaTemplate EmbedCab="yes" />
 
-    <!-- MSI properties, set on the command line -->
-    <Property Id="SERVER_ENDPOINT" Value="http://localhost:8080/api/v1" Secure="yes" />
+    <!--
+      MSI properties, set on the command line or in a transform. They have no
+      default value here, because a default would look the same as a value the
+      caller passed. See "Settings" below.
+    -->
     <Property Id="ENROLLMENT_TOKEN" Secure="yes" Hidden="yes" />
-    <Property Id="TWOFA_ENABLED" Value="1" Secure="yes" />
-    <Property Id="REQUIRE_FOR_RDP" Value="1" Secure="yes" />
-    <Property Id="HIDE_OTHER_PROVIDERS" Value="1" Secure="yes" />
-    <Property Id="SAFE_MODE_BREAK_GLASS" Value="1" Secure="yes" />
-    <Property Id="LOGGING_LEVEL" Value="info" Secure="yes" />
-    <Property Id="SEND_LOGS_TO_SERVER" Value="0" Secure="yes" />
+    <Property Id="SERVER_ENDPOINT" Secure="yes" />
+    <Property Id="TWOFA_ENABLED" Secure="yes" />
+    <Property Id="REQUIRE_FOR_RDP" Secure="yes" />
+    <Property Id="HIDE_OTHER_PROVIDERS" Secure="yes" />
+    <Property Id="SAFE_MODE_BREAK_GLASS" Secure="yes" />
+    <Property Id="LOGGING_LEVEL" Secure="yes" />
+    <Property Id="SEND_LOGS_TO_SERVER" Secure="yes" />
+
+    <!--
+      Settings: what is written to the registry is, in this order, the property
+      the caller passed, the value already on the machine (upgrade, repair), or
+      the default.
+
+      The search results need properties of their own: AppSearch would overwrite
+      a value passed on the command line. They are public and secure because
+      AppSearch runs only once, in the UI sequence if there is one, and the
+      execute sequence would not see private ones.
+
+      The Setting... properties hold the value as the Registry table wants it:
+      "#1" is a DWORD, anything else a string. A registry search returns a DWORD
+      in the same form, so a value found is written back unchanged.
+    -->
+    <Property Id="EXISTING_SERVER_ENDPOINT" Secure="yes">
+      <RegistrySearch Id="ExistingServerEndpoint" Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA" Name="ServerEndpoint" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="SettingServerEndpoint" Value="http://localhost:8080/api/v1" />
+    <SetProperty Action="KeepServerEndpoint" Id="SettingServerEndpoint" Value="[EXISTING_SERVER_ENDPOINT]" After="AppSearch" Sequence="execute"
+                 Condition="SERVER_ENDPOINT = &quot;&quot; AND EXISTING_SERVER_ENDPOINT &lt;&gt; &quot;&quot;" />
+    <SetProperty Action="SetServerEndpoint" Id="SettingServerEndpoint" Value="[SERVER_ENDPOINT]" After="AppSearch" Sequence="execute"
+                 Condition="SERVER_ENDPOINT &lt;&gt; &quot;&quot;" />
+
+    <Property Id="EXISTING_TWOFA_ENABLED" Secure="yes">
+      <RegistrySearch Id="ExistingTwoFAEnabled" Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA" Name="TwoFAEnabled" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="SettingTwoFAEnabled" Value="#1" />
+    <SetProperty Action="KeepTwoFAEnabled" Id="SettingTwoFAEnabled" Value="[EXISTING_TWOFA_ENABLED]" After="AppSearch" Sequence="execute"
+                 Condition="TWOFA_ENABLED = &quot;&quot; AND EXISTING_TWOFA_ENABLED &lt;&gt; &quot;&quot;" />
+    <SetProperty Action="SetTwoFAEnabled" Id="SettingTwoFAEnabled" Value="#[TWOFA_ENABLED]" After="AppSearch" Sequence="execute"
+                 Condition="TWOFA_ENABLED &lt;&gt; &quot;&quot;" />
+
+    <Property Id="EXISTING_REQUIRE_FOR_RDP" Secure="yes">
+      <RegistrySearch Id="ExistingTwoFARequireForRdp" Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA" Name="TwoFARequireForRdp" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="SettingTwoFARequireForRdp" Value="#1" />
+    <SetProperty Action="KeepTwoFARequireForRdp" Id="SettingTwoFARequireForRdp" Value="[EXISTING_REQUIRE_FOR_RDP]" After="AppSearch" Sequence="execute"
+                 Condition="REQUIRE_FOR_RDP = &quot;&quot; AND EXISTING_REQUIRE_FOR_RDP &lt;&gt; &quot;&quot;" />
+    <SetProperty Action="SetTwoFARequireForRdp" Id="SettingTwoFARequireForRdp" Value="#[REQUIRE_FOR_RDP]" After="AppSearch" Sequence="execute"
+                 Condition="REQUIRE_FOR_RDP &lt;&gt; &quot;&quot;" />
+
+    <Property Id="EXISTING_HIDE_OTHER_PROVIDERS" Secure="yes">
+      <RegistrySearch Id="ExistingHideOtherProviders" Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA" Name="HideOtherProviders" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="SettingHideOtherProviders" Value="#1" />
+    <SetProperty Action="KeepHideOtherProviders" Id="SettingHideOtherProviders" Value="[EXISTING_HIDE_OTHER_PROVIDERS]" After="AppSearch" Sequence="execute"
+                 Condition="HIDE_OTHER_PROVIDERS = &quot;&quot; AND EXISTING_HIDE_OTHER_PROVIDERS &lt;&gt; &quot;&quot;" />
+    <SetProperty Action="SetHideOtherProviders" Id="SettingHideOtherProviders" Value="#[HIDE_OTHER_PROVIDERS]" After="AppSearch" Sequence="execute"
+                 Condition="HIDE_OTHER_PROVIDERS &lt;&gt; &quot;&quot;" />
+
+    <Property Id="EXISTING_SAFE_MODE_BREAK_GLASS" Secure="yes">
+      <RegistrySearch Id="ExistingSafeModeBreakGlass" Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA" Name="SafeModeBreakGlass" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="SettingSafeModeBreakGlass" Value="#1" />
+    <SetProperty Action="KeepSafeModeBreakGlass" Id="SettingSafeModeBreakGlass" Value="[EXISTING_SAFE_MODE_BREAK_GLASS]" After="AppSearch" Sequence="execute"
+                 Condition="SAFE_MODE_BREAK_GLASS = &quot;&quot; AND EXISTING_SAFE_MODE_BREAK_GLASS &lt;&gt; &quot;&quot;" />
+    <SetProperty Action="SetSafeModeBreakGlass" Id="SettingSafeModeBreakGlass" Value="#[SAFE_MODE_BREAK_GLASS]" After="AppSearch" Sequence="execute"
+                 Condition="SAFE_MODE_BREAK_GLASS &lt;&gt; &quot;&quot;" />
+
+    <Property Id="EXISTING_LOGGING_LEVEL" Secure="yes">
+      <RegistrySearch Id="ExistingLoggingLevel" Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA" Name="LoggingLevel" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="SettingLoggingLevel" Value="info" />
+    <SetProperty Action="KeepLoggingLevel" Id="SettingLoggingLevel" Value="[EXISTING_LOGGING_LEVEL]" After="AppSearch" Sequence="execute"
+                 Condition="LOGGING_LEVEL = &quot;&quot; AND EXISTING_LOGGING_LEVEL &lt;&gt; &quot;&quot;" />
+    <SetProperty Action="SetLoggingLevel" Id="SettingLoggingLevel" Value="[LOGGING_LEVEL]" After="AppSearch" Sequence="execute"
+                 Condition="LOGGING_LEVEL &lt;&gt; &quot;&quot;" />
+
+    <Property Id="EXISTING_SEND_LOGS_TO_SERVER" Secure="yes">
+      <RegistrySearch Id="ExistingLoggingSendToServer" Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA" Name="LoggingSendToServer" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="SettingLoggingSendToServer" Value="#0" />
+    <SetProperty Action="KeepLoggingSendToServer" Id="SettingLoggingSendToServer" Value="[EXISTING_SEND_LOGS_TO_SERVER]" After="AppSearch" Sequence="execute"
+                 Condition="SEND_LOGS_TO_SERVER = &quot;&quot; AND EXISTING_SEND_LOGS_TO_SERVER &lt;&gt; &quot;&quot;" />
+    <SetProperty Action="SetLoggingSendToServer" Id="SettingLoggingSendToServer" Value="#[SEND_LOGS_TO_SERVER]" After="AppSearch" Sequence="execute"
+                 Condition="SEND_LOGS_TO_SERVER &lt;&gt; &quot;&quot;" />
 
     <Feature Id="ProductFeature" Title="DoubleCheck" Level="1">
       <ComponentGroupRef Id="ProductComponents" />
@@ -115,6 +198,14 @@
         <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}" ForceDeleteOnUninstall="yes">
           <RegistryValue Type="string" Value="DoubleCheck" KeyPath="yes" />
         </RegistryKey>
+        <!--
+          After an upgrade from 2.4.0 or older, Windows Installer keeps a SharedDLLs
+          count for the DLL (those versions had another component GUID) and would
+          leave it in System32 when uninstalling. This deletes it whatever the
+          count. It has to be in another component than the DLL: one that is kept
+          because of its count does not remove anything.
+        -->
+        <RemoveFile Id="RemoveCredentialProviderDll" Directory="System64Folder" Name="CredentialProvider.dll" On="uninstall" />
         <!-- Left by disable-doublecheck.cmd: installing turns the provider on again. -->
         <RemoveRegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}" Name="Disabled" />
         <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\CLSID\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}">
@@ -145,17 +236,18 @@
         </RegistryKey>
       </Component>
 
-      <!-- Client configuration. Policy (enforcement, lockout, offline sign-in) comes from the server. -->
+      <!-- Client configuration. Policy (enforcement, lockout, offline sign-in) comes from the server.
+           Type is "string" for the switches too: their value is "#1" or "#0", which makes them a DWORD. -->
       <Component Id="ClientConfiguration" Guid="508B3FD4-0308-41F4-A3EA-E856C80E5D0D">
         <RegistryKey Root="HKLM" Key="SOFTWARE\DoubleCheck\2FA">
-          <RegistryValue Name="ServerEndpoint" Type="string" Value="[SERVER_ENDPOINT]" />
-          <RegistryValue Name="TwoFAEnabled" Type="integer" Value="[TWOFA_ENABLED]" />
-          <RegistryValue Name="TwoFARequireForRdp" Type="integer" Value="[REQUIRE_FOR_RDP]" />
-          <RegistryValue Name="HideOtherProviders" Type="integer" Value="[HIDE_OTHER_PROVIDERS]" />
-          <RegistryValue Name="SafeModeBreakGlass" Type="integer" Value="[SAFE_MODE_BREAK_GLASS]" />
-          <RegistryValue Name="LoggingLevel" Type="string" Value="[LOGGING_LEVEL]" />
+          <RegistryValue Name="ServerEndpoint" Type="string" Value="[SettingServerEndpoint]" />
+          <RegistryValue Name="TwoFAEnabled" Type="string" Value="[SettingTwoFAEnabled]" />
+          <RegistryValue Name="TwoFARequireForRdp" Type="string" Value="[SettingTwoFARequireForRdp]" />
+          <RegistryValue Name="HideOtherProviders" Type="string" Value="[SettingHideOtherProviders]" />
+          <RegistryValue Name="SafeModeBreakGlass" Type="string" Value="[SettingSafeModeBreakGlass]" />
+          <RegistryValue Name="LoggingLevel" Type="string" Value="[SettingLoggingLevel]" />
           <RegistryValue Name="LoggingLocalFile" Type="string" Value="[CommonAppDataFolder]DoubleCheck\logs\credprov.log" />
-          <RegistryValue Name="LoggingSendToServer" Type="integer" Value="[SEND_LOGS_TO_SERVER]" />
+          <RegistryValue Name="LoggingSendToServer" Type="string" Value="[SettingLoggingSendToServer]" />
         </RegistryKey>
       </Component>
 
