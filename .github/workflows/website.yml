@@ -1,11 +1,11 @@
 name: Website
 
 # Builds the homepage (site/) and the wiki (docs/) and publishes them on GitHub
-# Pages. Pull requests only build, which finds broken links in docs/.
+# Pages. Pull requests and develop only build, which finds broken links in docs/.
 # Needs Settings -> Pages -> Source: GitHub Actions.
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
     paths:
       - site/**
       - docs/**

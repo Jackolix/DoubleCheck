@@ -1,6 +1,6 @@
 name: Release
 
-# Pushes to main publish ghcr.io/<owner>/doublecheck:main.
+# Pushes to main and develop publish ghcr.io/<owner>/doublecheck:main and :develop.
 #
 # A release takes two steps, because the server contains the Windows client and
 # machines only install a client that is signed:
@@ -13,7 +13,7 @@ name: Release
 # v* can use. Only the job "sign" gets it; keep third-party actions out of there.
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
     tags: ["v*"]
   release:
     types: [published]

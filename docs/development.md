@@ -109,16 +109,37 @@ git submodule update --init
 python3 scripts/third-party-notices.py
 ```
 
+## Branches
+
+- **`develop`:** all work goes here first, including Dependabot's pull requests.
+  CI tests every push and publishes the image
+  `ghcr.io/jackolix/doublecheck:develop`. The client MSI is an artifact of the
+  CI run. Use both only on test servers and test machines.
+- **`main`:** what was tested on `develop`. Releases are tagged here.
+
+Move `develop` to `main` when its CI passed and the changes were tried out. A
+change to the client, the installer or the updater also needs a test on a real
+Windows machine: install, sign in, upgrade from the latest release. `main` gets
+exactly the commits that were tested:
+
+```bash
+git fetch origin
+git push origin origin/develop:main
+```
+
+If that is refused because `main` has commits of its own, merge `main` into
+`develop` and test again.
+
 ## Releases
 
 The server contains the Windows client, and machines only install a client that
 is signed with a key in `RegisterUI/Updater/update-keys.pem`:
 
-1. Push the tag `vX.Y.Z`. GitHub builds the MSI, signs it and makes a draft
+1. Push the tag `vX.Y.Z` on `main`. GitHub builds the MSI, signs it and makes a draft
    release.
 2. Write the release notes into the draft and publish it. GitHub then builds the
    container image and the server programs with the signed MSI in them. Images
-   built from `main` contain no client.
+   built from a branch contain no client.
 
 Create a key once with `scripts/new-update-key.sh FILE` and commit the changed
 `update-keys.pem`. On GitHub, the key is the secret `UPDATE_KEY` of the
