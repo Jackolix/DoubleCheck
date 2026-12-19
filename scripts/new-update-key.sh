@@ -21,6 +21,8 @@ case "$(cd "$(dirname "$key")" && pwd)/" in
 esac
 
 umask 077
+trap '[ $? -eq 0 ] || { rm -f "$key"; echo "No key was created. Try again." >&2; }' EXIT
+echo "Choose a passphrase of at least 12 characters. It is asked for three times; nothing shows while you type."
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -aes256 -out "$key"
 echo "The passphrase once more, to read the public key:"
 public=$(openssl pkey -in "$key" -pubout)
