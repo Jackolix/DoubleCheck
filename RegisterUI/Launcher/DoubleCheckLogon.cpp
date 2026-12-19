@@ -248,6 +248,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     case Next::Unknown:
         if (setupRequired)
             return SignOut();
+        Log(L"Starting the desktop without RegisterUI", 0);
         break;
     case Next::Desktop:
         break;

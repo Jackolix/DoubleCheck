@@ -86,9 +86,10 @@ try {
         $line = "$(Get-Content $log -ErrorAction SilentlyContinue)"
         Check "${name} ($line)" ($line -like "*$expected*") $true
     }
-    Check-Launcher 'RegisterUI missing' 'RegisterUI did not start, starting the desktop'
-    foreach ($case in @(@(0, 'RegisterUI ended, starting the desktop'), @(1, 'RegisterUI ended, starting the desktop'),
-                        @(0x4443, 'signs the user out, no desktop'))) {
+    Check-Launcher 'RegisterUI missing' 'RegisterUI did not start*Starting the desktop without RegisterUI'
+    foreach ($case in @(@(0, 'ended unexpectedly*Starting the desktop without RegisterUI'),
+                        @(1, 'ended unexpectedly*Starting the desktop without RegisterUI'),
+                        @(0x4442, 'RegisterUI ended, starting the desktop'), @(0x4443, 'signs the user out, no desktop'))) {
         Remove-Item "$work\RegisterUI.exe" -ErrorAction SilentlyContinue
         Add-Type -OutputType WindowsApplication -OutputAssembly "$work\RegisterUI.exe" -TypeDefinition (
             "public class Stub$($case[0]) { public static int Main(string[] a) { return a.Length == 1 && a[0] == `"--sign-in`" ? $($case[0]) : 99; } }")
