@@ -1047,6 +1047,8 @@ bool NetworkService::ParseUserStatusResponse(const std::wstring& jsonResponse, U
         // Enrollment and account state
         response.require_setup = jsonResponse.find(L"\"require_setup\":true") != std::wstring::npos;
         response.can_enroll = jsonResponse.find(L"\"can_enroll\":true") != std::wstring::npos;
+        // Servers that do not send it have no limit
+        response.can_skip_setup = jsonResponse.find(L"\"can_skip_setup\":false") == std::wstring::npos;
         response.is_locked = jsonResponse.find(L"\"is_locked\":true") != std::wstring::npos;
         response.message = JsonStringValue(jsonResponse, L"message");
 

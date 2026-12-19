@@ -113,8 +113,10 @@ func toSettings(s app.Settings, members map[string]int) api.Settings {
 	out := api.Settings{Enforcement: def.Enforcement, AllowedMethods: def.AllowedMethods, OfflineLogin: def.OfflineLogin,
 		Unlock: def.Unlock, RemoteDesktop: def.RemoteDesktop, Policies: []api.Policy{},
 		LocalAccounts: api.LocalAccountPolicy(s.LocalAccounts), LapsAccounts: api.LapsAccountPolicy(s.LAPSAccounts),
-		SelfEnrollment: s.SelfEnrollment, SelfServiceMethods: s.SelfServiceMethods, AutoCreateUsers: s.AutoCreateUsers, LockoutThreshold: s.LockoutThreshold,
-		LockoutMinutes: s.LockoutMinutes, ClientHeartbeatMinutes: s.ClientHeartbeatMinutes}
+		SelfEnrollment: s.SelfEnrollment, SelfServiceMethods: s.SelfServiceMethods, AutoCreateUsers: s.AutoCreateUsers,
+		EnrollmentLimit:  api.EnrollmentLimit{Enabled: s.EnrollmentLimit.Enabled, Days: s.EnrollmentLimit.Days},
+		LockoutThreshold: s.LockoutThreshold,
+		LockoutMinutes:   s.LockoutMinutes, ClientHeartbeatMinutes: s.ClientHeartbeatMinutes}
 	for _, p := range s.Policies {
 		out.Policies = append(out.Policies, toPolicy(p, members))
 	}
@@ -155,8 +157,10 @@ func fromSettings(in api.Settings) app.Settings {
 		Unlock: in.Unlock, RemoteDesktop: in.RemoteDesktop})
 	s := app.Settings{Enforcement: def.Enforcement, AllowedMethods: def.AllowedMethods, Offline: def.Offline, Unlock: def.Unlock,
 		RemoteDesktop: def.RemoteDesktop, LocalAccounts: string(in.LocalAccounts), LAPSAccounts: string(in.LapsAccounts),
-		SelfEnrollment: in.SelfEnrollment, SelfServiceMethods: in.SelfServiceMethods, AutoCreateUsers: in.AutoCreateUsers, LockoutThreshold: in.LockoutThreshold,
-		LockoutMinutes: in.LockoutMinutes, ClientHeartbeatMinutes: in.ClientHeartbeatMinutes}
+		SelfEnrollment: in.SelfEnrollment, SelfServiceMethods: in.SelfServiceMethods, AutoCreateUsers: in.AutoCreateUsers,
+		EnrollmentLimit:  app.EnrollmentLimit{Enabled: in.EnrollmentLimit.Enabled, Days: in.EnrollmentLimit.Days},
+		LockoutThreshold: in.LockoutThreshold,
+		LockoutMinutes:   in.LockoutMinutes, ClientHeartbeatMinutes: in.ClientHeartbeatMinutes}
 	for _, p := range in.Policies {
 		s.Policies = append(s.Policies, fromPolicy(p))
 	}

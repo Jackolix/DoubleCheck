@@ -58,6 +58,7 @@ type Settings struct {
 	SelfEnrollment         bool            `json:"self_enrollment"`
 	SelfServiceMethods     bool            `json:"self_service_methods"` // users add more second factors after a code of one they have
 	AutoCreateUsers        bool            `json:"auto_create_users"`
+	EnrollmentLimit        EnrollmentLimit `json:"enrollment_limit"`
 	AllowedMethods         []string        `json:"allowed_methods"`
 	LockoutThreshold       int             `json:"lockout_threshold"`
 	LockoutMinutes         int             `json:"lockout_minutes"`
@@ -66,6 +67,13 @@ type Settings struct {
 	RemoteDesktop          string          `json:"remote_desktop"`
 	Policies               []Policy        `json:"policies"`
 	ClientHeartbeatMinutes int             `json:"client_heartbeat_minutes"`
+}
+
+// EnrollmentLimit is how long users may put off setting up the second factor
+// they need. Not enabled: without a limit.
+type EnrollmentLimit struct {
+	Enabled bool `json:"enabled"`
+	Days    int  `json:"days"` // from the first time the user is asked; 0: right away
 }
 
 type OfflineSettings struct {
@@ -115,6 +123,7 @@ func DefaultSettings() Settings {
 		SelfEnrollment:         true,
 		SelfServiceMethods:     false,
 		AutoCreateUsers:        true,
+		EnrollmentLimit:        EnrollmentLimit{Enabled: false, Days: 14},
 		AllowedMethods:         slices.Clone(AllMethodTypes),
 		LockoutThreshold:       5,
 		LockoutMinutes:         15,
@@ -242,6 +251,9 @@ func (s *Settings) Validate(mode config.Mode) error {
 	if s.LockoutMinutes < 1 || s.LockoutMinutes > 10080 {
 		return Invalid("lockout duration must be between 1 minute and 7 days")
 	}
+	if s.EnrollmentLimit.Days < 0 || s.EnrollmentLimit.Days > 365 {
+		return Invalid("the days users may put off the setup must be between 0 and 365")
+	}
 	if s.ClientHeartbeatMinutes < 1 || s.ClientHeartbeatMinutes > 1440 {
 		return Invalid("heartbeat interval must be between 1 and 1440 minutes")
 	}
@@ -322,6 +334,12 @@ func (a *App) UpdateSettings(ctx context.Context, actor Actor, s Settings) (Sett
 	t.Settings, t.UpdatedAt = string(raw), a.now()
 	if err := a.Store.SetTenantSettings(ctx, t.ID, t.Settings, t.UpdatedAt); err != nil {
 		return Settings{}, err
+	}
+	// Without a limit nobody's time runs: setting one again starts it anew.
+	if old.EnrollmentLimit.Enabled && !s.EnrollmentLimit.Enabled {
+		if err := a.Store.DeleteEnrollmentPrompts(ctx, t.ID); err != nil {
+			return Settings{}, err
+		}
 	}
 	a.audit(ctx, actor, Event{Type: "settings.updated", Outcome: OutcomeInfo, Message: "Settings changed",
 		Details: map[string]any{"before": old, "after": s}})

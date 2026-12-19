@@ -102,10 +102,38 @@ The 2.0 Windows client sends no SID. It is matched by name and refused with
 | State | Meaning |
 |---|---|
 | Enrolled | Has at least one active second factor |
-| Not enrolled | Will be asked to enroll at the next sign-in (if self-enrollment is on) |
+| Not enrolled | Will be asked to enroll at the next sign-in (if self-enrollment is on). For how long that can be put off is [a setting](#how-long-users-can-put-the-setup-off) |
 | Locked | Too many wrong codes; unlocks after the lockout time or by an admin |
 | Exempt | Signs in with the password only (break-glass and service accounts) |
 | Disabled | Cannot pass the second factor; machines delete their offline secret for this user at the user's next online sign-in there |
+
+### How long users can put the setup off
+
+Users who need a second factor and have none are asked to set one up at every
+sign-in. By default they can choose *Set up later* as often as they like, and
+keep working with the password alone.
+
+**Settings → Enrollment → Limit how long users can put it off** sets a number of
+days. The setup screen then says how many are left. After that, *Set up later*
+is gone: the user sets up a second factor or signs out.
+
+- The time starts at the first sign-in that asks the user while the limit is on,
+  also for users who put it off before. It is the same time on all machines,
+  and the server keeps it.
+- With **0 days**, users set it up at their next sign-in.
+- Changing the number counts from the same start. Turning the limit off forgets
+  the time of all users; turning it on again gives everyone the full number.
+- A user whose last second factor you remove after the time is over sets up a new
+  one at the next sign-in. There are no new days.
+- It needs client 2.6.0 or later. Older clients keep offering *Set up later*.
+- Before you turn it on, make sure that users *can* enroll there: the setup
+  screen offers authenticator apps and YubiKeys (OATH). If a policy allows only
+  Yubico OTP, users whose time is over cannot sign in until you add one for them.
+
+If it keeps someone out, for example because the setup does not work on their PC,
+they can set it up on another one. Or add a second factor on their page, or make
+them *exempt* for a while. See also the
+[known limits](../architecture/security.md#known-limits).
 
 ### Lockouts
 

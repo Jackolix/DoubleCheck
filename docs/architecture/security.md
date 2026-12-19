@@ -196,10 +196,23 @@ handed to DoubleCheck, which asks only for the second factor.
   password of a not-yet-enrolled account can enroll first. Roll out with
   *Enrolled users only*, enroll accounts quickly, or turn self-enrollment off
   and enroll in the console.
-- **Enrollment can be put off.** If RegisterUI is ended, crashes or cannot reach
-  the server, the desktop starts without the enrollment, so that a fault in it
-  locks nobody out. The next sign-in asks again. An enrolled user's second
-  factor is not affected: the sign-in screen has checked it by then.
+- **Enrollment can be put off, without a limit by default.** A user without a
+  second factor can choose *Set up later* at every sign-in, and so can anyone
+  who knows that user's password. Set a
+  [limit](../guides/administration.md#how-long-users-can-put-the-setup-off).
+  Until it is reached, the desktop also starts when RegisterUI is ended,
+  crashes or cannot reach the server, so that a fault in it locks nobody out.
+  An enrolled user's second factor is not affected: the sign-in screen has
+  checked it by then.
+- **The limit is enforced in the user's own session.** Windows has signed the
+  user in when the setup appears. After the limit, the desktop does not start
+  without a second factor, also when RegisterUI is ended or the network is
+  unplugged. But someone with the password can open Task Manager from
+  *Ctrl*+*Alt*+*Del* and start programs from there. Where that matters, turn
+  self-enrollment off and enroll in the console: then the sign-in screen itself
+  refuses users without a second factor. The limit needs client 2.6.0 or later;
+  older clients keep offering *Set up later*. It applies at sign-ins, not when
+  a session is unlocked, and not to sign-in options that bypass DoubleCheck.
 - **Offline secrets on machines without a TPM** can be read by local
   administrators of that machine. Require a TPM for offline sign-in.
 - **Rate limits are per replica.** With N replicas an attacker gets N times the

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "SecondFactorSession.h"
+#include "SetupRequired.h"
 
 #pragma comment(lib, "wtsapi32.lib")
 #pragma comment(lib, "advapi32.lib")
@@ -233,6 +234,22 @@ void RecordSecondFactor(const std::wstring& sid)
     if (!key) return;
     const ULONGLONG now = Now();
     RegSetValueExW(key, L"LastSecondFactor", 0, REG_QWORD, reinterpret_cast<const BYTE*>(&now), sizeof(now));
+    RegCloseKey(key);
+}
+
+void RememberSetupRequired(const std::wstring& sid, bool required)
+{
+    HKEY key = OpenKey(sid, true);
+    if (!key) return;
+    if (required)
+    {
+        const ULONGLONG now = Now();
+        RegSetValueExW(key, SetupRequired::kValue, 0, REG_QWORD, reinterpret_cast<const BYTE*>(&now), sizeof(now));
+    }
+    else
+    {
+        RegDeleteValueW(key, SetupRequired::kValue);
+    }
     RegCloseKey(key);
 }
 

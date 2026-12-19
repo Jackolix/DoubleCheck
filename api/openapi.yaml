@@ -1853,12 +1853,22 @@ components:
         `enrolled_only`: only users with an active method are asked.
         `disabled`: nobody is asked (maintenance / rollout).
 
+    EnrollmentLimit:
+      type: object
+      description: |
+        How long users who need a second factor may put off enrolling. The time runs from the
+        first sign-in that asks them while the limit is enabled; turning it off forgets it.
+      required: [enabled, days]
+      properties:
+        enabled: { type: boolean, description: "false: users may put it off without a limit" }
+        days: { type: integer, minimum: 0, maximum: 365, description: "0: they must enroll right away" }
+
     Settings:
       type: object
       description: |
         `enforcement`, `allowed_methods`, `offline_login`, `unlock` and `remote_desktop` are the
         default policy: they apply to every user that no entry of `policies` matches.
-      required: [enforcement, local_accounts, laps_accounts, self_enrollment, self_service_methods, auto_create_users, allowed_methods, lockout_threshold, lockout_minutes, offline_login, unlock, remote_desktop, policies, client_heartbeat_minutes]
+      required: [enforcement, local_accounts, laps_accounts, self_enrollment, self_service_methods, auto_create_users, enrollment_limit, allowed_methods, lockout_threshold, lockout_minutes, offline_login, unlock, remote_desktop, policies, client_heartbeat_minutes]
       properties:
         enforcement: { $ref: "#/components/schemas/Enforcement" }
         local_accounts: { $ref: "#/components/schemas/LocalAccountPolicy" }
@@ -1881,6 +1891,7 @@ components:
         auto_create_users:
           type: boolean
           description: Unknown Windows accounts are created on first login (otherwise only synced/manual users)
+        enrollment_limit: { $ref: "#/components/schemas/EnrollmentLimit" }
         allowed_methods:
           type: array
           items: { $ref: "#/components/schemas/MethodType" }
@@ -2217,7 +2228,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/ClientResult"
         - type: object
-          required: [user_exists, twofa_enabled, has_registered_method, require_setup, can_enroll, can_add_methods, is_locked, enforcement_mode, available_methods, show_otp_field, seamless_auth, primary_method_type, touch_policy, offline_enabled, local_secret_allowed, allowed_method_types, technician_required, unlock_mode, unlock_minutes, remote_desktop_mode]
+          required: [user_exists, twofa_enabled, has_registered_method, require_setup, can_enroll, can_skip_setup, can_add_methods, is_locked, enforcement_mode, available_methods, show_otp_field, seamless_auth, primary_method_type, touch_policy, offline_enabled, local_secret_allowed, allowed_method_types, technician_required, unlock_mode, unlock_minutes, remote_desktop_mode]
           properties:
             user_exists: { type: boolean }
             user_id: { type: string }
@@ -2225,6 +2236,14 @@ components:
             has_registered_method: { type: boolean }
             require_setup: { type: boolean, description: Must enroll a method before the login can complete }
             can_enroll: { type: boolean, description: Enrollment at this workstation is allowed right now }
+            can_skip_setup:
+              type: boolean
+              description: |
+                With `require_setup` and `can_enroll`: the user may put the enrollment off this
+                time. When false, the client gives no desktop before the user has enrolled.
+            setup_days_left:
+              type: integer
+              description: For how many more days `can_skip_setup` stays true; missing without a limit
             can_add_methods:
               type: boolean
               description: The user may add another second factor here after a code of one they have (`/client/enroll/confirm`)

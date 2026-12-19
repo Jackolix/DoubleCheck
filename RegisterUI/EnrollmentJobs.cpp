@@ -3,6 +3,7 @@
 #include "Launch.h"
 #include "Preview.h"
 #include "YubiKeyOATH.h"
+#include "../windows-credential-provider/SetupRequired.h"
 
 namespace {
 
@@ -94,6 +95,14 @@ Decision Decide(const StatusResult& result) {
     if (!status.can_enroll) return Decision::SignOut;
     // Unknown accounts are created by the server when they enroll.
     return Decision::Enroll;
+}
+
+bool MustSetUp(const StatusResult& result) {
+    switch (Decide(result)) {
+    case Decision::Enroll:      return !result.status.can_skip_setup;
+    case Decision::Unreachable: return !Preview::Enabled() && SetupRequired::InThisSession();
+    default:                    return false;
+    }
 }
 
 AddDecision DecideAdd(const StatusResult& result) {

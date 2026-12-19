@@ -59,6 +59,10 @@ void RecordSecondFactor(const std::wstring& sid);
 // has CPUS_LOGON too.
 bool CanSkipAtUnlock(const std::wstring& sid, const Policy& policy);
 
+// Tells the programs that run after the sign-in whether the account must set up
+// a second factor before it gets a desktop (SetupRequired.h).
+void RememberSetupRequired(const std::wstring& sid, bool required);
+
 // When the account's session on this machine was signed in to (the newest, if
 // it has several), as a FILETIME value. False if the account has no session.
 bool SessionLogonTime(const std::wstring& sid, ULONGLONG& logon);

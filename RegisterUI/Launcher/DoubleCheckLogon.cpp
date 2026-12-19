@@ -9,16 +9,19 @@
 //
 //   - starts the desktop however RegisterUI ended, unless RegisterUI said that
 //     it is signing the user out (Launch::kExitSignedOut),
+//     or the sign-in screen said that the account must set up a second factor
+//     before it gets a desktop (SetupRequired.h); then it signs the user out,
 //   - ends a RegisterUI that hangs,
 //   - does not start RegisterUI in Safe Mode, the way in when things are broken.
 //
 // Keep it small: no exceptions, no heap, no library besides Windows' own.
 // Nothing here decides about the second factor. The sign-in screen has done
-// that before this program starts.
+// that before this program starts, with the server's answer.
 
 #include <windows.h>
 #include <stdio.h>
 #include "../Launch.h"
+#include "../../windows-credential-provider/SetupRequired.h"
 
 namespace {
 
@@ -158,8 +161,14 @@ bool WaitForEnd(const PROCESS_INFORMATION& process)
     return true;
 }
 
-// True if the desktop may start.
-bool RunRegisterUI()
+enum class Next
+{
+    Desktop,
+    SignedOut, // RegisterUI is signing the user out
+    Unknown    // RegisterUI did not run to its end
+};
+
+Next RunRegisterUI()
 {
     wchar_t path[MAX_PATH + 32];
     const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
@@ -167,7 +176,7 @@ bool RunRegisterUI()
     if (name == nullptr)
     {
         Log(L"RegisterUI not started: own path unknown", GetLastError());
-        return true;
+        return Next::Unknown;
     }
     name[1] = L'\0';
     wcscat_s(path, ARRAYSIZE(path), L"RegisterUI.exe");
@@ -181,14 +190,14 @@ bool RunRegisterUI()
     SetErrorMode(errorMode);
     if (!started)
     {
-        Log(L"RegisterUI did not start, starting the desktop without it", error);
-        return true;
+        Log(L"RegisterUI did not start", error);
+        return Next::Unknown;
     }
 
-    bool desktop = true;
+    Next next = Next::Unknown;
     if (!WaitForEnd(process))
     {
-        Log(L"RegisterUI does not respond, ending it and starting the desktop", 0);
+        Log(L"RegisterUI does not respond, ending it", 0);
         TerminateProcess(process.hProcess, 1);
         WaitForSingleObject(process.hProcess, 5000);
     }
@@ -196,12 +205,30 @@ bool RunRegisterUI()
     {
         DWORD exitCode = 0;
         GetExitCodeProcess(process.hProcess, &exitCode);
-        desktop = exitCode != static_cast<DWORD>(Launch::kExitSignedOut);
-        Log(desktop ? L"RegisterUI ended, starting the desktop" : L"RegisterUI signs the user out, no desktop", exitCode);
+        if (exitCode == static_cast<DWORD>(Launch::kExitSignedOut))
+            next = Next::SignedOut;
+        else if (exitCode == static_cast<DWORD>(Launch::kExitDesktop))
+            next = Next::Desktop;
+        Log(next == Next::SignedOut ? L"RegisterUI signs the user out, no desktop"
+            : next == Next::Desktop ? L"RegisterUI ended, starting the desktop" : L"RegisterUI ended unexpectedly", exitCode);
     }
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
-    return desktop;
+    return next;
+}
+
+// RegisterUI did not get to its end, and the account must not have a desktop
+// before it has a second factor. It can try again, here or on another machine.
+int SignOut()
+{
+    Log(L"A second factor has to be set up first, signing the user out", 0);
+    MessageBoxW(nullptr,
+        L"Your account needs a second factor before you can use this PC, and the setup ended before it was finished.\n\n"
+        L"You will be signed out. Sign in again to set it up, or contact your administrator.",
+        L"DoubleCheck", MB_OK | MB_ICONWARNING | MB_SYSTEMMODAL);
+    if (!ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED))
+        Log(L"Signing out failed", GetLastError());
+    return 0;
 }
 
 } // namespace
@@ -209,8 +236,21 @@ bool RunRegisterUI()
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
     if (IsSafeModeBreakGlass())
+    {
         Log(L"Safe Mode, starting the desktop without RegisterUI", 0);
-    else if (!RunRegisterUI())
+        return StartDesktop();
+    }
+    const bool setupRequired = SetupRequired::InThisSession();
+    switch (RunRegisterUI())
+    {
+    case Next::SignedOut:
         return 0;
+    case Next::Unknown:
+        if (setupRequired)
+            return SignOut();
+        break;
+    case Next::Desktop:
+        break;
+    }
     return StartDesktop();
 }

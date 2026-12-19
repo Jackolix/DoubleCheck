@@ -82,6 +82,7 @@ func (h *Handler) ClientUserStatus(ctx context.Context, req api.ClientUserStatus
 	}
 	out := api.ClientUserStatus{Success: true, UserExists: st.User != nil, TwofaEnabled: st.TwoFA,
 		HasRegisteredMethod: len(st.Methods) > 0, RequireSetup: st.RequireSetup, CanEnroll: st.CanEnroll, CanAddMethods: st.CanAddMethods,
+		CanSkipSetup: st.CanSkipSetup, SetupDaysLeft: st.SetupDaysLeft,
 		IsLocked: st.Locked, LockedUntil: st.LockedUntil, EnforcementMode: api.Enforcement(st.Policy.Enforcement),
 		AvailableMethods: []api.ClientMethodInfo{}, AllowedMethodTypes: []api.MethodType{}, ShowOtpField: true,
 		SeamlessAuth: st.SeamlessAuth, TouchPolicy: api.TouchPolicy(st.TouchPolicy), OfflineEnabled: st.Policy.Offline.Enabled,

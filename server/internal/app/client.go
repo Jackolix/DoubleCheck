@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -261,6 +262,8 @@ type UserStatus struct {
 	TwoFA              bool        // a second factor is required
 	RequireSetup       bool        // must enroll before the login completes
 	CanEnroll          bool        // enrollment at this workstation is allowed now
+	CanSkipSetup       bool        // with RequireSetup: the user may put the enrollment off
+	SetupDaysLeft      *int        // with CanSkipSetup: for how many more days; nil without a limit
 	CanAddMethods      bool        // may add another second factor after a code of one it has (ConfirmForEnrollment)
 	Locked             bool
 	LockedUntil        *time.Time
@@ -292,7 +295,7 @@ func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account) (
 		st.TwoFA = s.Enforcement == EnforceAllUsers
 		st.RequireSetup = st.TwoFA
 		st.CanEnroll = st.TwoFA && s.SelfEnrollment && s.AutoCreateUsers
-		return st, nil
+		return st, a.applyEnrollmentLimit(ctx, ms, s, acc, st)
 	}
 	if err != nil {
 		return nil, err
@@ -340,7 +343,58 @@ func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account) (
 		st.TouchPolicy = st.Primary.TouchPolicy
 	}
 	st.LocalSecretAllowed = a.offlineAllowed(ctx, ms, p, u, st.Primary)
-	return st, nil
+	return st, a.applyEnrollmentLimit(ctx, ms, s, acc, st)
+}
+
+// applyEnrollmentLimit decides whether a user who has to enroll may put it
+// off. The time runs from the first time the user is asked while a limit is
+// set, and is kept here, where nobody at the machine can reset it.
+func (a *App) applyEnrollmentLimit(ctx context.Context, ms *MachineSession, s Settings, acc Account, st *UserStatus) error {
+	if !st.RequireSetup || !st.CanEnroll {
+		return nil
+	}
+	if !s.EnrollmentLimit.Enabled {
+		st.CanSkipSetup = true
+		return nil
+	}
+	now := a.now()
+	first, err := a.Store.FirstEnrollmentPrompt(ctx, ms.Tenant.ID, enrollmentPromptKeys(ms, acc, st.User), now)
+	if err != nil {
+		return err
+	}
+	const day = 24 * time.Hour
+	left := first.Add(time.Duration(s.EnrollmentLimit.Days) * day).Sub(now)
+	if left <= 0 {
+		return nil
+	}
+	days := int((left + day - 1) / day)
+	st.CanSkipSetup, st.SetupDaysLeft = true, &days
+	return nil
+}
+
+// enrollmentPromptKeys names an account in enrollment_prompts. Accounts are
+// asked before DoubleCheck knows them as users, so one account can have
+// several names there: its time must not start again when the user is created,
+// synced or deleted.
+func enrollmentPromptKeys(ms *MachineSession, acc Account, u *store.User) []string {
+	if acc.Type == store.AccountLocal {
+		return []string{"local:" + ms.Machine.ID + ":" + acc.SID}
+	}
+	var keys []string
+	sids := []string{acc.SID}
+	if u != nil {
+		keys = append(keys, "user:"+u.ID)
+		sids = append(sids, u.SID, u.EntraSID)
+	}
+	for _, sid := range sids {
+		if k := "sid:" + sid; sid != "" && !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 { // unknown account, and the client sent no SID
+		keys = append(keys, "name:"+store.NormalizeName(acc.key()))
+	}
+	return keys
 }
 
 // offlineAllowed reports whether this machine may keep (or request) an

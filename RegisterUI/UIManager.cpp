@@ -186,6 +186,8 @@ void UIManager::ShowStatus(const Jobs::StatusResult& status) {
         ShowAddStatus(status);
         return;
     }
+    m_state.mustSetUp = Jobs::MustSetUp(status);
+    m_state.daysLeft = status.reached ? status.status.setup_days_left : 0;
     switch (Jobs::Decide(status)) {
     case Decision::Desktop:
         FileLogger::GetInstance().LogInfo("No enrollment needed", "UIManager");
@@ -490,6 +492,7 @@ void UIManager::Render() {
     case Screen::Choose:
         cardHeight = 250.0f + (m_state.offerAuthenticator ? 108.0f : 0.0f) + (m_state.offerYubiKey ? 108.0f : 0.0f);
         if (!m_state.offerAuthenticator && !m_state.offerYubiKey) cardHeight = 300.0f;
+        if (!m_state.addMode && (m_state.mustSetUp || m_state.daysLeft > 0)) cardHeight += 32.0f;
         break;
     case Screen::Authenticator:
         cardHeight = m_state.authenticator.stage == AuthenticatorState::Stage::Ready ? 500.0f : 300.0f;
@@ -578,6 +581,12 @@ bool UIManager::FooterLeft(const char* label, bool quiet, bool enabled) {
     return UI::Button(label, quiet ? UI::ButtonKind::Quiet : UI::ButtonKind::Secondary, enabled);
 }
 
+void UIManager::FooterSignOut() {
+    if (!FooterLeft("Sign out", true)) return;
+    FileLogger::GetInstance().LogInfo("User signs out instead of setting up a second factor", "UIManager");
+    Finish(Outcome::Leave);
+}
+
 bool UIManager::FooterRight(const char* label, bool enabled) {
     const float width = UI::ButtonWidth(label, UI::ButtonKind::Primary);
     ImGui::SetCursorScreenPos(ImVec2(m_contentMin.x + m_contentSize.x - width, m_contentMin.y + m_contentSize.y - Px(kButtonHeight)));
@@ -602,12 +611,17 @@ void UIManager::RenderConnectScreen() {
     Paragraph(m_state.addMode
         ? "Adding a second factor needs the DoubleCheck server. Check the network connection. "
           "This screen tries again on its own."
+        : m_state.mustSetUp
+        ? "Your account needs a second factor before you can use this PC, and setting it up needs the server. "
+          "Check the network connection. This screen tries again on its own."
         : "This PC couldn’t find out whether your account needs a second factor. "
           "Check the network connection. This screen tries again on its own.", width);
     UI::Space(18);
     if (checking) UI::Busy("Trying again…");
 
-    if (FooterLeft(m_state.addMode ? "Close" : "Continue to desktop", true)) {
+    if (m_state.mustSetUp) {
+        FooterSignOut();
+    } else if (FooterLeft(m_state.addMode ? "Close" : "Continue to desktop", true)) {
         FileLogger::GetInstance().LogInfo("User continued without an answer from the server", "UIManager");
         Finish(Outcome::Desktop);
         return;
@@ -703,6 +717,15 @@ void UIManager::RenderChooseScreen() {
           "for a second proof that it’s you."
         : "Your organization protects this PC with DoubleCheck: after your password, Windows asks "
           "for a second proof that it’s you. Choose what you want to use for that.", Px(580));
+    if (!m_state.addMode && (m_state.mustSetUp || m_state.daysLeft > 0)) {
+        // What happens without it: the button at the bottom says the rest
+        const std::string limit = m_state.mustSetUp
+            ? "You need this before you can use the PC."
+            : m_state.daysLeft == 1 ? "You can put this off for one more day."
+                                    : "You can put this off for " + std::to_string(m_state.daysLeft) + " more days.";
+        UI::Space(8);
+        UI::Text(limit.c_str(), Theme::Semibold(), Theme::TextBody, P().text, Px(580));
+    }
     UI::Space(24);
 
     if (m_state.offerAuthenticator) {
@@ -732,7 +755,9 @@ void UIManager::RenderChooseScreen() {
         }
         return;
     }
-    if (FooterLeft(nothingToChoose ? "Continue to desktop" : "Set up later", true)) {
+    if (m_state.mustSetUp) {
+        FooterSignOut();
+    } else if (FooterLeft(nothingToChoose ? "Continue to desktop" : "Set up later", true)) {
         FileLogger::GetInstance().LogInfo("User put the setup off", "UIManager");
         Finish(Outcome::Desktop);
     }
@@ -1169,8 +1194,12 @@ namespace {
 const char* const kScenes[] = {
     "connect-checking",
     "connect-unreachable",
+    "connect-unreachable-required",
     "choose",
+    "choose-days-left",
+    "choose-required",
     "choose-nothing-allowed",
+    "choose-nothing-allowed-required",
     "authenticator-loading",
     "authenticator",
     "authenticator-setup-key",
@@ -1252,10 +1281,13 @@ void UIManager::ShowScene(int scene) {
             Go(Screen::Done);
         }
     } else if (is("connect")) {
-        m_state.unreachable = name == "connect-unreachable";
+        m_state.unreachable = is("connect-unreachable");
+        m_state.mustSetUp = name == "connect-unreachable-required";
         Go(Screen::Connect);
     } else if (is("choose")) {
-        m_state.offerAuthenticator = m_state.offerYubiKey = name == "choose";
+        m_state.offerAuthenticator = m_state.offerYubiKey = !is("choose-nothing");
+        m_state.mustSetUp = name == "choose-required" || name == "choose-nothing-allowed-required";
+        m_state.daysLeft = name == "choose-days-left" ? 3 : 0;
         Go(Screen::Choose);
     } else if (is("authenticator")) {
         a.stage = name == "authenticator-loading" ? AuthenticatorState::Stage::Loading

@@ -162,6 +162,7 @@ struct UserStatusResponse {
     // Enrollment and account state
     bool require_setup = false;         // must enroll a second factor before the sign-in completes
     bool can_enroll = false;            // enrolling at this workstation is allowed now
+    bool can_skip_setup = true;         // the user may put the enrollment off this time
     bool is_locked = false;             // locked out or disabled
 
     // The server answered (IsServerAnswer). Rules for an unreachable server apply only when false.

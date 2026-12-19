@@ -1794,6 +1794,12 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                     UpdateOfflineYubiKey(status);
                 }
 
+                // RegisterUI gives no desktop before the setup when the time to put
+                // it off is over. Without the server's answer the sign-in needs a
+                // code, and whoever has one (a recovery code too) gets in.
+                SecondFactorSession::RememberSetupRequired(Account().sid,
+                    hasServerInfo && status.require_setup && status.can_enroll && !status.can_skip_setup);
+
                 // The server cannot be reached
                 if (!hasServerInfo && !status.reached_server) {
                     if (Account().laps_managed) {
