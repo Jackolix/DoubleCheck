@@ -69,7 +69,13 @@ copy a known TOTP seed onto another user's row.
   account's second factor with wrong codes.
 - The machine credential identifies the machine and its tenant. It is stored in
   `HKLM\SOFTWARE\DoubleCheck\2FA`.
-- The enrollment token is deleted from the registry after registration.
+- The enrollment token is deleted from the registry after registration, or
+  unused if the machine is already registered. So a machine that an administrator
+  removes cannot register again by itself.
+- A machine replaces its credential only when the server answers that it does
+  not know it (401 with the code `unknown_machine`), and only once the new
+  registration succeeded. An unreachable server, a proxy's error or a blocked
+  machine changes nothing.
 - Offline secrets are sealed with a TPM key (DPAPI fallback) in a registry key
   readable only by SYSTEM and Administrators. See
   [Offline sign-in](../guides/offline-sign-in.md#what-this-trusts).

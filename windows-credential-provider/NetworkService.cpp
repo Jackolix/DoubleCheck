@@ -229,6 +229,10 @@ bool NetworkService::SendHeartbeat(const MachineRegistrationRequest& machine, Ma
     report.enrollment_token.clear();
     std::wstring jsonResponse;
     if (!SendHttpRequest(serverPath_ + L"/client/heartbeat", CreateJsonFromMachineRequest(report), jsonResponse)) {
+        // Only the DoubleCheck server answers with this code (unknownMachine in
+        // server/internal/app/machines.go); a proxy's 401 does not have it.
+        config.unknown_machine = lastStatusCode_ == 401 &&
+            jsonResponse.find(L"\"code\":\"unknown_machine\"") != std::wstring::npos;
         return false;
     }
     // The answer has the policy in the same form as a registration's

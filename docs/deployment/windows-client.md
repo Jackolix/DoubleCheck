@@ -93,6 +93,17 @@ machines registered with it. A machine that registers again (for example after
 the client was reinstalled) keeps its console entry as long as the client's
 machine ID (`MachineGuid` under `HKLM\SOFTWARE\DoubleCheck\2FA`) is unchanged.
 
+A registered machine does not use a token you pass; it deletes it at the next
+sign-in screen. If the machine was
+[removed in the console](../guides/administration.md#machines), it registers
+again with the token. It then deletes the offline secrets of its earlier
+registration, so each user has to sign in online once before offline sign-in
+works again.
+
+Registering again needs server and client later than 2.6.1. With an older one,
+delete the value `MachineClientSecret` under `HKLM\SOFTWARE\DoubleCheck\2FA`
+before you install with the new token.
+
 Every machine needs a token: a registered machine can look up users and check
 their codes, so the server never accepts a machine without one.
 
@@ -182,7 +193,8 @@ you leave out to its default. A machine that lost its server address this way
 cannot reach the server, and only users with offline sign-in can still sign in.
 Install again with `SERVER_ENDPOINT` to repair it.
 
-Uninstalling deletes the settings, so do not uninstall the old version first.
+Uninstalling deletes these settings, so do not uninstall the old version first.
+The registration stays, see [Uninstall](#uninstall).
 
 If the installation fails, Windows Installer puts the old version back, and the
 machine stays protected. This is a property of the new MSI, whatever version it
@@ -207,6 +219,18 @@ Uninstalling removes the credential provider and the filter, which brings
 back all Windows sign-in options, and restores the standard Winlogon
 `Userinit` value (`C:\Windows\system32\userinit.exe,`). Remove the machine in
 the console afterwards to revoke its credential.
+
+The settings from the [table above](#install) are deleted. What the client wrote
+itself stays under `HKLM\SOFTWARE\DoubleCheck\2FA`: the machine ID, the machine
+credential, and sealed offline secrets and recovery data. So a machine that you
+did not remove in the console keeps its registration when you install the client
+again. To delete everything after uninstalling, as an administrator:
+
+```powershell
+Remove-Item HKLM:\SOFTWARE\DoubleCheck\2FA -Recurse
+```
+
+The machine then registers as a new one if you install the client again.
 
 On a machine that was upgraded from 2.4.0 or older, Windows may keep a count
 for the removed DLL: the value `C:\Windows\System32\CredentialProvider.dll`

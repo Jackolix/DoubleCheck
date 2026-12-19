@@ -74,6 +74,7 @@ private:
     HRESULT _EnumerateCredentials();
     HRESULT _EnumerateUserCredentials();
     bool _CheckServerConnectivity();
+    bool _RegisterMachine(MachineRegistrationRequest& machine);
     std::wstring _GetWindowsVersion();
     std::wstring _GetHostname();
 

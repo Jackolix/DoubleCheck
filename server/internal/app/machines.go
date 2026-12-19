@@ -3,9 +3,12 @@ package app
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/Jackolix/DoubleCheck/server/internal/store"
 )
@@ -268,17 +271,29 @@ func (s *MachineSession) Actor(ip string) Actor {
 	return Actor{TenantID: s.Tenant.ID, Type: ActorMachine, ID: s.Machine.ID, Name: s.Machine.Hostname, IP: ip}
 }
 
+// unknownMachine is the code of a 401 that says the credential itself is not
+// valid (any more): the machine was removed or has registered again. Only then
+// does a client with an enrollment token register anew, so a blocked machine, a
+// disabled organization and a failing database must not answer with it.
+const unknownMachine = "unknown_machine"
+
 // AuthenticateMachine validates a machine credential "dcm_<id>_<secret>".
 func (a *App) AuthenticateMachine(ctx context.Context, credential string) (*MachineSession, error) {
-	unauth := Unauthorized("invalid machine credential")
+	unauth := newErr(401, unknownMachine, "invalid machine credential")
 	rest, ok := strings.CutPrefix(strings.TrimSpace(credential), machineTokenPrefix)
 	if !ok || len(rest) < 38 || rest[36] != '_' {
 		return nil, unauth
 	}
 	id, secret := rest[:36], rest[37:]
-	m, err := a.Store.GetMachineByID(ctx, id)
-	if err != nil {
+	if _, err := uuid.Parse(id); err != nil {
 		return nil, unauth
+	}
+	m, err := a.Store.GetMachineByID(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, unauth
+	}
+	if err != nil {
+		return nil, err
 	}
 	if subtle.ConstantTimeCompare([]byte(hashToken(secret)), []byte(m.SecretHash)) != 1 {
 		return nil, unauth

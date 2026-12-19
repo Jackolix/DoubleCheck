@@ -348,9 +348,9 @@ opposite, and the MSI removes `Disabled` when it installs. See
 | Value | Written by | Meaning |
 |---|---|---|
 | `ServerEndpoint` | MSI | API base URL |
-| `EnrollmentToken` | MSI | Deleted after registration |
+| `EnrollmentToken` | MSI | Deleted after registration, or when the machine is already registered |
 | `MachineGuid` | Client | Random ID of this installation |
-| `MachineClientSecret` | Client | Machine credential `dcm_...` |
+| `MachineClientSecret` | Client | Machine credential `dcm_...`; replaced when the server does not know it any more and there is an `EnrollmentToken` |
 | `TwoFAEnabled`, `TwoFARequireForRdp` | MSI | Local switches; the filter follows them too |
 | `HideOtherProviders` | MSI (`HIDE_OTHER_PROVIDERS`) | 1: the filter hides the other sign-in options; 0: exemption |
 | `AllowedProviders` | Administrator (REG_MULTI_SZ) | Provider CLSIDs that stay available; replaces the default list (FIDO2) |

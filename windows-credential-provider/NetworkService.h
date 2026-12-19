@@ -195,6 +195,10 @@ struct MachineRegistrationResponse {
     std::wstring machine_id;
     std::wstring client_secret;
     std::wstring error;
+    // The server does not know this machine's credential: it was removed in the
+    // console or registered again. False for a blocked machine, a disabled
+    // organization, and every error in between.
+    bool unknown_machine = false;
     
     // Server configuration
     struct {
@@ -220,6 +224,7 @@ public:
     bool RegisterMachine(const MachineRegistrationRequest& request, MachineRegistrationResponse& response);
     // Reports what this machine is and which client it runs, and returns the
     // server's policy. The enrollment token of the request is not used.
+    // Sets config.unknown_machine when the credential is no longer valid.
     bool SendHeartbeat(const MachineRegistrationRequest& machine, MachineRegistrationResponse& config);
     
     // User status check

@@ -220,7 +220,12 @@ rejects the codes of every authenticator app.
 - **Block machine:** the server rejects the machine's requests; users there
   cannot pass the second factor online. Use it for lost or stolen devices.
 - **Remove:** deletes the machine, its credential and its local accounts with
-  their second factors. It has to register again with an enrollment token.
+  their second factors. Its users cannot pass the second factor online until it
+  registers again: uninstall the client there and install it with a valid
+  [enrollment token](../deployment/windows-client.md#enrollment-tokens), or pass
+  the token when you upgrade it. Remove the machine first: while it is still
+  registered, it deletes a new token unused. A blocked machine does not register
+  again and stays blocked.
 
 ## Administrators and roles
 

@@ -375,45 +375,8 @@ bool CustomProvider::_CheckServerConnectivity()
             machine.os_version = _GetWindowsVersion();
             machine.credential_provider_version = CLIENT_VERSION;
 
-            if (clientSecret.empty()) {
-                // The server only registers machines that present an enrollment token.
-                std::wstring enrollmentToken = configService.GetEnrollmentToken();
-                if (enrollmentToken.empty()) {
-                    OutputDebugStringW(L"[2FA-DEBUG] Machine not registered and no enrollment token - skipping registration\n");
-                    ApplicationLogger::GetInstance().LogError(
-                        L"Machine is not registered and has no enrollment token. Reinstall with ENROLLMENT_TOKEN from the console (Enrollment tokens).",
-                        L"CustomProvider");
-                    return true; // Server reachable, but this machine cannot register
-                }
-
-                OutputDebugStringW(L"[2FA-DEBUG] No client secret found - attempting machine registration\n");
-                ApplicationLogger::GetInstance().LogInfo(L"Attempting machine registration (no client secret)", L"CustomProvider");
-                
-                // Register the machine with the enrollment token from the installer
-                machine.enrollment_token = enrollmentToken;
-
-                MachineRegistrationResponse regResponse;
-                if (networkService.RegisterMachine(machine, regResponse)) {
-                    if (regResponse.success && !regResponse.client_secret.empty()) {
-                        OutputDebugStringW(L"[2FA-DEBUG] Machine registration successful\n");
-                        ApplicationLogger::GetInstance().LogInfo(L"Machine registration successful", L"CustomProvider");
-                        
-                        // Store the client secret; the enrollment token is no longer needed
-                        configService.SetClientSecret(regResponse.client_secret);
-                        configService.ClearEnrollmentToken();
-                        clientSecret = regResponse.client_secret;
-                    } else {
-                        OutputDebugStringW(L"[2FA-DEBUG] Machine registration failed - no client secret received\n");
-                        ApplicationLogger::GetInstance().LogError(L"Machine registration failed", L"CustomProvider");
-                        return true; // Server reachable but registration failed
-                    }
-                } else {
-                    OutputDebugStringW(L"[2FA-DEBUG] Machine registration request failed\n");
-                    ApplicationLogger::GetInstance().LogError(L"Machine registration request failed", L"CustomProvider");
-                    return true; // Server reachable but registration failed
-                }
-            } else {
-                OutputDebugStringW(L"[2FA-DEBUG] Machine has existing client secret\n");
+            if (clientSecret.empty() && !_RegisterMachine(machine)) {
+                return true; // Server reachable, but this machine is not registered
             }
             
             // Important: Refresh ConfigService to get the newly stored client secret
@@ -422,9 +385,30 @@ bool CustomProvider::_CheckServerConnectivity()
             // Tell the server which client runs here (the console shows outdated
             // ones), and get its policy
             MachineRegistrationResponse config;
-            if (networkService.SendHeartbeat(machine, config)) {
+            bool reported = networkService.SendHeartbeat(machine, config);
+            if (!reported && config.unknown_machine) {
+                // Removed in the console. The credential stays in the registry
+                // when the client is uninstalled, so after a new installation
+                // the machine still has it, next to the new enrollment token.
+                ApplicationLogger::GetInstance().LogWarning(L"The server does not know this machine (removed in the console?)", L"CustomProvider");
+                const std::wstring rejectedSecret = configService.GetClientSecret();
+                configService.ReloadConfig(); // another sign-in screen may have registered meanwhile
+                if (configService.GetClientSecret() == rejectedSecret && !_RegisterMachine(machine)) {
+                    return true; // the old credential stays until there is a new one
+                }
+                reported = networkService.SendHeartbeat(machine, config);
+            }
+            if (reported) {
                 ApplicationLogger::GetInstance().LogInfo(L"Reported client " CLIENT_VERSION L" to the server", L"CustomProvider");
                 
+                // A token left from an upgrade of a registered machine: with it,
+                // the machine would register again by itself after an
+                // administrator removes it.
+                if (!configService.GetEnrollmentToken().empty()) {
+                    ApplicationLogger::GetInstance().LogInfo(L"This machine is registered: deleting the unused enrollment token", L"CustomProvider");
+                    configService.ClearEnrollmentToken();
+                }
+
                 networkService.SyncRecoveryCode();
 
                 // Update local configuration with server settings if needed
@@ -455,6 +439,46 @@ bool CustomProvider::_CheckServerConnectivity()
         ApplicationLogger::GetInstance().LogError(L"Exception during server connectivity check", L"CustomProvider");
         return false;
     }
+}
+
+// Registers this machine with the enrollment token from the installer and stores
+// its credential. Returns false, and changes nothing, when that is not possible.
+bool CustomProvider::_RegisterMachine(MachineRegistrationRequest& machine)
+{
+    ConfigService& configService = ConfigService::GetInstance();
+
+    // The server only registers machines that present an enrollment token.
+    machine.enrollment_token = configService.GetEnrollmentToken();
+    if (machine.enrollment_token.empty()) {
+        OutputDebugStringW(L"[2FA-DEBUG] Machine not registered and no enrollment token - skipping registration\n");
+        ApplicationLogger::GetInstance().LogError(
+            L"Machine is not registered and has no enrollment token. Reinstall with ENROLLMENT_TOKEN from the console (Enrollment tokens).",
+            L"CustomProvider");
+        return false;
+    }
+
+    OutputDebugStringW(L"[2FA-DEBUG] Attempting machine registration\n");
+    ApplicationLogger::GetInstance().LogInfo(L"Attempting machine registration", L"CustomProvider");
+
+    MachineRegistrationResponse response;
+    if (!NetworkService::GetInstance().RegisterMachine(machine, response) || response.client_secret.empty()) {
+        OutputDebugStringW(L"[2FA-DEBUG] Machine registration failed\n");
+        ApplicationLogger::GetInstance().LogError(L"Machine registration failed: " + response.message, L"CustomProvider");
+        return false;
+    }
+
+    OutputDebugStringW(L"[2FA-DEBUG] Machine registration successful\n");
+    ApplicationLogger::GetInstance().LogInfo(L"Machine registration successful", L"CustomProvider");
+
+    // Store the client secret; the enrollment token is no longer needed
+    if (configService.SetClientSecret(response.client_secret)) {
+        configService.ClearEnrollmentToken();
+    }
+
+    // The server has no record of offline secrets from an earlier registration
+    // and could not revoke them. Users get a new one when they next sign in.
+    LocalSecretManager::RemoveAll();
+    return true;
 }
 
 std::wstring CustomProvider::_GetWindowsVersion()
