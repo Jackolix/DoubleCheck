@@ -205,9 +205,8 @@ A machine whose client is older than the server is marked *Outdated*, and
 **Outdated client** lists only those; the overview shows how many there are.
 Server and client are released together with the same version number.
 
-Clients from 2.7.0 on can update themselves from your server. With
-**Settings → Keep clients up to date** they do so without you; it is off by
-default. Otherwise use **Update now** on the machine's page, or **Update all
+Clients from 2.7.0 on update themselves from your server, unless you turn off
+**Settings → Keep clients up to date**. Then use **Update now** on the machine's page, or **Update all
 now** in the list of outdated clients. The machine installs the update the next
 time it checks in (*Update waiting*), without a restart. *Update failed* means
 that the old client is still there and working; the machine's page shows why.

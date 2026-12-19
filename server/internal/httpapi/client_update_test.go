@@ -84,7 +84,12 @@ func TestClientUpdates(t *testing.T) {
 				t.Fatalf("requested for %v machines without an updater", n)
 			}
 
-			// The switch is off: only when asked for.
+			// On by default; off: only when asked for.
+			if !check(pc1, has("2.7.0")) {
+				t.Fatal("no update with the default settings")
+			}
+			state("PC-1", "waiting")
+			automatic(false)
 			if check(pc1, has("2.7.0")) || check(pc2, has("2.7.0")) {
 				t.Fatal("offered an update with the switch off")
 			}

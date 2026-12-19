@@ -170,9 +170,13 @@ machines follow.
 
 1. Roll out client 2.7.0 or later once, the way you installed the client
    before (see [Upgrade](#upgrade)). Older clients have no updater.
-2. Turn on **Settings → Keep clients up to date**. It is off by default. While
-   it is off, nothing installs by itself, and **Update now** under **Machines**
-   updates one machine or all outdated ones.
+2. Update the server. The machines install its client by themselves.
+
+To decide yourself when machines update, turn off **Settings → Keep clients up
+to date**. Then nothing installs by itself, and **Update now** under
+**Machines** updates one machine or all outdated ones. In 2.7.0 the switch was
+off by default: if settings were saved on that version, it stays off until you
+turn it on.
 
 A scheduled task asks the server for an update every 15 minutes, or less often
 if you raise **Machines check in every** in the settings. The update installs

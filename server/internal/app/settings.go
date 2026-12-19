@@ -133,7 +133,7 @@ func DefaultSettings() Settings {
 		RemoteDesktop:          RDPSame,
 		Policies:               []Policy{},
 		ClientHeartbeatMinutes: 15,
-		AutoUpdateClients:      false,
+		AutoUpdateClients:      true,
 	}
 }
 
