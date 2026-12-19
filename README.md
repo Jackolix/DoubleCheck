@@ -103,7 +103,8 @@ check the code against a secret sealed by their TPM. See
 | [`RegisterUI/`](RegisterUI) | Enrollment app that runs at sign-in (C++, Dear ImGui) |
 | [`installer/`](installer) | WiX MSI for the Windows client |
 | [`deploy/`](deploy) | Docker Compose files for single-tenant and cloud (experimental) setups |
-| [`docs/`](docs) | Documentation |
+| [`docs/`](docs) | Documentation, also the source of the website's wiki |
+| [`site/`](site) | Homepage and styles of the website |
 
 ## Documentation
 

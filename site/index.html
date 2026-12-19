@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>DoubleCheck: a second factor for the Windows sign-in</title>
+    <meta name="description" content="DoubleCheck asks for a second factor after the Windows password: a code from an authenticator app or a YubiKey. At the PC, over Remote Desktop and offline. Self-hosted and open source.">
+    <meta name="color-scheme" content="light dark">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="DoubleCheck: a second factor for the Windows sign-in">
+    <meta property="og:description" content="Authenticator apps and YubiKeys at the PC, over Remote Desktop and offline. Self-hosted and open source.">
+    <meta property="og:url" content="https://jackolix.github.io/DoubleCheck/">
+    <meta property="og:image" content="https://jackolix.github.io/DoubleCheck/images/console-overview-light.png">
+    <link rel="canonical" href="https://jackolix.github.io/DoubleCheck/">
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="preload" href="fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css">
+    <script src="site.js" type="module"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="hero">
+      <svg class="mark hero-mark" aria-hidden="true" viewBox="4 8 21 16"><path d="M5.5 17l4.5 4.5 9-11"/><path class="second" d="M14.5 21.5l9-11"/></svg>
+      <div class="wrap">
+        <nav aria-label="Main">
+          <a class="brand" href="./">
+            <svg class="mark" aria-hidden="true" viewBox="4 8 21 16" width="34" height="26"><path d="M5.5 17l4.5 4.5 9-11"/><path class="second" d="M14.5 21.5l9-11"/></svg>
+            DoubleCheck
+          </a>
+          <ul>
+            <li><a href="#sign-in">How it works</a></li>
+            <li><a href="#start">Setup</a></li>
+            <li><a href="wiki/">Wiki</a></li>
+            <li><a href="https://github.com/Jackolix/DoubleCheck">GitHub</a></li>
+          </ul>
+        </nav>
+
+        <div class="intro">
+          <div>
+            <h1>A second factor for the Windows <span class="keep">sign-in</span></h1>
+            <p class="sub">After the password, DoubleCheck asks for a code from an authenticator app or a YubiKey. It covers sign-ins at the PC and over Remote Desktop, and works on laptops that are offline. The server is self-hosted.</p>
+            <div class="actions">
+              <a class="button primary" href="#start">Set up a test server</a>
+              <a class="button" href="wiki/">Open the wiki</a>
+            </div>
+            <p class="note">Open source under GPL-3.0</p>
+          </div>
+
+          <div class="card" role="img" aria-label="Illustration of a sign-in: the password is accepted, and a six-digit code from an authenticator app is being entered">
+            <div class="person"><span class="avatar">A</span><div><b>Alice Martin</b><span>EXAMPLE\a.martin</span></div></div>
+            <p class="label">Password</p>
+            <div class="field">••••••••••<svg class="mark" viewBox="4 9 17 14" width="26" height="21"><path d="M5.5 17l4.5 4.5 9-11"/></svg></div>
+            <p class="label">Code from your authenticator app</p>
+            <div class="digits"><i>4</i><i>9</i><i>2</i><i>8</i><i>1</i><i>7</i></div>
+            <div class="submit">Sign in</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="wrap">
+        <h2>What it runs on and works with</h2>
+        <dl class="specs">
+          <div><dt>Server</dt><dd>Windows Server 2019 or later, as a service, or a Docker container. One executable with the web console built in.</dd></div>
+          <div><dt>Database</dt><dd>SQLite, built in, or PostgreSQL.</dd></div>
+          <div><dt>Client</dt><dd>MSI for Windows 11 x64. It adds a credential provider to the sign-in screen.</dd></div>
+          <div><dt>Connection</dt><dd>HTTPS from every PC to the server, with a certificate the PC trusts.</dd></div>
+          <div><dt>Users</dt><dd>Synced from Active Directory or Entra ID, or added at their first sign-in.</dd></div>
+          <div><dt>Second factors</dt><dd>Any TOTP app. YubiKeys with OATH codes or Yubico OTP.</dd></div>
+          <div><dt>Policies</dt><dd>Per directory group: who is asked, whether an unlock asks again, and which second factors are allowed.</dd></div>
+          <div><dt>Windows LAPS</dt><dd>The LAPS account signs in with its rotated password, or additionally with the technician’s own code.</dd></div>
+        </dl>
+        <p class="more"><a href="wiki/deployment/windows-server.html">Server on Windows</a> <a href="wiki/deployment/docker.html">Server in Docker</a> <a href="wiki/deployment/windows-client.html">Windows client</a></p>
+      </section>
+
+      <section class="band">
+        <div class="wrap">
+          <div class="split">
+            <h2>Every user’s status in the web console</h2>
+            <p>Shows who is enrolled, locked out or without a second factor. Enrollment codes, unlocking, offline sign-in, machines and policies are managed here, and the activity log records every check.</p>
+          </div>
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="images/console-overview-dark.png">
+            <img src="images/console-overview-light.png" width="1920" height="1200" loading="lazy" alt="Overview page of the web console: 9 of 11 users can pass the second factor, a chart of second-factor checks over 14 days, and recent activity">
+          </picture>
+          <p class="caption">The console with made-up data.</p>
+        </div>
+      </section>
+
+      <section class="wrap" id="sign-in">
+        <h2>What happens at a sign-in</h2>
+        <div class="ways" role="group" aria-label="Way to sign in"></div>
+
+        <div class="way" id="way-app">
+          <h3>Authenticator app</h3>
+          <ol class="steps">
+            <li><h3>Password</h3><p>Windows checks it first. A user name alone never gets anyone to the code prompt.</p></li>
+            <li><h3>The server decides</h3><p>It tells the PC what this user needs: a code, a YubiKey, or to enroll first.</p></li>
+            <li><h3>Six digits</h3><p>The user types the code from any TOTP app, such as Microsoft Authenticator or 1Password.</p></li>
+            <li><h3>Desktop</h3><p>The same code is never accepted twice. Too many wrong ones lock the account.</p></li>
+          </ol>
+        </div>
+
+        <div class="way" id="way-yubikey">
+          <h3>YubiKey</h3>
+          <ol class="steps">
+            <li><h3>Password</h3><p>Windows checks it first. A user name alone never gets anyone to the code prompt.</p></li>
+            <li><h3>Connect the key</h3><p>If it is not plugged in, Windows asks for it and continues as soon as it is there.</p></li>
+            <li><h3>Nothing to type</h3><p>The client reads the code from the key. The key can be set to require a touch.</p></li>
+            <li><h3>Desktop</h3><p>Keys that type a one-time password when touched (Yubico OTP) work too.</p></li>
+          </ol>
+        </div>
+
+        <div class="way" id="way-offline">
+          <h3>Offline laptop</h3>
+          <ol class="steps">
+            <li><h3>Password</h3><p>Windows checks it, just as it does online.</p></li>
+            <li><h3>No server in reach</h3><p>Only then does the laptop check by itself. A “no” from the server is always final.</p></li>
+            <li><h3>The usual code</h3><p>It is checked against a secret sealed by the laptop’s TPM after an earlier online sign-in.</p></li>
+            <li><h3>Desktop</h3><p>Wrong codes make each new try wait longer. After twenty, the laptop deletes the secret.</p></li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="wrap" style="padding-top: 0">
+        <div class="split">
+          <div>
+            <h2>Sign-in options without a second factor are hidden</h2>
+            <p class="lead">Windows keeps its own password option available next to any other credential provider. The client hides it, at sign-in and at unlock, with everything else that would skip the code. Smart cards are hidden because Windows switches to them when a YubiKey is connected. The list can be changed per machine.</p>
+          </div>
+          <dl class="options">
+            <div class="shown"><dt>DoubleCheck</dt><dd>Shown</dd></div>
+            <div class="shown"><dt>FIDO2 security key (Entra accounts)</dt><dd>Shown</dd></div>
+            <div><dt>Windows password</dt><dd>Hidden</dd></div>
+            <div><dt>Windows Hello PIN, face, fingerprint</dt><dd>Hidden</dd></div>
+            <div><dt>Picture password and web sign-in</dt><dd>Hidden</dd></div>
+            <div><dt>Smart card</dt><dd>Hidden</dd></div>
+          </dl>
+        </div>
+
+      </section>
+
+      <section class="band" id="wiki">
+        <div class="wrap">
+          <h2>Common problems and how to fix them</h2>
+          <form class="search" role="search" action="wiki/index.html">
+            <label for="q">Search the wiki</label>
+            <input id="q" name="q" type="search" autocomplete="off">
+          </form>
+          <ul class="tickets">
+            <li><a href="wiki/guides/administration.html#a-user-lost-their-phone-or-yubikey"><b>Lost phone or YubiKey</b><span>Remove the second factor and issue an enrollment code. The code works once, for 24 hours.</span></a></li>
+            <li><a href="wiki/guides/administration.html#lockouts"><b>User is locked out</b><span>Unlock the user in the console, or wait until the lockout ends.</span></a></li>
+            <li><a href="wiki/guides/offline-sign-in.html#revoking"><b>Stolen laptop</b><span>Block the machine and reset the user’s second factor.</span></a></li>
+            <li><a href="wiki/guides/recovery.html"><b>Nobody can sign in on a PC</b><span>Safe Mode or the recovery script brings the Windows password back, on one PC or on many.</span></a></li>
+            <li><a href="wiki/guides/administration.html#the-account-managed-by-windows-laps"><b>Signing in with the LAPS account</b><span>With the password only, or also with the technician’s code, so the activity log shows who it was.</span></a></li>
+            <li><a href="wiki/guides/directory-sync.html#troubleshooting"><b>Directory sync fails</b><span>Error messages from Active Directory and Entra ID, and what to check.</span></a></li>
+          </ul>
+          <p class="more"><a href="wiki/">All wiki pages</a></p>
+        </div>
+      </section>
+
+      <section class="pine" id="start">
+        <div class="wrap">
+          <h2>Set up a test in about 15 minutes</h2>
+          <div class="grid" style="--min: 400px">
+            <div>
+              <h3>Start the server</h3>
+              <p>The log shows a one-time setup token. Open port 8080 and create the first administrator with it.</p>
+              <div class="command"><pre tabindex="0">docker run -d --name doublecheck \
+  -p 8080:8080 -v doublecheck-data:/data \
+  ghcr.io/jackolix/doublecheck
+docker logs doublecheck</pre></div>
+            </div>
+            <div>
+              <h3>Install the client</h3>
+              <p>Create an enrollment token in the console and install the <a href="https://github.com/Jackolix/DoubleCheck/releases/latest">MSI</a> on a Windows 11 test machine.</p>
+              <div class="command"><pre tabindex="0">msiexec /i DoubleCheck.msi /qn `
+  SERVER_ENDPOINT="https://2fa.example.com/api/v1" `
+  ENROLLMENT_TOKEN="dce_..."</pre></div>
+            </div>
+          </div>
+          <p class="lead">Then sign in on that machine: DoubleCheck asks you to set up a second factor, and for a code from then on. <a href="wiki/getting-started.html">Read the full guide</a></p>
+
+          <div class="grid servers">
+            <div><h3>Deploy the MSI</h3><p>With <a href="wiki/deployment/windows-client.html#intune">Intune</a>, <a href="wiki/deployment/windows-client.html#group-policy">Group Policy</a> or <a href="wiki/deployment/windows-client.html#sccm--configuration-manager">Configuration Manager</a>. Enrollment tokens can have an expiry date and a limit of machines.</p></div>
+            <div><h3>Roll out in steps</h3><p>With the policy <i>Enrolled users only</i>, nobody else is asked yet. Then <a href="wiki/guides/policies.html#examples">require it group by group</a>.</p></div>
+            <div><h3>Enrollment at the sign-in</h3><p>After the password, users scan a QR code or set up their YubiKey before the desktop starts.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="wrap" id="limits">
+        <h2>Known limits</h2>
+        <p class="lead">DoubleCheck changes how people get into their PCs. Try it on a test machine first and keep a <a href="wiki/guides/administration.html#break-glass-accounts">break-glass account</a>, and plan for <a href="wiki/guides/recovery.html">when nobody can sign in</a>.</p>
+        <div class="grid" style="--min: 420px">
+          <div><h3>Only the sign-in screen is covered</h3><p>File shares, PowerShell remoting, <code>runas</code> and UAC prompts still check the password alone.</p></div>
+          <div><h3>Safe Mode is open by default</h3><p>A Windows password is enough there. <code>SAFE_MODE_BREAK_GLASS=0</code> is meant to close it, but depends on the Windows version, so test it.</p></div>
+          <div><h3>Local administrators can turn it off</h3><p>They can change its registry settings or uninstall it.</p></div>
+          <div><h3>The installer is not code-signed yet</h3><p>Windows may warn about the MSI when you install it.</p></div>
+        </div>
+        <p class="more"><a href="wiki/architecture/security.html#known-limits">All limits and the security model</a></p>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <div><b>DoubleCheck</b><p>Free software under the GNU General Public License v3.0.</p></div>
+        <ul>
+          <li><a href="wiki/">Wiki</a></li>
+          <li><a href="https://github.com/Jackolix/DoubleCheck/releases">Releases</a></li>
+          <li><a href="https://github.com/Jackolix/DoubleCheck/security/policy">Report a vulnerability</a></li>
+          <li><a href="https://github.com/Jackolix/DoubleCheck">Source code</a></li>
+        </ul>
+      </div>
+    </footer>
+  </body>
+</html>

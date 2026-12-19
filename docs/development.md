@@ -84,6 +84,20 @@ Add a migration to **both** `server/internal/store/migrations/postgres` and
 - case-insensitive matching through the `*_norm` columns, not `ILIKE`
 - `LIKE ... ESCAPE '\'` for user-entered search text
 
+## Website
+
+The website is the homepage in `site/` plus a wiki made from `docs/`. The
+wiki's sidebar is `docs/README.md`, so link every new page there.
+
+```bash
+python3 -m pip install -r scripts/requirements-site.txt
+python3 scripts/build-site.py            # builds _site/, fails on broken links
+python3 -m http.server 4173 -d _site     # http://localhost:4173
+```
+
+`.github/workflows/website.yml` builds it on pull requests and publishes it to
+GitHub Pages from `main`.
+
 ## Third-party licenses
 
 `THIRD_PARTY_NOTICES.txt` ships with the MSI, the container image and the
@@ -114,5 +128,6 @@ windows-credential-provider credential provider DLL
 RegisterUI                  enrollment app
 installer                   WiX MSI
 deploy                      compose files
-docs                        this documentation
+docs                        this documentation, and the wiki
+site                        homepage and styles of the website
 ```

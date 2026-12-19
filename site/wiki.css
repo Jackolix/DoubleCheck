@@ -1,0 +1,309 @@
+/* The wiki pages. Colours, type and shared parts are in style.css. */
+
+.wiki .pine nav {
+  max-width: 1400px;
+  margin-inline: auto;
+  padding: 10px 24px;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr) 220px;
+  gap: 0 56px;
+  max-width: 1400px;
+  margin-inline: auto;
+  padding: 36px 24px 72px;
+}
+
+.side h2,
+.toc h2 {
+  margin: 22px 0 4px;
+  font-size: 0.94rem;
+  letter-spacing: 0;
+}
+
+.side ul,
+.toc ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.side li a,
+.toc li a {
+  display: block;
+  padding: 5px 12px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.97rem;
+  line-height: 1.4;
+  text-decoration: none;
+}
+
+.side li a {
+  margin-left: -12px;
+}
+
+.side li a:hover,
+.toc li a:hover {
+  background: var(--band);
+  color: var(--ink);
+}
+
+.side [aria-current] {
+  background: var(--band);
+  color: var(--strong);
+  font-weight: 700;
+}
+
+.side summary {
+  display: none;
+}
+
+.toc {
+  position: sticky;
+  top: 24px;
+  align-self: start;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.toc h2 {
+  margin-top: 0;
+}
+
+.toc li a {
+  padding-inline: 0;
+  font-size: 0.9rem;
+}
+
+.toc li a:hover {
+  background: none;
+  text-decoration: underline;
+}
+
+.toc .l3 {
+  padding-left: 14px;
+}
+
+/* Text */
+
+article {
+  max-width: 48rem;
+}
+
+article h1 {
+  font-size: clamp(2rem, 4vw, 2.6rem);
+}
+
+article h2 {
+  margin-top: 2.4em;
+  font-size: 1.6rem;
+}
+
+article h3 {
+  margin-top: 2em;
+}
+
+article :is(h1, h2, h3, h4)[id] {
+  scroll-margin-top: 20px;
+}
+
+article :is(p, ul, ol, blockquote),
+article h3 + p {
+  margin: 14px 0 0;
+  color: inherit;
+}
+
+article :is(ul, ol) {
+  padding-left: 1.4em;
+}
+
+article li {
+  margin-top: 6px;
+}
+
+article li > p:first-child {
+  margin-top: 0;
+}
+
+article blockquote {
+  padding: 16px 20px;
+  border-radius: 8px;
+  background: var(--band);
+}
+
+article .note {
+  border: 1px solid var(--brass);
+}
+
+article .note p + p {
+  margin-top: 4px;
+}
+
+article blockquote > :first-child {
+  margin-top: 0;
+}
+
+article :not(pre) > code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--band);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
+article .command {
+  color: var(--on-pine);
+}
+
+article .table {
+  margin-top: 20px;
+  overflow-x: auto;
+}
+
+article table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.97rem;
+}
+
+article :is(th, td) {
+  min-width: 7.5rem;
+  padding: 10px 20px 10px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+article td:last-child {
+  min-width: 11rem;
+}
+
+article td code {
+  font-size: 0.86em;
+  overflow-wrap: normal;
+}
+
+article .mermaid {
+  margin: 24px 0 0;
+  overflow-x: auto;
+}
+
+article .mermaid svg {
+  display: block;
+  height: auto;
+}
+
+.end {
+  margin-top: 64px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: inherit;
+}
+
+.end p {
+  font-size: 0.94rem;
+}
+
+.steps-nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 32px;
+}
+
+.steps-nav a {
+  font-weight: 600;
+}
+
+.steps-nav span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 400;
+}
+
+.steps-nav .next {
+  margin-left: auto;
+  text-align: right;
+}
+
+/* Search results take the place of the page. */
+
+.results {
+  max-width: 48rem;
+}
+
+.results h1 {
+  font-size: 1.8rem;
+}
+
+.results ul {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.results li {
+  border-bottom: 1px solid var(--line);
+}
+
+.results a {
+  display: block;
+  padding: 14px 0;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.results a:hover b {
+  text-decoration: underline;
+}
+
+.results b {
+  color: var(--strong);
+  font-size: 1.1rem;
+}
+
+.results span {
+  color: var(--muted);
+}
+
+.results mark {
+  background: none;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+@media (max-width: 1180px) {
+  .columns {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .toc {
+    display: none;
+  }
+}
+
+@media (max-width: 800px) {
+  .columns {
+    display: block;
+    padding-top: 20px;
+  }
+
+  .side {
+    margin-bottom: 32px;
+  }
+
+  .side summary {
+    display: list-item;
+    padding: 12px 0;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .side li a {
+    padding-block: 9px;
+  }
+}

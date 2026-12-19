@@ -81,3 +81,7 @@ server/internal/web/dist/*
 
 # Local server data (database, master key) from `go run` in server/
 server/data/
+
+# Website built by scripts/build-site.py
+/_site/
+/.cache/
