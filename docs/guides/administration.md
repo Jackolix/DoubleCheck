@@ -201,6 +201,15 @@ sign in on the DoubleCheck tile too; if that tile itself does not work, see
 **Machines** lists every registered Windows client with its last contact, IP
 address, client version and whether it reported a TPM.
 
+A machine whose client is older than the server is marked *Outdated*, and
+**Outdated client** lists only those; the overview shows how many there are.
+Server and client are released together with the same version number, so
+install the MSI of the server's version there (see
+[Upgrade](../deployment/windows-client.md#upgrade)). The client reports its
+version each time a sign-in or lock screen appears, so an updated machine stays
+marked until then. Clients up to 2.6.0 cannot tell their real version: the
+console shows *not reported* for them.
+
 A machine whose clock is more than 30 seconds from the server's is marked
 (*Clock 2 minutes behind*). Signing in online works regardless, because codes
 are checked against the server's clock; offline sign-in with an authenticator

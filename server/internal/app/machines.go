@@ -17,9 +17,17 @@ const (
 
 // ---------------------------------------------------------------- console
 
-// ListMachines returns a page of machines.
-func (a *App) ListMachines(ctx context.Context, actor Actor, query string, offset, limit int) ([]store.Machine, int, error) {
-	return a.Store.ListMachines(ctx, actor.TenantID, strings.TrimSpace(query), offset, limit)
+// ListMachines returns a page of machines, or only of those whose client is
+// older than the server.
+func (a *App) ListMachines(ctx context.Context, actor Actor, query string, outdated bool, offset, limit int) ([]store.Machine, int, error) {
+	f := store.MachineFilter{Query: strings.TrimSpace(query), ByVersion: outdated, Offset: offset, Limit: limit}
+	if outdated {
+		var err error
+		if f.ClientVersions, _, err = a.outdatedClients(ctx, actor.TenantID); err != nil {
+			return nil, 0, err
+		}
+	}
+	return a.Store.ListMachines(ctx, actor.TenantID, f)
 }
 
 // GetMachine returns one machine.

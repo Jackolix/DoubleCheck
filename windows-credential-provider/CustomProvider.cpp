@@ -367,6 +367,14 @@ bool CustomProvider::_CheckServerConnectivity()
             std::wstring guidDebugMsg = L"[2FA-DEBUG] Machine GUID: " + configService.GetMachineGUID() + L"\n";
             OutputDebugStringW(guidDebugMsg.c_str());
             
+            MachineRegistrationRequest machine;
+            machine.tpm_available = LocalSecretManager::IsTpmAvailable();
+            machine.machine_guid = configService.GetMachineGUID();
+            machine.hostname = _GetHostname();
+            machine.ip_address = networkService.GetLocalIPAddress();
+            machine.os_version = _GetWindowsVersion();
+            machine.credential_provider_version = CLIENT_VERSION;
+
             if (clientSecret.empty()) {
                 // The server only registers machines that present an enrollment token.
                 std::wstring enrollmentToken = configService.GetEnrollmentToken();
@@ -382,17 +390,10 @@ bool CustomProvider::_CheckServerConnectivity()
                 ApplicationLogger::GetInstance().LogInfo(L"Attempting machine registration (no client secret)", L"CustomProvider");
                 
                 // Register the machine with the enrollment token from the installer
-                MachineRegistrationRequest regRequest;
-                regRequest.enrollment_token = enrollmentToken;
-                regRequest.tpm_available = LocalSecretManager::IsTpmAvailable();
-                regRequest.machine_guid = configService.GetMachineGUID();
-                regRequest.hostname = _GetHostname();
-                regRequest.ip_address = networkService.GetLocalIPAddress();
-                regRequest.os_version = _GetWindowsVersion();
-                regRequest.credential_provider_version = CLIENT_VERSION;
-                
+                machine.enrollment_token = enrollmentToken;
+
                 MachineRegistrationResponse regResponse;
-                if (networkService.RegisterMachine(regRequest, regResponse)) {
+                if (networkService.RegisterMachine(machine, regResponse)) {
                     if (regResponse.success && !regResponse.client_secret.empty()) {
                         OutputDebugStringW(L"[2FA-DEBUG] Machine registration successful\n");
                         ApplicationLogger::GetInstance().LogInfo(L"Machine registration successful", L"CustomProvider");
@@ -418,20 +419,19 @@ bool CustomProvider::_CheckServerConnectivity()
             // Important: Refresh ConfigService to get the newly stored client secret
             configService.ReloadConfig();
             
-            // Now try to fetch server configuration (should work with client secret)
+            // Tell the server which client runs here (the console shows outdated
+            // ones), and get its policy
             MachineRegistrationResponse config;
-            if (networkService.FetchServerConfig(config)) {
-                OutputDebugStringW(L"[2FA-DEBUG] Server config fetched successfully\n");
-                ApplicationLogger::GetInstance().LogInfo(L"Server configuration fetched successfully", L"CustomProvider");
+            if (networkService.SendHeartbeat(machine, config)) {
+                ApplicationLogger::GetInstance().LogInfo(L"Reported client " CLIENT_VERSION L" to the server", L"CustomProvider");
                 
                 networkService.SyncRecoveryCode();
 
                 // Update local configuration with server settings if needed
                 return true;
             } else {
-                OutputDebugStringW(L"[2FA-DEBUG] Failed to fetch server config after registration\n");
-                ApplicationLogger::GetInstance().LogWarning(L"Server config fetch failed after registration", L"CustomProvider");
-                return true; // Server is reachable even if config fails
+                ApplicationLogger::GetInstance().LogWarning(L"Could not report this machine to the server", L"CustomProvider");
+                return true; // Server is reachable even if the report fails
             }
         } else {
             OutputDebugStringW(L"[2FA-DEBUG] Server health check FAILED\n");

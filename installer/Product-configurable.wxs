@@ -14,15 +14,31 @@
   Upgrading keeps the settings of the machine; only the properties that are passed change.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- The same version as the programs in it (Directory.Build.targets): wix build -d Version=2.6.0 -->
+  <?ifndef Version?>
+  <?define Version = "0.0.1"?>
+  <?endif?>
   <Package Name="DoubleCheck"
            Language="1033"
-           Version="2.0.0.0"
+           Version="$(var.Version)"
            Manufacturer="DoubleCheck"
            UpgradeCode="E524AA91-0F25-4C75-B7AE-F07077251298">
 
     <SummaryInformation Description="DoubleCheck second-factor sign-in for Windows" />
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <!--
+      Never restart the machine: without this, a silent installation may do it
+      when a file is in use. msiexec returns 3010 instead.
+    -->
+    <Property Id="REBOOT" Value="ReallySuppress" />
+
+    <!--
+      The old version is removed inside the transaction of the new one. When the
+      installation fails, Windows Installer puts the old version back; with the
+      default schedule the machine would have neither, and a password alone
+      would be enough to sign in. test-upgrade.ps1 tests this.
+    -->
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
 
     <!--
       Up to 2.4.0 the MSI had a placeholder UpgradeCode. Find and replace those

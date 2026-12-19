@@ -184,6 +184,19 @@ Install again with `SERVER_ENDPOINT` to repair it.
 
 Uninstalling deletes the settings, so do not uninstall the old version first.
 
+If the installation fails, Windows Installer puts the old version back, and the
+machine stays protected. This is a property of the new MSI, whatever version it
+replaces. MSIs up to 2.6.0 remove the old version first: when one of those
+fails to install, the machine can be left without DoubleCheck, and Windows
+then accepts the password alone.
+
+The MSI never restarts the machine; `msiexec` returns 3010 if a restart is
+needed to finish. A sign-in screen that is open during the upgrade needs none:
+it keeps the old version, and the next one uses the new version.
+
+The console shows which machines still need the new version, see
+[Machines](../guides/administration.md#machines).
+
 ## Uninstall
 
 ```powershell

@@ -218,22 +218,21 @@ bool NetworkService::RegisterMachine(const MachineRegistrationRequest& request, 
     }
 }
 
-bool NetworkService::SendHeartbeat(const std::wstring& machineGuid, const std::wstring& status) {
+bool NetworkService::SendHeartbeat(const MachineRegistrationRequest& machine, MachineRegistrationResponse& config) {
     OutputDebugStringW(L"[2FA-DEBUG] NetworkService::SendHeartbeat\n");
-    
+
     if (!initialized_ && !Initialize()) {
         return false;
     }
 
-    std::wstring escapedMachineGuid = EscapeJsonString(machineGuid);
-    std::wstring escapedStatus = EscapeJsonString(status);
-    
-    std::wstring jsonRequest = L"{\"machine_guid\":\"" + escapedMachineGuid + 
-                              L"\",\"status\":\"" + escapedStatus + L"\"}";
+    MachineRegistrationRequest report = machine;
+    report.enrollment_token.clear();
     std::wstring jsonResponse;
-    
-    std::wstring path = serverPath_ + L"/client/heartbeat";
-    return SendHttpRequest(path, jsonRequest, jsonResponse);
+    if (!SendHttpRequest(serverPath_ + L"/client/heartbeat", CreateJsonFromMachineRequest(report), jsonResponse)) {
+        return false;
+    }
+    // The answer has the policy in the same form as a registration's
+    return ParseMachineResponse(jsonResponse, config);
 }
 
 bool NetworkService::CheckUserStatus(const UserStatusRequest& request, UserStatusResponse& response) {

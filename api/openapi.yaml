@@ -471,6 +471,10 @@ paths:
         - adminSession: []
       parameters:
         - { name: q, in: query, schema: { type: string } }
+        - name: outdated
+          in: query
+          description: "true: only machines whose client is older than the server"
+          schema: { type: boolean }
         - { $ref: "#/components/parameters/Page" }
         - { $ref: "#/components/parameters/PageSize" }
       responses:
@@ -1412,7 +1416,7 @@ components:
     # ------------------------------------------------------------ dashboard
     Stats:
       type: object
-      required: [users_total, users_enrolled, users_locked, users_exempt, users_disabled, machines_total, machines_seen_24h, auth_success_24h, auth_failure_24h, auth_daily, recent_events]
+      required: [users_total, users_enrolled, users_locked, users_exempt, users_disabled, machines_total, machines_seen_24h, machines_outdated, auth_success_24h, auth_failure_24h, auth_daily, recent_events]
       properties:
         users_total: { type: integer }
         users_enrolled: { type: integer }
@@ -1421,6 +1425,7 @@ components:
         users_disabled: { type: integer }
         machines_total: { type: integer }
         machines_seen_24h: { type: integer }
+        machines_outdated: { type: integer, description: Machines whose client is older than the server }
         auth_success_24h: { type: integer }
         auth_failure_24h: { type: integer }
         auth_daily:
@@ -1622,13 +1627,22 @@ components:
     # ------------------------------------------------------------- machines
     Machine:
       type: object
-      required: [id, machine_guid, hostname, os_version, client_version, ip_address, enabled, notes, registered_via, created_at]
+      required: [id, machine_guid, hostname, os_version, client_version, outdated, ip_address, enabled, notes, registered_via, created_at]
       properties:
         id: { type: string }
         machine_guid: { type: string }
         hostname: { type: string }
         os_version: { type: string }
-        client_version: { type: string }
+        client_version:
+          type: string
+          description: |
+            The client reports it at every sign-in screen. Clients that only reported it when they
+            registered all say `1.1.0`.
+        outdated:
+          type: boolean
+          description: |
+            The client is older than the server; both are released with the same version number.
+            Always false when the server is not a release build.
         ip_address: { type: string }
         enabled: { type: boolean }
         notes: { type: string }

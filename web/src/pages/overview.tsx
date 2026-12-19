@@ -41,15 +41,18 @@ function Attention({
   locked,
   notEnrolled,
   quietMachines,
+  outdatedMachines,
 }: {
   locked: number
   notEnrolled: number
   quietMachines: number
+  outdatedMachines: number
 }) {
   const items = [
     locked > 0 && { to: "/users?status=locked", text: `${plural(locked, "user")} locked out`, tone: "text-locked" },
     notEnrolled > 0 && { to: "/users?status=not_enrolled", text: `${plural(notEnrolled, "user")} without a second factor`, tone: "" },
     quietMachines > 0 && { to: "/machines", text: `${plural(quietMachines, "machine")} not seen in 24 hours`, tone: "" },
+    outdatedMachines > 0 && { to: "/machines?outdated=true", text: `${plural(outdatedMachines, "machine")} with an outdated client`, tone: "" },
   ].filter(Boolean) as { to: string; text: string; tone: string }[]
   return (
     <div className="rounded-lg border bg-card p-5">
@@ -130,6 +133,7 @@ export function OverviewPage() {
               locked={s.users_locked}
               notEnrolled={s.users_total - s.users_exempt - s.users_disabled - s.users_enrolled}
               quietMachines={s.machines_total - s.machines_seen_24h}
+              outdatedMachines={s.machines_outdated}
             />
           </div>
           <Section

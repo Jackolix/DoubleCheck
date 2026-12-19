@@ -54,7 +54,7 @@ func (a *App) Heartbeat(ctx context.Context, ms *MachineSession, in HeartbeatInp
 	}
 	now := a.now()
 	m.LastSeenAt, m.UpdatedAt = &now, now
-	if err := a.Store.UpdateMachine(ctx, m); err != nil {
+	if err := a.Store.ReportMachine(ctx, m); err != nil {
 		return ClientConfig{}, err
 	}
 	return clientConfig(parseSettings(ms.Tenant.Settings)), nil

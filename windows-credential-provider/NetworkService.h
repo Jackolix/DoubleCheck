@@ -218,7 +218,9 @@ public:
     // Authentication methods
     bool ValidateOTP(const AuthRequest& request, AuthResponse& response);
     bool RegisterMachine(const MachineRegistrationRequest& request, MachineRegistrationResponse& response);
-    bool SendHeartbeat(const std::wstring& machineGuid, const std::wstring& status);
+    // Reports what this machine is and which client it runs, and returns the
+    // server's policy. The enrollment token of the request is not used.
+    bool SendHeartbeat(const MachineRegistrationRequest& machine, MachineRegistrationResponse& config);
     
     // User status check
     bool CheckUserStatus(const UserStatusRequest& request, UserStatusResponse& response);

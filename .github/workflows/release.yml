@@ -86,17 +86,22 @@ jobs:
           submodules: recursive
       - uses: microsoft/setup-msbuild@v2
       - name: Build client
+        shell: pwsh
         run: |
-          msbuild windows-credential-provider\CredentialProvider.sln /p:Configuration=Release /p:Platform=x64 /m /verbosity:minimal
-          msbuild RegisterUI\RegisterUI.sln /p:Configuration=Release /p:Platform=x64 /m /verbosity:minimal
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          msbuild windows-credential-provider\CredentialProvider.sln /p:Configuration=Release /p:Platform=x64 /p:ClientVersion=$version /m /verbosity:minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          msbuild RegisterUI\RegisterUI.sln /p:Configuration=Release /p:Platform=x64 /p:ClientVersion=$version /m /verbosity:minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $built = (Get-Item windows-credential-provider\x64\Release\CredentialProvider.dll).VersionInfo.FileVersion
+          if ($built -ne $version) { throw "CredentialProvider.dll has version '$built' instead of $version" }
       - name: Build MSI
         shell: pwsh
         run: |
           $version = "${{ github.ref_name }}".TrimStart("v")
           dotnet tool install --global wix --version 6.0.2  # WiX 7 requires accepting the OSMF EULA
           cd installer
-          (Get-Content Product-configurable.wxs -Raw) -replace 'Version="2\.0\.0\.0"', "Version=`"$version`"" | Set-Content Product-configurable.wxs
-          wix build Product-configurable.wxs -arch x64 -o DoubleCheck-$version.msi
+          wix build Product-configurable.wxs -arch x64 -d Version=$version -o DoubleCheck-$version.msi
       - uses: softprops/action-gh-release@v2
         with:
           files: |

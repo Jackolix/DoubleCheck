@@ -382,11 +382,21 @@ Visual Studio 2022 with the *Desktop development with C++* workload:
 
 ```powershell
 git submodule update --init   # Dear ImGui for RegisterUI
-msbuild windows-credential-provider\CredentialProvider.sln /p:Configuration=Release /p:Platform=x64
-msbuild RegisterUI\RegisterUI.sln /p:Configuration=Release /p:Platform=x64
+msbuild windows-credential-provider\CredentialProvider.sln /p:Configuration=Release /p:Platform=x64 /p:ClientVersion=2.6.0
+msbuild RegisterUI\RegisterUI.sln /p:Configuration=Release /p:Platform=x64 /p:ClientVersion=2.6.0
 dotnet tool install --global wix --version 6.0.2
-wix build installer\Product-configurable.wxs -arch x64 -o DoubleCheck.msi
+wix build installer\Product-configurable.wxs -arch x64 -d Version=2.6.0 -o DoubleCheck.msi
 ```
+
+`ClientVersion` is what the client reports to the server and the file version
+of the DLL and the programs (`Directory.Build.targets`). The MSI needs the
+same version. Without them both are 0.0.1, which does not install over a
+release. The release workflow takes the version from the tag; CI uses one patch
+version after the latest release.
+
+`installer/test-upgrade.ps1` installs an old MSI, lets an upgrade fail and then
+succeed, and checks that the machine is protected after each. CI runs it; run it
+yourself only on a throwaway machine.
 
 ## Testing
 

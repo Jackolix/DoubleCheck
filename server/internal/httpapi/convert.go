@@ -77,7 +77,7 @@ func toMethod(m *store.Method) api.Method {
 
 func toMachine(m *store.Machine) api.Machine {
 	return api.Machine{Id: m.ID, MachineGuid: m.MachineGUID, Hostname: m.Hostname, OsVersion: m.OSVersion,
-		ClientVersion: m.ClientVersion, IpAddress: m.IPAddress, Enabled: m.Enabled, Notes: m.Notes,
+		ClientVersion: m.ClientVersion, Outdated: app.ClientOutdated(m.ClientVersion), IpAddress: m.IPAddress, Enabled: m.Enabled, Notes: m.Notes,
 		RegisteredVia: m.RegisteredVia, TpmAvailable: &m.TPMAvailable, ClockSkewSeconds: m.ClockSkewSeconds,
 		RecoveryCodeAt: m.RecoveryCodeAt, LastSeenAt: m.LastSeenAt, CreatedAt: m.CreatedAt}
 }
