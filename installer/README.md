@@ -1,7 +1,7 @@
 # Windows client installer
 
 WiX source for `DoubleCheck.msi`: the credential provider, RegisterUI, the
-desktop launcher, the recovery script and their registry settings.
+desktop launcher, the updater, the recovery script and their registry settings.
 
 ```powershell
 # after building both Visual Studio solutions in Release|x64

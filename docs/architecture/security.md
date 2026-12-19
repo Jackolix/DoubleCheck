@@ -94,6 +94,29 @@ copy a known TOTP seed onto another user's row.
   the person using it proves who they are with their own second factor, and
   the sign-in is recorded under their name.
 
+### Client updates
+
+The [updater](../deployment/windows-client.md#automatic-updates) installs an MSI
+as SYSTEM, so whoever decides what it installs controls every machine. That is
+not the server:
+
+- **The maintainer signs every client** (RSA-3072, SHA-256) with a key that is
+  kept away from GitHub and from every server. The client has the public keys
+  built in and checks the signature, which covers the version, the size and the
+  SHA-256 of the MSI. Someone who takes over a DoubleCheck server or the
+  network cannot make machines install a program of their own.
+- **GitHub builds the MSI that is signed.** Someone who takes over the
+  repository cannot publish an update alone, but could have a changed MSI signed
+  with the next release if the maintainer does not notice.
+- **No way back:** the updater and the MSI refuse an older version, so a signed
+  client with a known flaw cannot be put back.
+- The MSI is downloaded to a folder that only SYSTEM and administrators can
+  open.
+- The server decides *when* a machine updates, so a server that was taken over
+  can withhold updates.
+- The MSI has no Authenticode signature. Windows shows an unknown publisher when
+  someone installs it by hand.
+
 ### Recovery codes
 
 A [recovery code](../guides/recovery.md#recovery-code) replaces the second

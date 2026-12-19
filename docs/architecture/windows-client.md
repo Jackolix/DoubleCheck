@@ -394,6 +394,40 @@ same version. Without them both are 0.0.1, which does not install over a
 release. The release workflow takes the version from the tag; CI uses one patch
 version after the latest release.
 
+## Updater
+
+`DoubleCheckUpdate.exe` (`RegisterUI/Updater`) is started by the scheduled task
+*DoubleCheck Update* as SYSTEM, every 15 minutes and two minutes after a start
+of Windows. The MSI creates and deletes the task (`/register`, `/unregister`).
+
+1. It skips the run if the last check was less than **Machines check in every**
+   ago (`LastCheck` and `CheckMinutes` under `HKLM\SOFTWARE\DoubleCheck\Update`)
+   and waits up to two minutes, so that not all machines ask at once.
+2. `POST /client/update` reports the client's version. The answer contains a
+   signed manifest if this machine should update now.
+3. It checks the signature against `update-keys.pem`, which is built in, and that
+   the version is newer and DoubleCheck is not switched off. Then it downloads
+   the MSI (`GET /client/update/msi`) and checks size and SHA-256.
+4. A copy of the updater, `Update\DoubleCheckInstall.exe`, runs `msiexec`,
+   because the MSI replaces the updater itself. Then the new updater reports the
+   new version, or the old one the error.
+
+The manifest is this text, and the signature covers every byte of it:
+
+```text
+DoubleCheck client update 1
+version 2.7.0
+size 1241774
+sha256 <64 hex digits>
+```
+
+When the MSI replaces 2.7.0 or later, the old version leaves its files and
+registry values for the new one to overwrite (`NOT UPGRADINGPRODUCTCODE` in
+`Product-configurable.wxs`), so the provider and the filter stay registered.
+Only the DLL is missing for a few milliseconds while Windows Installer exchanges
+it. A file or value that a new version no longer has must therefore be
+removed by that version explicitly.
+
 `installer/test-upgrade.ps1` installs an old MSI, lets an upgrade fail and then
 succeed, and checks that the machine is protected after each. CI runs it; run it
 yourself only on a throwaway machine.

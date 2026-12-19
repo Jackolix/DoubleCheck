@@ -151,6 +151,17 @@ export function SettingsPage() {
         </Group>
 
         <Group title="Machines">
+          <Toggle
+            label="Keep clients up to date"
+            hint={
+              s.auto_update_clients
+                ? "Machines install the client of this server's version by themselves. They never restart, and keep the old client if an update fails."
+                : "Off: nothing installs by itself. Outdated machines are marked under Machines, where you can update them."
+            }
+            checked={s.auto_update_clients}
+            disabled={ro}
+            onChange={(v) => set({ auto_update_clients: v })}
+          />
           <NumberField
             id="hb"
             label="Machines check in every"
@@ -161,6 +172,7 @@ export function SettingsPage() {
             disabled={ro}
             onChange={(v) => set({ client_heartbeat_minutes: v })}
           />
+          <p className="text-xs text-muted-foreground">Machines look for an update then. They check in at most every 15 minutes.</p>
         </Group>
       </div>
 

@@ -94,6 +94,41 @@ func (q *Q) ReportMachine(ctx context.Context, m *Machine) error {
 		m.Hostname, m.OSVersion, m.ClientVersion, m.IPAddress, m.TPMAvailable, m.LastSeenAt, m.UpdatedAt, m.TenantID, m.ID)
 }
 
+// SetUpdateChecked stores that the machine's updater asked for an update.
+func (q *Q) SetUpdateChecked(ctx context.Context, m *Machine) error {
+	return q.execOne(ctx, `UPDATE machines SET client_version = ?, update_checked_at = ?, last_seen_at = ?
+		WHERE tenant_id = ? AND id = ?`, m.ClientVersion, m.UpdateCheckedAt, m.LastSeenAt, m.TenantID, m.ID)
+}
+
+// SetUpdateResult stores how the last update ended, and whether one is requested.
+func (q *Q) SetUpdateResult(ctx context.Context, m *Machine) error {
+	return q.execOne(ctx, `UPDATE machines SET update_requested_at = ?, update_failed_at = ?, update_failed_version = ?,
+			update_error = ?
+		WHERE tenant_id = ? AND id = ?`,
+		m.UpdateRequestedAt, m.UpdateFailedAt, m.UpdateFailedVersion, m.UpdateError, m.TenantID, m.ID)
+}
+
+// RequestUpdates asks machines with one of the client versions to update, or
+// only the one with the ID, and returns how many. Machines that are blocked or
+// whose client has no updater are left out.
+func (q *Q) RequestUpdates(ctx context.Context, tenantID, id string, versions []string, now time.Time) (int, error) {
+	if len(versions) == 0 {
+		return 0, nil
+	}
+	query := `UPDATE machines SET update_requested_at = ? WHERE tenant_id = ? AND enabled = ?
+		AND update_checked_at IS NOT NULL AND client_version IN (?` + strings.Repeat(", ?", len(versions)-1) + `)`
+	args := []any{now, tenantID, true}
+	for _, v := range versions {
+		args = append(args, v)
+	}
+	if id != "" {
+		query += ` AND id = ?`
+		args = append(args, id)
+	}
+	n, err := q.exec(ctx, query, args...)
+	return int(n), err
+}
+
 func (q *Q) TouchMachine(ctx context.Context, tenantID, id string, now time.Time) error {
 	_, err := q.exec(ctx, `UPDATE machines SET last_seen_at = ? WHERE tenant_id = ? AND id = ?`, now, tenantID, id)
 	return err

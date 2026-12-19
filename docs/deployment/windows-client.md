@@ -8,6 +8,7 @@ The client MSI installs:
 | Credential provider filter | Same DLL | Hides the sign-in options that would skip the second factor (the Windows password tile under *Sign-in options*) |
 | Desktop launcher | `C:\Program Files\DoubleCheck\DoubleCheckLogon.exe` | Runs RegisterUI at every sign-in, then starts the desktop, also when RegisterUI is missing, crashes or hangs |
 | Recovery script | `C:\Program Files\DoubleCheck\disable-doublecheck.cmd` | For administrators: takes DoubleCheck out of the sign-in, see [When nobody can sign in](../guides/recovery.md#the-recovery-script) |
+| Updater | `C:\Program Files\DoubleCheck\DoubleCheckUpdate.exe` | Installs new versions from your server, see [Automatic updates](#automatic-updates). Runs as the scheduled task *DoubleCheck Update* |
 | RegisterUI | `C:\Program Files\DoubleCheck\RegisterUI.exe` | Runs at every sign-in before the desktop; enrolls users without a second factor |
 | Settings | `HKLM\SOFTWARE\DoubleCheck\2FA` | Server address, machine credential, log settings |
 
@@ -160,9 +161,49 @@ Then lock the machine: *Sign-in options* must not offer the key icon
 Remote Desktop sign-in, changing an expired password, and your break-glass
 path.
 
+## Automatic updates
+
+From 2.7.0 on, machines can update their client themselves. Every server
+release contains the client of the same version, and machines download it from
+your server; they need no access to GitHub. So you update the server, and the
+machines follow.
+
+1. Roll out client 2.7.0 or later once, the way you installed the client
+   before (see [Upgrade](#upgrade)). Older clients have no updater.
+2. Turn on **Settings → Keep clients up to date**. It is off by default. While
+   it is off, nothing installs by itself, and **Update now** under **Machines**
+   updates one machine or all outdated ones.
+
+A scheduled task asks the server for an update every 15 minutes, or less often
+if you raise **Machines check in every** in the settings. The update installs
+in the background, also while someone works. It never restarts the machine; a
+sign-in screen that is open keeps the old version, and the next one uses the
+new version. Registration and settings stay.
+
+If an update fails, the old client stays installed and keeps working. The
+console shows the reason on the machine's page, and the machine tries again
+when you choose **Try again**, or by itself after 24 hours if **Keep clients up
+to date** is on. A machine where the
+[recovery script](../guides/recovery.md#the-recovery-script) switched
+DoubleCheck off is not updated, because an update would switch it on again.
+
+For details on a machine, as an administrator:
+
+```powershell
+Get-ScheduledTask "DoubleCheck Update"
+Get-Content "C:\Program Files\DoubleCheck\Update\update.log"   # msi.log: the last installation
+& "C:\Program Files\DoubleCheck\DoubleCheckUpdate.exe" /now      # ask the server right away
+```
+
+Machines only install an MSI that the DoubleCheck project has signed, see
+[Security model](../architecture/security.md#client-updates). A server you
+built yourself contains no client and cannot update machines, unless you
+[sign your own](../development.md#releases).
+
 ## Upgrade
 
-Install the new MSI over the old one, without any properties:
+Machines from 2.7.0 on can [do this themselves](#automatic-updates). By hand,
+install the new MSI over the old one, without any properties:
 
 ```powershell
 msiexec /i DoubleCheck.msi /qn
@@ -201,6 +242,10 @@ machine stays protected. This is a property of the new MSI, whatever version it
 replaces. MSIs up to 2.6.0 remove the old version first: when one of those
 fails to install, the machine can be left without DoubleCheck, and Windows
 then accepts the password alone.
+
+While 2.6.1 or an older version is being replaced, the machine is without
+DoubleCheck for less than a second. From 2.7.0 on, the registration stays in
+place, and only the DLL is missing for a few milliseconds while it is exchanged.
 
 The MSI never restarts the machine; `msiexec` returns 3010 if a restart is
 needed to finish. A sign-in screen that is open during the upgrade needs none:

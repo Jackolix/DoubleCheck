@@ -203,12 +203,21 @@ address, client version and whether it reported a TPM.
 
 A machine whose client is older than the server is marked *Outdated*, and
 **Outdated client** lists only those; the overview shows how many there are.
-Server and client are released together with the same version number, so
-install the MSI of the server's version there (see
-[Upgrade](../deployment/windows-client.md#upgrade)). The client reports its
-version each time a sign-in or lock screen appears, so an updated machine stays
-marked until then. Clients up to 2.6.0 cannot tell their real version: the
-console shows *not reported* for them.
+Server and client are released together with the same version number.
+
+Clients from 2.7.0 on can update themselves from your server. With
+**Settings → Keep clients up to date** they do so without you; it is off by
+default. Otherwise use **Update now** on the machine's page, or **Update all
+now** in the list of outdated clients. The machine installs the update the next
+time it checks in (*Update waiting*), without a restart. *Update failed* means
+that the old client is still there and working; the machine's page shows why.
+See [Automatic updates](../deployment/windows-client.md#automatic-updates).
+
+On machines with an older client, install the MSI of the server's version once
+(see [Upgrade](../deployment/windows-client.md#upgrade)). These report their
+version only when a sign-in or lock screen appears, so they stay marked until
+then. Clients up to 2.6.0 cannot tell their real version: the console shows
+*not reported* for them.
 
 A machine whose clock is more than 30 seconds from the server's is marked
 (*Clock 2 minutes behind*). Signing in online works regardless, because codes

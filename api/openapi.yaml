@@ -558,6 +558,43 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /client-updates:
+    post:
+      tags: [machines]
+      operationId: requestClientUpdate
+      summary: Update the Windows client now
+      description: |
+        Machines install the client of the server's version the next time they check in, also when
+        `auto_update_clients` is off. Without `machine_id`: every machine with an outdated client.
+        Blocked machines and clients that are too old to update themselves are left out.
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                machine_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [machines]
+                properties:
+                  machines: { type: integer, description: How many machines will update }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Nothing to install, or the machine cannot update itself
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   # ------------------------------------------------------ enrollment tokens
   /enrollment-tokens:
     get:
@@ -1044,6 +1081,45 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ClientConfigResponse" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /client/update:
+    post:
+      tags: [client]
+      operationId: clientUpdate
+      summary: Ask for an update of the client
+      description: |
+        The machine's updater calls this regularly, and again when an update failed. `manifest` and
+        `signature` are there when the machine should install an update now.
+      security:
+        - machineToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClientUpdateRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientUpdateResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /client/update/msi:
+    get:
+      tags: [client]
+      operationId: clientUpdateMsi
+      summary: Download the MSI of the update
+      security:
+        - machineToken: []
+      responses:
+        "200":
+          description: The MSI that the manifest describes
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /client/users/status:
     post:
@@ -1627,7 +1703,7 @@ components:
     # ------------------------------------------------------------- machines
     Machine:
       type: object
-      required: [id, machine_guid, hostname, os_version, client_version, outdated, ip_address, enabled, notes, registered_via, created_at]
+      required: [id, machine_guid, hostname, os_version, client_version, outdated, update_state, ip_address, enabled, notes, registered_via, created_at]
       properties:
         id: { type: string }
         machine_guid: { type: string }
@@ -1643,6 +1719,12 @@ components:
           description: |
             The client is older than the server; both are released with the same version number.
             Always false when the server is not a release build.
+        update_state: { $ref: "#/components/schemas/ClientUpdateState" }
+        update_error:
+          type: string
+          nullable: true
+          description: Why the last update failed, when `update_state` is `failed`
+        update_failed_at: { type: string, format: date-time, nullable: true }
         ip_address: { type: string }
         enabled: { type: boolean }
         notes: { type: string }
@@ -1666,6 +1748,16 @@ components:
             client is too old or has not been in contact, or the last code was used.
         last_seen_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
+
+    ClientUpdateState:
+      type: string
+      enum: [none, manual, available, waiting, failed]
+      description: |
+        - `none`: the client is up to date
+        - `manual`: outdated and has not asked for an update (too old for that, or just installed), or the server has no MSI
+        - `available`: outdated; installs when an administrator asks for it
+        - `waiting`: installs the next time the machine checks in
+        - `failed`: the last attempt failed; with `auto_update_clients` it is repeated after 24 hours
 
     RecoveryCodes:
       type: object
@@ -1882,7 +1974,7 @@ components:
       description: |
         `enforcement`, `allowed_methods`, `offline_login`, `unlock` and `remote_desktop` are the
         default policy: they apply to every user that no entry of `policies` matches.
-      required: [enforcement, local_accounts, laps_accounts, self_enrollment, self_service_methods, auto_create_users, enrollment_limit, allowed_methods, lockout_threshold, lockout_minutes, offline_login, unlock, remote_desktop, policies, client_heartbeat_minutes]
+      required: [enforcement, local_accounts, laps_accounts, self_enrollment, self_service_methods, auto_create_users, enrollment_limit, allowed_methods, lockout_threshold, lockout_minutes, offline_login, unlock, remote_desktop, policies, client_heartbeat_minutes, auto_update_clients]
       properties:
         enforcement: { $ref: "#/components/schemas/Enforcement" }
         local_accounts: { $ref: "#/components/schemas/LocalAccountPolicy" }
@@ -1913,6 +2005,9 @@ components:
         lockout_minutes: { type: integer, minimum: 1, maximum: 10080 }
         offline_login: { $ref: "#/components/schemas/OfflineLogin" }
         client_heartbeat_minutes: { type: integer, minimum: 1, maximum: 1440 }
+        auto_update_clients:
+          type: boolean
+          description: Machines install the Windows client of the server's version by themselves
 
     # ------------------------------------------------------------ directory
     DirectoryGroup:
@@ -2171,6 +2266,23 @@ components:
         credential_provider_version: { type: string, maxLength: 64 }
         ip_address: { type: string, maxLength: 64 }
         tpm_available: { type: boolean }
+
+    ClientUpdateRequest:
+      type: object
+      required: [client_version]
+      properties:
+        client_version: { type: string, minLength: 1, maxLength: 64 }
+        failed_version: { type: string, maxLength: 64, description: The update to this version just failed }
+        error: { type: string, maxLength: 1024 }
+
+    ClientUpdateResponse:
+      type: object
+      required: [success, check_minutes]
+      properties:
+        success: { type: boolean }
+        check_minutes: { type: integer, description: When to ask again }
+        manifest: { type: string, format: byte, description: "Version, size and SHA-256 of the MSI" }
+        signature: { type: string, format: byte, description: RSA signature (PKCS#1 v1.5 with SHA-256) of the manifest }
 
     ClientConfigResponse:
       allOf:

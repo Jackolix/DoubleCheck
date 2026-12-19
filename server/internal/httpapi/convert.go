@@ -75,11 +75,17 @@ func toMethod(m *store.Method) api.Method {
 		YubikeyPublicId: m.YubiKeyPublicID, CreatedAt: m.CreatedAt, VerifiedAt: m.VerifiedAt, LastUsedAt: m.LastUsedAt}
 }
 
-func toMachine(m *store.Machine) api.Machine {
-	return api.Machine{Id: m.ID, MachineGuid: m.MachineGUID, Hostname: m.Hostname, OsVersion: m.OSVersion,
+// toMachine converts a machine; s are the settings of its tenant.
+func (h *Handler) toMachine(m *store.Machine, s app.Settings) api.Machine {
+	out := api.Machine{Id: m.ID, MachineGuid: m.MachineGUID, Hostname: m.Hostname, OsVersion: m.OSVersion,
 		ClientVersion: m.ClientVersion, Outdated: app.ClientOutdated(m.ClientVersion), IpAddress: m.IPAddress, Enabled: m.Enabled, Notes: m.Notes,
 		RegisteredVia: m.RegisteredVia, TpmAvailable: &m.TPMAvailable, ClockSkewSeconds: m.ClockSkewSeconds,
-		RecoveryCodeAt: m.RecoveryCodeAt, LastSeenAt: m.LastSeenAt, CreatedAt: m.CreatedAt}
+		RecoveryCodeAt: m.RecoveryCodeAt, LastSeenAt: m.LastSeenAt, CreatedAt: m.CreatedAt,
+		UpdateState: api.ClientUpdateState(h.app.UpdateState(m, s))}
+	if out.UpdateState == app.UpdateFailed {
+		out.UpdateError, out.UpdateFailedAt = strPtr(m.UpdateError), m.UpdateFailedAt
+	}
+	return out
 }
 
 func toToken(t *store.EnrollmentToken) api.EnrollmentToken {
@@ -116,7 +122,7 @@ func toSettings(s app.Settings, members map[string]int) api.Settings {
 		SelfEnrollment: s.SelfEnrollment, SelfServiceMethods: s.SelfServiceMethods, AutoCreateUsers: s.AutoCreateUsers,
 		EnrollmentLimit:  api.EnrollmentLimit{Enabled: s.EnrollmentLimit.Enabled, Days: s.EnrollmentLimit.Days},
 		LockoutThreshold: s.LockoutThreshold,
-		LockoutMinutes:   s.LockoutMinutes, ClientHeartbeatMinutes: s.ClientHeartbeatMinutes}
+		LockoutMinutes:   s.LockoutMinutes, ClientHeartbeatMinutes: s.ClientHeartbeatMinutes, AutoUpdateClients: s.AutoUpdateClients}
 	for _, p := range s.Policies {
 		out.Policies = append(out.Policies, toPolicy(p, members))
 	}
@@ -160,7 +166,7 @@ func fromSettings(in api.Settings) app.Settings {
 		SelfEnrollment: in.SelfEnrollment, SelfServiceMethods: in.SelfServiceMethods, AutoCreateUsers: in.AutoCreateUsers,
 		EnrollmentLimit:  app.EnrollmentLimit{Enabled: in.EnrollmentLimit.Enabled, Days: in.EnrollmentLimit.Days},
 		LockoutThreshold: in.LockoutThreshold,
-		LockoutMinutes:   in.LockoutMinutes, ClientHeartbeatMinutes: in.ClientHeartbeatMinutes}
+		LockoutMinutes:   in.LockoutMinutes, ClientHeartbeatMinutes: in.ClientHeartbeatMinutes, AutoUpdateClients: in.AutoUpdateClients}
 	for _, p := range in.Policies {
 		s.Policies = append(s.Policies, fromPolicy(p))
 	}

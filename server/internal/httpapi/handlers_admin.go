@@ -178,9 +178,13 @@ func (h *Handler) ListMachines(ctx context.Context, req api.ListMachinesRequestO
 	if err != nil {
 		return nil, err
 	}
+	settings, err := h.app.GetSettings(ctx, actor(ctx).TenantID)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]api.Machine, len(ms))
 	for i := range ms {
-		items[i] = toMachine(&ms[i])
+		items[i] = h.toMachine(&ms[i], settings)
 	}
 	return api.ListMachines200JSONResponse{Items: items, Total: total, Page: page, PageSize: size}, nil
 }
@@ -190,7 +194,11 @@ func (h *Handler) GetMachine(ctx context.Context, req api.GetMachineRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	return api.GetMachine200JSONResponse(toMachine(m)), nil
+	settings, err := h.app.GetSettings(ctx, m.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	return api.GetMachine200JSONResponse(h.toMachine(m, settings)), nil
 }
 
 func (h *Handler) UpdateMachine(ctx context.Context, req api.UpdateMachineRequestObject) (api.UpdateMachineResponseObject, error) {
@@ -198,7 +206,23 @@ func (h *Handler) UpdateMachine(ctx context.Context, req api.UpdateMachineReques
 	if err != nil {
 		return nil, err
 	}
-	return api.UpdateMachine200JSONResponse(toMachine(m)), nil
+	settings, err := h.app.GetSettings(ctx, m.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateMachine200JSONResponse(h.toMachine(m, settings)), nil
+}
+
+func (h *Handler) RequestClientUpdate(ctx context.Context, req api.RequestClientUpdateRequestObject) (api.RequestClientUpdateResponseObject, error) {
+	id := ""
+	if req.Body.MachineId != nil {
+		id = req.Body.MachineId.String()
+	}
+	n, err := h.app.RequestClientUpdate(ctx, actor(ctx), id)
+	if err != nil {
+		return nil, err
+	}
+	return api.RequestClientUpdate200JSONResponse{Machines: n}, nil
 }
 
 func (h *Handler) DeleteMachine(ctx context.Context, req api.DeleteMachineRequestObject) (api.DeleteMachineResponseObject, error) {

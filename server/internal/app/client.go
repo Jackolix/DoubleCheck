@@ -44,6 +44,7 @@ func (a *App) Heartbeat(ctx context.Context, ms *MachineSession, in HeartbeatInp
 		m.OSVersion = truncate(in.OSVersion, 256)
 	}
 	if in.ClientVersion != "" {
+		a.auditClientVersion(ctx, ms, in.ClientVersion, in.IP)
 		m.ClientVersion = truncate(in.ClientVersion, 64)
 	}
 	if in.IP != "" {

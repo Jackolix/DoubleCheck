@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -69,6 +70,28 @@ func (h *Handler) ClientHeartbeat(ctx context.Context, req api.ClientHeartbeatRe
 
 func (h *Handler) ClientConfig(ctx context.Context, _ api.ClientConfigRequestObject) (api.ClientConfigResponseObject, error) {
 	return api.ClientConfig200JSONResponse{Success: true, ServerConfig: clientConfig(h.app.Config(machineFrom(ctx)))}, nil
+}
+
+func (h *Handler) ClientUpdate(ctx context.Context, req api.ClientUpdateRequestObject) (api.ClientUpdateResponseObject, error) {
+	b := req.Body
+	o, err := h.app.CheckUpdate(ctx, machineFrom(ctx), app.UpdateCheck{ClientVersion: b.ClientVersion,
+		FailedVersion: deref(b.FailedVersion), Error: deref(b.Error), IP: info(ctx).IP})
+	if err != nil {
+		return nil, err
+	}
+	out := api.ClientUpdate200JSONResponse{Success: true, CheckMinutes: o.CheckMinutes}
+	if o.Manifest != nil {
+		out.Manifest, out.Signature = &o.Manifest, &o.Signature
+	}
+	return out, nil
+}
+
+func (h *Handler) ClientUpdateMsi(_ context.Context, _ api.ClientUpdateMsiRequestObject) (api.ClientUpdateMsiResponseObject, error) {
+	msi, err := h.app.ClientMSIFile()
+	if err != nil {
+		return nil, err
+	}
+	return api.ClientUpdateMsi200ApplicationoctetStreamResponse{Body: bytes.NewReader(msi), ContentLength: int64(len(msi))}, nil
 }
 
 func (h *Handler) ClientUserStatus(ctx context.Context, req api.ClientUserStatusRequestObject) (api.ClientUserStatusResponseObject, error) {

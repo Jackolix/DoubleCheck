@@ -67,6 +67,7 @@ type Settings struct {
 	RemoteDesktop          string          `json:"remote_desktop"`
 	Policies               []Policy        `json:"policies"`
 	ClientHeartbeatMinutes int             `json:"client_heartbeat_minutes"`
+	AutoUpdateClients      bool            `json:"auto_update_clients"` // machines install the client of this server's version
 }
 
 // EnrollmentLimit is how long users may put off setting up the second factor
@@ -132,6 +133,7 @@ func DefaultSettings() Settings {
 		RemoteDesktop:          RDPSame,
 		Policies:               []Policy{},
 		ClientHeartbeatMinutes: 15,
+		AutoUpdateClients:      false,
 	}
 }
 

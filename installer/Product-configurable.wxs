@@ -163,7 +163,9 @@
     </Feature>
 
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="DoubleCheck" />
+      <Directory Id="INSTALLFOLDER" Name="DoubleCheck">
+        <Directory Id="UpdateFolder" Name="Update" />
+      </Directory>
     </StandardDirectory>
 
     <StandardDirectory Id="System64Folder" />
@@ -204,6 +206,25 @@
       <!-- Enrolls users without a second factor -->
       <Component Id="RegisterUIApp" Guid="1F7F60A6-0319-4402-8728-26F40F0757BF">
         <File Id="RegisterUI.exe" Source="..\RegisterUI\x64\Release\RegisterUI.exe" KeyPath="yes" />
+      </Component>
+
+      <!-- Keeps the client up to date: a scheduled task runs it as SYSTEM -->
+      <Component Id="Updater" Guid="7E0C5A92-43BD-4D17-A8F6-1B92E4C7D035">
+        <File Id="DoubleCheckUpdate.exe" Source="..\RegisterUI\x64\Release\DoubleCheckUpdate.exe" KeyPath="yes" />
+      </Component>
+
+      <!-- The updater's log and the MSI it installs as SYSTEM, for administrators only. A user
+           who could open its files could also block the updates. -->
+      <Component Id="UpdateDirectory" Directory="UpdateFolder" Guid="C4D81F3B-6A27-4E95-9D0C-5F72B8A1E649">
+        <CreateFolder>
+          <PermissionEx Sddl="O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
+        </CreateFolder>
+        <RegistryValue Root="HKLM" Key="SOFTWARE\DoubleCheck\Installer" Name="UpdateFolder" Type="integer" Value="1" KeyPath="yes" />
+        <RemoveFile Id="RemoveUpdateFiles" Name="*" On="uninstall" />
+        <!-- In this order: the program folder is only empty without this one -->
+        <RemoveFolder Id="RemoveFolder1Update" On="uninstall" />
+        <RemoveFolder Id="RemoveFolder2Program" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveRegistryKey Root="HKLM" Key="SOFTWARE\DoubleCheck\Update" Action="removeOnUninstall" />
       </Component>
 
       <!--
@@ -317,8 +338,28 @@
                   Execute="deferred"
                   Impersonate="no"
                   Return="check" />
+
+    <!--
+      The updater's scheduled task. It is created last, when nothing can fail
+      any more: after a failed installation the old version's task is untouched.
+    -->
+    <CustomAction Id="RegisterUpdateTask" FileRef="DoubleCheckUpdate.exe" ExeCommand="/register" Execute="commit" Impersonate="no" Return="ignore" />
+    <CustomAction Id="UnregisterUpdateTask" FileRef="DoubleCheckUpdate.exe" ExeCommand="/unregister" Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <!--
+      UPGRADINGPRODUCTCODE: a newer version is removing this one. Then this one
+      leaves its files and registry values for the new version to overwrite.
+      Otherwise the sign-in would have neither version for about half a second,
+      and a sign-in screen that opens just then would offer the password alone.
+      A file, value or component that a version no longer has must therefore be
+      removed by that version (RemoveFile, RemoveRegistryValue with On="install").
+    -->
     <InstallExecuteSequence>
-      <Custom Action="RestoreUserinit" After="RemoveRegistryValues" Condition="REMOVE~=&quot;ALL&quot;" />
+      <RemoveRegistryValues Condition="NOT UPGRADINGPRODUCTCODE" />
+      <RemoveFiles Condition="NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RestoreUserinit" After="RemoveRegistryValues" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="UnregisterUpdateTask" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RegisterUpdateTask" Before="InstallFinalize" Condition="NOT REMOVE~=&quot;ALL&quot;" />
     </InstallExecuteSequence>
   </Package>
 </Wix>

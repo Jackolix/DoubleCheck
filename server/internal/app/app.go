@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Jackolix/DoubleCheck/server/internal/clientmsi"
 	"github.com/Jackolix/DoubleCheck/server/internal/config"
 	"github.com/Jackolix/DoubleCheck/server/internal/secrets"
 	"github.com/Jackolix/DoubleCheck/server/internal/store"
@@ -29,6 +30,9 @@ type App struct {
 	Keys  *secrets.Keyring
 	Cfg   *config.Config
 	Log   *slog.Logger
+	// ClientMSI is the Windows client that machines update themselves with;
+	// nil when the server was built without one.
+	ClientMSI *clientmsi.Package
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
 

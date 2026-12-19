@@ -62,6 +62,8 @@ function Get-State {
         'filter registered'   = Test-Path "$auth\Credential Provider Filters\$filter"
         'DLL registered'      = (Get-ItemProperty "HKLM:\SOFTWARE\Classes\CLSID\$provider\InprocServer32" -ErrorAction SilentlyContinue).'(default)'
         'Userinit'            = (Get-ItemProperty $winlogon).Userinit
+        'updater'             = Get-Hash "$programs\DoubleCheckUpdate.exe"
+        'updater task'        = "$((Get-ScheduledTask 'DoubleCheck Update' -ErrorAction SilentlyContinue).Actions.Execute)"
         'ServerEndpoint'      = $values.ServerEndpoint
         'HideOtherProviders'  = $values.HideOtherProviders
         'registration'        = $values.UpgradeTest
@@ -93,6 +95,24 @@ function Stop-DllUser($process) {
     if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
 }
 
+# Looks all the time whether the sign-in is protected, and notes when it is not
+function Start-Watch {
+    $code = "`$f = [IO.File]::CreateText('$work\watch'); `$f.AutoFlush = `$true; `$f.WriteLine('started'); `$hklm = [Microsoft.Win32.Registry]::LocalMachine;" +
+            "while (`$true) { foreach (`$k in 'Credential Providers\$provider', 'Credential Provider Filters\$filter') {" +
+            "`$r = `$hklm.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\' + `$k); if (`$r) { `$r.Close() } else { `$f.WriteLine(`$k) } } }"
+    Remove-Item "$work\watch" -ErrorAction SilentlyContinue
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+    $process = Start-Process powershell.exe "-NoProfile -EncodedCommand $encoded" -PassThru -WindowStyle Hidden
+    for ($i = 0; $i -lt 60 -and -not (Test-Path "$work\watch"); $i++) { Start-Sleep -Milliseconds 500 }
+    $process
+}
+function Stop-Watch($process) {  # returns what was missing at some moment
+    $process.Kill(); $process.WaitForExit()
+    $lines = @(Get-Content "$work\watch")
+    Check 'the sign-in was watched' $lines[0] 'started'
+    @($lines | Select-Object -Skip 1 | Select-Object -Unique) -join ', '
+}
+
 # Windows Installer's automation interface, which PowerShell can only call by name
 function Invoke-Com($object, [string]$name, [object[]]$arguments, [string]$kind = 'InvokeMethod') {
     $object.GetType().InvokeMember($name, $kind, $null, $object, $arguments)
@@ -115,6 +135,13 @@ function Get-UpgradeCode([string]$path) {
     Close-Com
 }
 
+# Since 2.7.0 an old version leaves its registration for the new one to overwrite
+function Test-KeepsRegistration([string]$path) {
+    $condition = Invoke-MsiSql (Open-Msi $path 0) "SELECT ``Condition`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'RemoveRegistryValues'"
+    Close-Com
+    "$condition" -like '*UPGRADINGPRODUCTCODE*'
+}
+
 # A copy of the new MSI that fails at the very end, after everything is installed
 function New-FailingMsi {
     $path = Join-Path $work 'failing.msi'
@@ -135,6 +162,7 @@ function New-FailingMsi {
 }
 
 $user = $null
+$watch = $null
 $userinitBefore = (Get-ItemProperty $winlogon).Userinit
 try {
     Write-Host "--- Install $(Split-Path $Old -Leaf)"
@@ -154,8 +182,12 @@ try {
 
     Write-Host '--- An upgrade that succeeds, while the DLL is in use'
     $user = Start-DllUser
+    $watch = Start-Watch
     $code = Invoke-Msi 'upgrade' "/i `"$New`""
     Check "the upgrade succeeds ($code)" ($code -in 0, 3010) $true
+    $missing = Stop-Watch $watch
+    if (Test-KeepsRegistration $Old) { Check 'registered all the time during the upgrade' $missing '' }
+    else { Write-Host "      not registered for a moment (this old version removes itself first): $missing" }
     Stop-DllUser $user
     $after = Get-State
     foreach ($key in 'provider registered', 'filter registered', 'DLL registered', 'Userinit', 'ServerEndpoint', 'HideOtherProviders', 'registration') {
@@ -164,7 +196,9 @@ try {
         Check "after the upgrade: $key" $after[$key] $expected
     }
     Check 'after the upgrade: installed versions' $after['installed versions'] $NewVersion
-    foreach ($file in $dll, "$programs\RegisterUI.exe", "$programs\DoubleCheckLogon.exe") {
+    Check 'after the upgrade: who can open the Update folder' ((Get-Acl "$programs\Update").Access.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -join ' ') 'S-1-5-18 S-1-5-32-544'
+    Check 'after the upgrade: updater task' $after['updater task'] "`"$programs\DoubleCheckUpdate.exe`""
+    foreach ($file in $dll, "$programs\RegisterUI.exe", "$programs\DoubleCheckLogon.exe", "$programs\DoubleCheckUpdate.exe") {
         Check "after the upgrade: version of $(Split-Path $file -Leaf)" (Get-Item $file).VersionInfo.FileVersion $NewVersion
     }
     Check-Restart 'after the upgrade'
@@ -183,9 +217,12 @@ try {
     Check 'after uninstalling: sign-in DLL' $after['sign-in DLL'] 'missing'
     Check 'after uninstalling: provider registered' $after['provider registered'] $false
     Check 'after uninstalling: filter registered' $after['filter registered'] $false
+    Check 'after uninstalling: updater task' $after['updater task'] ''
+    Check 'after uninstalling: program folder' (Test-Path $programs) $false
     Check 'after uninstalling: Userinit' $after['Userinit'] "$env:SystemRoot\system32\userinit.exe,"
 }
 finally {
+    if ($watch -and -not $watch.HasExited) { $watch.Kill() }
     if ($user -and -not $user.HasExited) { $user.Kill() }
     if ((Get-State)['installed versions']) {
         $null = Invoke-Msi 'cleanup-new' "/x `"$New`""
