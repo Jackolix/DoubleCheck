@@ -6,6 +6,8 @@ The client MSI installs:
 |---|---|---|
 | Credential provider | `C:\Windows\System32\CredentialProvider.dll` | Asks for the second factor on the sign-in screen and over RDP |
 | Credential provider filter | Same DLL | Hides the sign-in options that would skip the second factor (the Windows password tile under *Sign-in options*) |
+| Desktop launcher | `C:\Program Files\DoubleCheck\DoubleCheckLogon.exe` | Runs RegisterUI at every sign-in, then starts the desktop, also when RegisterUI is missing, crashes or hangs |
+| Recovery script | `C:\Program Files\DoubleCheck\disable-doublecheck.cmd` | For administrators: takes DoubleCheck out of the sign-in, see [When nobody can sign in](../guides/recovery.md#the-recovery-script) |
 | RegisterUI | `C:\Program Files\DoubleCheck\RegisterUI.exe` | Runs at every sign-in before the desktop; enrolls users without a second factor |
 | Settings | `HKLM\SOFTWARE\DoubleCheck\2FA` | Server address, machine credential, log settings |
 
@@ -128,7 +130,7 @@ Test-Path C:\Windows\System32\CredentialProvider.dll
 (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon").Userinit
 ```
 
-The last line should end in `RegisterUI.exe,`. After the next sign-in screen
+The last line should end in `DoubleCheckLogon.exe,`. After the next sign-in screen
 the machine appears in the console under **Machines**.
 
 The filter is registered when this returns `True`:
@@ -155,29 +157,17 @@ the console afterwards to revoke its credential.
 
 ## Recovery
 
-If a machine cannot reach the server and has no offline secret for a user, that
-user cannot pass the second factor on that machine. Keep a
-[break-glass account](../guides/administration.md#break-glass-accounts) that is
-exempt from the second factor, and test it.
-
-Because the Windows password tile is hidden, plan how to get into a machine
-whose DoubleCheck sign-in does not work at all:
-
-| Path | Needs |
-|---|---|
-| **Safe Mode** (default, `SafeModeBreakGlass` = 1): start Safe Mode, for example *Shift* + *Restart* on the sign-in screen → Troubleshoot → Advanced options → Startup Settings. All Windows sign-in options are back. | Console access and a Windows password (the BitLocker recovery key, if Windows asks for it) |
-| **Remote registry or management tool:** set `HideOtherProviders` to `0` under `HKLM\SOFTWARE\DoubleCheck\2FA` (password tile back, DoubleCheck still offered) or `TwoFAEnabled` to `0` (DoubleCheck off). Applies at the next sign-in screen. | Administrator rights on the machine over the network |
-| **Uninstall** remotely (Intune, Configuration Manager, `msiexec /x`) | The same |
-
-Safe Mode is open to anyone at the console who knows a password. Where that
-is not acceptable (shared or unattended machines), install with
-`SAFE_MODE_BREAK_GLASS=0` and rely on the other paths.
-
+The Windows password tile is hidden, so plan how to get into a machine whose
+DoubleCheck sign-in does not work, before you roll out the client.
+[When nobody can sign in](../guides/recovery.md) has the preparations, the ways
+in (Safe Mode, over the network, from the recovery environment) and the way back.
 
 ## Logs
 
 - Credential provider: `C:\ProgramData\DoubleCheck\logs\credprov.log`
 - Filter decisions (which sign-in options were hidden, or why none): component `CustomFilter` in `C:\ProgramData\DoubleCheck\logs\application.log`
+- Desktop launcher: one line per sign-in (how RegisterUI ended, and whether the desktop was started),
+  `C:\ProgramData\DoubleCheck\logs\logon-<DOMAIN>_<user>.log`
 - RegisterUI: one file per Windows account,
   `C:\ProgramData\DoubleCheck\logs\registerui-<DOMAIN>_<user>.log` (for a local
   account, `<DOMAIN>` is the computer name). RegisterUI runs as the signed-in

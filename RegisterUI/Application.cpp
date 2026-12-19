@@ -22,6 +22,7 @@ RenderSystem* g_currentRenderSystem = nullptr;
 void launchexplorer()
 {
     if (Preview::Enabled()) return;
+    if (Launch::LauncherWaits()) return; // DoubleCheckLogon.exe starts it when this process ends
     ShellExecute(NULL, NULL, L"C:\\Windows\\System32\\userinit.exe", NULL, NULL, SW_HIDE);
 }
 
@@ -48,6 +49,7 @@ void RefuseAndSignOut() {
     logger.LogWarning("Second factor required but enrollment not allowed - signing out", "Application");
     logger.Flush();
     if (Preview::Enabled()) return;
+    Launch::SignedOutFlag() = true;
     MessageBoxW(nullptr,
         L"A second factor is required for this account. Contact your administrator to set one up.",
         L"DoubleCheck", MB_OK | MB_ICONWARNING | MB_SYSTEMMODAL);

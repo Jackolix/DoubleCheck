@@ -99,4 +99,6 @@ jobs:
           wix build Product-configurable.wxs -arch x64 -o DoubleCheck-$version.msi
       - uses: softprops/action-gh-release@v2
         with:
-          files: installer/DoubleCheck-*.msi
+          files: |
+            installer/DoubleCheck-*.msi
+            installer/recovery/disable-doublecheck.cmd

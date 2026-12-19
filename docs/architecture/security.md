@@ -116,10 +116,16 @@ handed to DoubleCheck, which asks only for the second factor.
   = 1 the filter hides nothing in Safe Mode. Anyone at the console who knows a
   password can start Safe Mode (for example *Shift* + *Restart* on the sign-in
   screen) and sign in without the second factor. Set `SAFE_MODE_BREAK_GLASS=0`
-  where console access is a concern and use an exempt account for recovery.
+  where console access is a concern, test it on your Windows version (Windows
+  may not load DoubleCheck in Safe Mode at all), and plan the
+  [other ways in](../guides/recovery.md).
 - **Local administrators can turn the protection off** (`TwoFAEnabled`,
   `HideOtherProviders`, `AllowedProviders`, uninstall), as they can for any
-  local security software. They can also change the LAPS policy values the
+  local security software. The
+  [recovery script](../guides/recovery.md#the-recovery-script) makes
+  the same changes and needs the same rights. Without BitLocker, anyone who can
+  start the machine from another disk can make them too. Administrators can also
+  change the LAPS policy values the
   client reads to tell which account LAPS manages, and the recorded time of the
   last second factor.
 - **The LAPS-managed account signs in with its password alone when the server
@@ -157,6 +163,10 @@ handed to DoubleCheck, which asks only for the second factor.
   password of a not-yet-enrolled account can enroll first. Roll out with
   *Enrolled users only*, enroll accounts quickly, or turn self-enrollment off
   and enroll in the console.
+- **Enrollment can be put off.** If RegisterUI is ended, crashes or cannot reach
+  the server, the desktop starts without the enrollment, so that a fault in it
+  locks nobody out. The next sign-in asks again. An enrolled user's second
+  factor is not affected: the sign-in screen has checked it by then.
 - **Offline secrets on machines without a TPM** can be read by local
   administrators of that machine. Require a TPM for offline sign-in.
 - **Rate limits are per replica.** With N replicas an attacker gets N times the

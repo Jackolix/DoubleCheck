@@ -5,7 +5,8 @@
 | Component | Runs as | Source |
 |---|---|---|
 | Credential provider and filter (`CredentialProvider.dll`) | LogonUI, SYSTEM | `windows-credential-provider/` |
-| RegisterUI (`RegisterUI.exe`) | The signed-in user, instead of `userinit.exe` | `RegisterUI/` |
+| Desktop launcher (`DoubleCheckLogon.exe`) | The signed-in user, instead of `userinit.exe` | `RegisterUI/Launcher/` |
+| RegisterUI (`RegisterUI.exe`) | The signed-in user, started by the desktop launcher | `RegisterUI/` |
 
 ### Credential provider
 
@@ -262,13 +263,30 @@ account's primary second factor, for step 8 of the sign-in.
 
 ### RegisterUI
 
-The installer sets `Winlogon\Userinit` to `RegisterUI.exe,`. RegisterUI runs
-after every sign-in, asks the server whether the user needs to enroll, and if
+The installer sets `Winlogon\Userinit` to `DoubleCheckLogon.exe,`. Windows
+shows no desktop unless that program starts `userinit.exe`, so it is small, has
+no dependencies and does little: it runs `RegisterUI.exe --sign-in`, waits for
+it, and starts the desktop.
+
+| RegisterUI | Then |
+|---|---|
+| ends with any exit code but `0x4443`, a crash included | desktop |
+| ends with `0x4443` (`Launch::kExitSignedOut`): it signs the user out | no desktop |
+| is missing or does not start | desktop |
+| has a window that does not respond for a minute, or no window for two minutes | it is ended, desktop |
+| Safe Mode and `SafeModeBreakGlass` ≠ 0 | not started, desktop |
+
+If `userinit.exe` does not start, it tries `explorer.exe`. Starting the
+desktop when RegisterUI fails does not skip a second factor: the credential
+provider has asked for it before. It skips an enrollment that was due, as
+*Continue to desktop* does; the next sign-in asks again.
+
+RegisterUI runs after every sign-in, asks the server whether the user needs to enroll, and if
 so shows the enrollment screens (Dear ImGui on Direct3D 11, filling the
 primary display): QR code for an authenticator app, or programming a YubiKey
 OATH credential, whichever of the two the account's policy allows. Afterwards,
-and immediately when nothing is to do, it starts `userinit.exe`, which starts
-the desktop.
+and immediately when nothing is to do, it ends, and the launcher starts the
+desktop.
 
 Requests to the server and commands to the YubiKey run on their own threads
 (`BackgroundTask.h`, `EnrollmentJobs.cpp`), so the screens keep drawing. The
@@ -281,6 +299,15 @@ The screens can be worked on without a server or a sign-in: see
 [RegisterUI/README.md](../../RegisterUI/README.md#working-on-the-screens).
 
 The MSI restores the standard `Userinit` value on uninstall.
+
+### Recovery script
+
+`installer/recovery/disable-doublecheck.cmd` undoes what connects DoubleCheck
+to the sign-in, for machines nobody can sign in to: it deletes the filter's key
+under `Credential Provider Filters`, sets `Disabled` = 1 on the provider's key
+under `Credential Providers`, and sets `Userinit` back. `/restore` does the
+opposite, and the MSI removes `Disabled` when it installs. See
+[When nobody can sign in](../guides/recovery.md).
 
 ## Registry
 
@@ -346,6 +373,21 @@ Check with the filter on:
   `TwoFARequireForRdp` = 0 it signs in as before.
 - An expired password can still be changed (`CPUS_CHANGE_PASSWORD`).
 - Safe Mode shows the password tile (`SafeModeBreakGlass` = 1) or not (0).
+
+Check the way to the desktop (`logon-*.log` says what the launcher did):
+
+- With `RegisterUI.exe` renamed, and with another program in its place that
+  crashes, a sign-in still ends on the desktop.
+- Ending RegisterUI in Task Manager during an enrollment starts the desktop.
+- An account that needs a second factor but may not enroll is signed out.
+- Signing in in Safe Mode starts the desktop without RegisterUI.
+
+Check the recovery script in each of its ways: on the running Windows, in Safe
+Mode, with `/computer`, and with `/offline` from the recovery environment, also
+on a BitLocker drive. Sign in with the password alone, run it with `/restore`,
+and sign in with the second factor again. CI runs
+`installer\recovery\test-recovery.ps1`, which checks the registry changes and
+the launcher's decisions, but no real sign-in.
 
 Check the password step (see [Password check](#password-check)) with a local
 account, a domain account, and a Microsoft or Entra ID account if you use

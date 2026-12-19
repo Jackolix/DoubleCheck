@@ -1,15 +1,23 @@
 #pragma once
 
-// How RegisterUI was started.
+// How RegisterUI was started, and what it tells the program that started it.
 //
-//   RegisterUI.exe         as Winlogon's Userinit, after every sign-in: set up a
-//                          second factor if the account needs one, then start
-//                          the desktop (userinit.exe)
-//   RegisterUI.exe --add   by the user, from the Start menu: add another second
-//                          factor after a code of one they have, in a window.
-//                          Never starts userinit.exe or signs out.
+//   RegisterUI.exe --sign-in  by DoubleCheckLogon.exe (Launcher/), which is
+//                             Winlogon's Userinit, after every sign-in: set up
+//                             a second factor if the account needs one, then
+//                             end. DoubleCheckLogon.exe starts the desktop
+//                             (userinit.exe), also when RegisterUI crashed.
+//   RegisterUI.exe            the same, but starts the desktop itself: for
+//                             machines whose Userinit still names RegisterUI
+//   RegisterUI.exe --add      by the user, from the Start menu: add another
+//                             second factor after a code of one they have, in
+//                             a window. Never starts userinit.exe or signs out.
 
 namespace Launch {
+
+// Exit code of "this user is being signed out: do not start the desktop".
+// Every other exit code, a crash included, lets the desktop start.
+constexpr int kExitSignedOut = 0x4443;
 
 inline bool& AddModeFlag() {
     static bool add = false;
@@ -17,5 +25,18 @@ inline bool& AddModeFlag() {
 }
 
 inline bool AddMode() { return AddModeFlag(); }
+
+// DoubleCheckLogon.exe waits for this process and starts the desktop.
+inline bool& LauncherWaitsFlag() {
+    static bool waits = false;
+    return waits;
+}
+
+inline bool LauncherWaits() { return LauncherWaitsFlag(); }
+
+inline bool& SignedOutFlag() {
+    static bool signedOut = false;
+    return signedOut;
+}
 
 } // namespace Launch

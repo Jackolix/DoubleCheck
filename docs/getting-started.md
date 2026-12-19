@@ -85,4 +85,5 @@ From now on the sign-in asks for a 6-digit code after the password.
 - Import users from [Active Directory or Entra ID](guides/directory-sync.md).
 - Roll out the client with [Group Policy, Intune or SCCM](deployment/windows-client.md).
 - Turn on [two-factor sign-in for the console](guides/administration.md#console-sign-in) itself.
-- Keep a [break-glass account](guides/administration.md#break-glass-accounts).
+- Keep a [break-glass account](guides/administration.md#break-glass-accounts), and prepare for
+  [the day nobody can sign in](guides/recovery.md).

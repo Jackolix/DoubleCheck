@@ -74,7 +74,7 @@ jobs:
       - uses: microsoft/setup-msbuild@v2
       - name: Build credential provider
         run: msbuild windows-credential-provider\CredentialProvider.sln /p:Configuration=Release /p:Platform=x64 /m /verbosity:minimal
-      - name: Build RegisterUI
+      - name: Build RegisterUI and DoubleCheckLogon
         run: msbuild RegisterUI\RegisterUI.sln /p:Configuration=Release /p:Platform=x64 /m /verbosity:minimal
       - name: Build MSI
         run: |
@@ -86,6 +86,10 @@ jobs:
           name: DoubleCheck-msi
           path: installer/DoubleCheck.msi
           retention-days: 14
+      # Last: it starts the desktop of the CI machine's account
+      - name: Test the recovery script and the desktop launcher
+        shell: powershell
+        run: .\installer\recovery\test-recovery.ps1
 
   image:
     name: Container image builds

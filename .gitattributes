@@ -1,0 +1,3 @@
+# cmd.exe misreads labels in files with LF line ends. Stored with CRLF, so that
+# a raw download from GitHub works too.
+*.cmd -text

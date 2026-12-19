@@ -18,6 +18,7 @@
 - [Second factors](guides/second-factors.md): authenticator apps, YubiKey OATH and Yubico OTP.
 - [Offline sign-in](guides/offline-sign-in.md): how laptops sign in without the server, and what that trusts.
 - [Directory sync](guides/directory-sync.md): Active Directory and Entra ID.
+- [When nobody can sign in](guides/recovery.md): what to prepare, the ways into a machine, and the recovery script.
 
 ## Architecture
 

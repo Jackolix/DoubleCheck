@@ -1,17 +1,17 @@
 # RegisterUI
 
-The enrollment app of the DoubleCheck Windows client. The installer registers
-it as Winlogon `Userinit`, so it runs in the user's session after every
-sign-in, before the desktop:
+The enrollment app of the DoubleCheck Windows client. `DoubleCheckLogon.exe`
+(`Launcher/`), which the installer registers as Winlogon `Userinit`, runs it in
+the user's session after every sign-in, before the desktop. When RegisterUI
+ends, crashes or hangs, the launcher starts the desktop (`userinit.exe`):
 
-- User has a second factor, is exempt, or none is required: start
-  `userinit.exe` immediately.
+- User has a second factor, is exempt, or none is required: end immediately.
 - User needs one and may enroll here: show the enrollment screens
-  (authenticator app with QR code, or YubiKey OATH), then start
-  `userinit.exe`.
-- User needs one but may not enroll: sign out.
+  (authenticator app with QR code, or YubiKey OATH), then end.
+- User needs one but may not enroll: sign out, and tell the launcher not to
+  start the desktop (`Launch.h`).
 - The server does not answer: say so and keep asking. *Continue to desktop*
-  starts `userinit.exe` without enrolling.
+  ends without enrolling.
 
 The server is asked before any window exists. The window appears when there is
 something to set up, or when the answer takes longer than 1.5 seconds.
@@ -37,6 +37,7 @@ msbuild RegisterUI.sln /p:Configuration=Release /p:Platform=x64
 
 | File | Role |
 |---|---|
+| `Launcher/DoubleCheckLogon.cpp` | Winlogon's `Userinit`: runs RegisterUI, then starts the desktop. No dependencies, keep it small |
 | `Application.cpp` | Start-up decision (see above) and main loop |
 | `UIManager.cpp` | The enrollment screens and what they wait for |
 | `Widgets.cpp` | What the screens are built from: buttons, rows, the code boxes, icons |

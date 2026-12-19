@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  DoubleCheck Windows client: credential provider + RegisterUI.
+  DoubleCheck Windows client: credential provider, RegisterUI and what starts the desktop.
 
   msiexec /i DoubleCheck.msi /qn SERVER_ENDPOINT="https://2fa.example.com/api/v1" ENROLLMENT_TOKEN="dce_..."
 
@@ -77,7 +77,20 @@
         <File Id="THIRD_PARTY_NOTICES.txt" Source="..\THIRD_PARTY_NOTICES.txt" />
       </Component>
 
-      <!-- RegisterUI runs at every sign-in (see WinlogonUserinit) and enrolls users without a second factor -->
+      <!--
+        Winlogon starts this at every sign-in (see WinlogonUserinit). It runs
+        RegisterUI and then the desktop, also when RegisterUI is missing or crashes.
+      -->
+      <Component Id="DesktopLauncher" Guid="A4E1D6B2-7C35-4F08-9B6D-2E81C05F7A39">
+        <File Id="DoubleCheckLogon.exe" Source="..\RegisterUI\x64\Release\DoubleCheckLogon.exe" KeyPath="yes" />
+      </Component>
+
+      <!-- For administrators, when nobody can sign in: takes DoubleCheck out of the sign-in -->
+      <Component Id="RecoveryScript" Guid="D90B4C7E-16A8-4B52-8E3F-70C92AD5B184">
+        <File Id="disable_doublecheck.cmd" Name="disable-doublecheck.cmd" Source="recovery\disable-doublecheck.cmd" KeyPath="yes" />
+      </Component>
+
+      <!-- Enrolls users without a second factor -->
       <Component Id="RegisterUIApp" Guid="1F7F60A6-0319-4402-8728-26F40F0757BF">
         <File Id="RegisterUI.exe" Source="..\RegisterUI\x64\Release\RegisterUI.exe" KeyPath="yes" />
       </Component>
@@ -99,9 +112,11 @@
 
     <ComponentGroup Id="RegistryComponents" Directory="INSTALLFOLDER">
       <Component Id="CredentialProviderRegistry" Guid="CCAE088E-7902-471B-A7E1-200DD5B06AFA">
-        <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}">
-          <RegistryValue Type="string" Value="DoubleCheck" />
+        <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}" ForceDeleteOnUninstall="yes">
+          <RegistryValue Type="string" Value="DoubleCheck" KeyPath="yes" />
         </RegistryKey>
+        <!-- Left by disable-doublecheck.cmd: installing turns the provider on again. -->
+        <RemoveRegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}" Name="Disabled" />
         <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\CLSID\{5fd3d285-0dd9-4362-8855-e0abaacd4af6}">
           <RegistryValue Type="string" Value="DoubleCheck" />
         </RegistryKey>
@@ -164,10 +179,10 @@
         </CreateFolder>
       </Component>
 
-      <!-- Start RegisterUI instead of userinit.exe; RegisterUI starts userinit.exe itself. -->
+      <!-- Start DoubleCheckLogon instead of userinit.exe; it runs RegisterUI, then userinit.exe. -->
       <Component Id="WinlogonUserinit" Guid="0E223FA2-AE76-4EEA-B004-83FE2D0D1986">
         <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon">
-          <RegistryValue Name="Userinit" Type="string" Value="[INSTALLFOLDER]RegisterUI.exe," />
+          <RegistryValue Name="Userinit" Type="string" Value="[INSTALLFOLDER]DoubleCheckLogon.exe," />
         </RegistryKey>
       </Component>
     </ComponentGroup>

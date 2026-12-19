@@ -146,21 +146,24 @@ user is with you.
 
 ### Break-glass accounts
 
-Keep a way to sign in when the server is down and a machine has no offline
-secret, and test it regularly:
+Keep a way to sign in when something is broken, and test it regularly:
 
-- a local administrator per machine, managed by Windows LAPS (see
-  [The account managed by Windows LAPS](#the-account-managed-by-windows-laps)), or
-- a domain account that is **exempt** from the second factor, with a long
-  password kept in a safe.
+- **When the server is down** and a machine has no offline secret: a local
+  administrator per machine, managed by Windows LAPS (see
+  [The account managed by Windows LAPS](#the-account-managed-by-windows-laps)).
+  No other account signs in with its password alone then.
+- **When second factors do not work, but the server does:** a domain account
+  that is **exempt** from the second factor, with a long password kept in a
+  safe. It does not work while the server is down, because the machine asks the
+  server whether an account is exempt.
 
 A local account cannot be exempted before it has signed in once, because
 DoubleCheck only learns about it then; use LAPS or the *Password only* setting
-for local break-glass accounts.
+for local break-glass accounts. Only LAPS works without the server.
 
 The Windows password tile is hidden on protected machines, so these accounts
 sign in on the DoubleCheck tile too; if that tile itself does not work, see
-[Recovery](../deployment/windows-client.md#recovery).
+[When nobody can sign in](recovery.md).
 
 ## Machines
 

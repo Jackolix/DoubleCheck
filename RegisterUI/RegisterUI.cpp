@@ -45,7 +45,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
     return ::DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
-// --add, see Launch.h
+// --sign-in and --add, see Launch.h
 static void ReadLaunchArguments()
 {
     int count = 0;
@@ -56,6 +56,8 @@ static void ReadLaunchArguments()
     {
         if (std::wstring(arguments[i]) == L"--add")
             Launch::AddModeFlag() = true;
+        else if (std::wstring(arguments[i]) == L"--sign-in")
+            Launch::LauncherWaitsFlag() = true;
     }
     LocalFree(arguments);
 }
@@ -113,6 +115,9 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
             result = 0;
         }
     }
+
+    if (Launch::SignedOutFlag())
+        result = Launch::kExitSignedOut;
 
     // A request that is still on its way must not hold up the desktop, and
     // must not find the services it uses torn down under it (BackgroundTask.h)

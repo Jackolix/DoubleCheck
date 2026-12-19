@@ -65,8 +65,9 @@ For Windows Server and the cloud setup, see [Getting started](docs/getting-start
 > [!IMPORTANT]
 > DoubleCheck changes how people get into their PCs. Try it on a test machine
 > first, keep a [break-glass account](docs/guides/administration.md#break-glass-accounts),
-> and read the [known limits](docs/architecture/security.md#known-limits). The
-> MSI is not code-signed yet, so Windows may warn about it.
+> plan for [when nobody can sign in](docs/guides/recovery.md), and read the
+> [known limits](docs/architecture/security.md#known-limits). The MSI is not
+> code-signed yet, so Windows may warn about it.
 
 ## How a sign-in works
 
@@ -108,7 +109,8 @@ check the code against a secret sealed by their TPM. See
 - Deployment: [Windows Server](docs/deployment/windows-server.md), [Docker](docs/deployment/docker.md),
   [Cloud (multi-tenant)](docs/deployment/cloud.md), [Windows client](docs/deployment/windows-client.md)
 - Guides: [Administration](docs/guides/administration.md), [Policies](docs/guides/policies.md), [Second factors](docs/guides/second-factors.md),
-  [Offline sign-in](docs/guides/offline-sign-in.md), [Directory sync](docs/guides/directory-sync.md)
+  [Offline sign-in](docs/guides/offline-sign-in.md), [Directory sync](docs/guides/directory-sync.md),
+  [When nobody can sign in](docs/guides/recovery.md)
 - [Architecture](docs/architecture/overview.md), [Security model](docs/architecture/security.md)
 - Reference: [Configuration](docs/reference/configuration.md), [Command line](docs/reference/cli.md), [API](docs/reference/api.md)
 - [Development](docs/development.md)
