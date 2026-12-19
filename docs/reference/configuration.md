@@ -9,7 +9,7 @@ Invalid settings stop the server with a list of all problems.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DOUBLECHECK_MODE` | `single` | `single` (one tenant) or `multi` (tenants, requires PostgreSQL) |
+| `DOUBLECHECK_MODE` | `single` | `single` (one tenant) or `multi` (tenants, requires PostgreSQL; [experimental](../deployment/cloud.md)) |
 | `DOUBLECHECK_DATA_DIR` | `%ProgramData%\DoubleCheck` on Windows, `./data` elsewhere, `/data` in the container | Database (SQLite), master key, setup token, service logs |
 | `DOUBLECHECK_DATABASE_URL` | `sqlite://<data dir>/doublecheck.db` | `sqlite:///path/file.db`, `sqlite://C:/path/file.db` or `postgres://user:pass@host:5432/db?sslmode=require` |
 | `DOUBLECHECK_LISTEN` | `:8080` | Listen address |

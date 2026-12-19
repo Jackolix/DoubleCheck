@@ -1,6 +1,7 @@
 # DoubleCheck as a multi-tenant cloud service: several stateless replicas
 # behind Caddy, one PostgreSQL. Tenants are reached at <slug>.$DOMAIN, the
-# platform console at $DOMAIN.
+# platform console at $DOMAIN. Experimental: not tested enough yet for
+# production.
 #
 #   export DOMAIN=2fa.example.com
 #   export DB_PASSWORD=$(openssl rand -base64 24)

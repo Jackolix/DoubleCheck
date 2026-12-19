@@ -26,7 +26,7 @@ at the console, over Remote Desktop, and on laptops that are offline.
 - **Policies per directory group.** Decide who is asked, how often and with
   what, for groups from Active Directory or Entra ID.
 - **Your own server.** One binary with the web console built in, as a Windows
-  service, a Docker container or a multi-tenant cloud service.
+  service or a Docker container. Multi-tenant hosting is experimental.
 
 | Every user's status at a glance | Second factors and offline machines per user |
 |---|---|
@@ -36,7 +36,7 @@ at the console, over Remote Desktop, and on laptops that are offline.
 
 ## Ways to run the server
 
-| | Windows Server | Docker | Cloud (multi-tenant) |
+| | Windows Server | Docker | Cloud (multi-tenant, experimental) |
 |---|---|---|---|
 | Install | `doublecheck.exe service install` | `docker compose up -d` | N replicas behind a load balancer |
 | Database | SQLite (built in) or PostgreSQL | SQLite volume or PostgreSQL | PostgreSQL |
@@ -60,7 +60,9 @@ administrator. Then:
 3. Sign in to that machine. DoubleCheck asks you to enroll an authenticator
    app or YubiKey, and asks for a code at every later sign-in.
 
-For Windows Server and the cloud setup, see [Getting started](docs/getting-started.md).
+For Windows Server, see [Getting started](docs/getting-started.md). The
+[multi-tenant cloud setup](docs/deployment/cloud.md) is not tested enough yet for
+production.
 
 > [!IMPORTANT]
 > DoubleCheck changes how people get into their PCs. Try it on a test machine
@@ -100,14 +102,14 @@ check the code against a secret sealed by their TPM. See
 | [`windows-credential-provider/`](windows-credential-provider) | Credential provider DLL (C++) |
 | [`RegisterUI/`](RegisterUI) | Enrollment app that runs at sign-in (C++, Dear ImGui) |
 | [`installer/`](installer) | WiX MSI for the Windows client |
-| [`deploy/`](deploy) | Docker Compose files for single-tenant and cloud setups |
+| [`deploy/`](deploy) | Docker Compose files for single-tenant and cloud (experimental) setups |
 | [`docs/`](docs) | Documentation |
 
 ## Documentation
 
 - [Getting started](docs/getting-started.md)
 - Deployment: [Windows Server](docs/deployment/windows-server.md), [Docker](docs/deployment/docker.md),
-  [Cloud (multi-tenant)](docs/deployment/cloud.md), [Windows client](docs/deployment/windows-client.md)
+  [Cloud (multi-tenant, experimental)](docs/deployment/cloud.md), [Windows client](docs/deployment/windows-client.md)
 - Guides: [Administration](docs/guides/administration.md), [Policies](docs/guides/policies.md), [Second factors](docs/guides/second-factors.md),
   [Offline sign-in](docs/guides/offline-sign-in.md), [Directory sync](docs/guides/directory-sync.md),
   [When nobody can sign in](docs/guides/recovery.md)

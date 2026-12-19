@@ -8,7 +8,7 @@
 
 - [Windows Server](deployment/windows-server.md): the server as a Windows service with SQLite.
 - [Docker](deployment/docker.md): single tenant with SQLite or PostgreSQL.
-- [Cloud (multi-tenant)](deployment/cloud.md): several replicas, PostgreSQL, one tenant per customer.
+- [Cloud (multi-tenant)](deployment/cloud.md): experimental; several replicas, PostgreSQL, one tenant per customer.
 - [Windows client](deployment/windows-client.md): the MSI, enrollment tokens, Group Policy, Intune, SCCM.
 
 ## Guides

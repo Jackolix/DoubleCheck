@@ -1,5 +1,10 @@
 # Cloud (multi-tenant)
 
+> [!WARNING]
+> Multi-tenant hosting is experimental. It is not tested enough yet to run it
+> for customers in production. For one organization, use
+> [Windows Server](windows-server.md) or [Docker](docker.md).
+
 In multi mode one deployment serves many organizations ("tenants"). Each
 tenant has its own users, machines, settings, directory sync, audit log and
 administrators, and its own data encryption key.
