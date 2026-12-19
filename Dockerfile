@@ -4,7 +4,7 @@
 #   docker run -p 8080:8080 -v doublecheck-data:/data doublecheck
 
 # ---- web console ---------------------------------------------------------
-FROM node:24-alpine AS web
+FROM node:25-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
