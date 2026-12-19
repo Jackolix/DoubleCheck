@@ -3,12 +3,14 @@ name: Release
 # Pushes to main publish ghcr.io/<owner>/doublecheck:main.
 #
 # A release takes two steps, because the server contains the Windows client and
-# machines only install a client that the maintainer has signed:
+# machines only install a client that is signed:
 #
-# 1. The tag vX.Y.Z builds the MSI and attaches it to a draft release.
-# 2. scripts/publish-release.sh signs the MSI on the maintainer's computer and
-#    publishes the draft. That publishes the image as :X.Y.Z, :X.Y and :latest,
-#    and attaches the server binaries, each with the signed MSI in it.
+# 1. The tag vX.Y.Z builds the MSI, signs it and attaches it to a draft release.
+# 2. Publishing the draft publishes the image as :X.Y.Z, :X.Y and :latest, and
+#    attaches the server binaries, each with the signed MSI in it.
+#
+# The key is the secret UPDATE_KEY of the environment "release", which only tags
+# v* can use. Only the job "sign" gets it; keep third-party actions out of there.
 on:
   push:
     branches: [main]
@@ -129,3 +131,24 @@ jobs:
           files: |
             installer/DoubleCheck-*.msi
             installer/recovery/disable-doublecheck.cmd
+
+  sign:
+    needs: msi
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Sign the client
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          mkdir "$RUNNER_TEMP/sign"
+          gh release download "$GITHUB_REF_NAME" --pattern "DoubleCheck-$version.msi" --dir "$RUNNER_TEMP/sign"
+          (umask 077; printf '%s\n' "$UPDATE_KEY" > "$RUNNER_TEMP/key.pem")
+          trap 'rm -f "$RUNNER_TEMP/key.pem"' EXIT
+          scripts/sign-client.sh "$version" "$RUNNER_TEMP/sign/DoubleCheck-$version.msi" "$RUNNER_TEMP/key.pem" "$RUNNER_TEMP/sign"
+          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/sign/update.txt" "$RUNNER_TEMP/sign/update.sig" --clobber

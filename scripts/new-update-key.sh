@@ -6,9 +6,10 @@
 #
 # openssl asks for a passphrase to protect the file with. Whoever has the file
 # and the passphrase can install programs as SYSTEM on every machine with
-# DoubleCheck: keep both out of the repository and out of GitHub, and keep a
-# copy of the file offline. Without the key there are no more automatic updates;
-# a second key made beforehand, whose file is kept elsewhere, takes over then.
+# DoubleCheck: keep both out of the repository, and a copy of the file offline.
+# Without the key there are no more automatic updates; a second key made
+# beforehand, whose file is kept elsewhere, takes over then. How GitHub gets the
+# key: docs/development.md, Releases.
 set -eu
 
 [ $# -eq 1 ] || { sed -n '2,13p' "$0"; exit 2; }

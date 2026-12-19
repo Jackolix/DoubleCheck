@@ -100,14 +100,15 @@ The [updater](../deployment/windows-client.md#automatic-updates) installs an MSI
 as SYSTEM, so whoever decides what it installs controls every machine. That is
 not the server:
 
-- **The maintainer signs every client** (RSA-3072, SHA-256) with a key that is
-  kept away from GitHub and from every server. The client has the public keys
-  built in and checks the signature, which covers the version, the size and the
-  SHA-256 of the MSI. Someone who takes over a DoubleCheck server or the
+- **Every client is signed** (RSA-3072, SHA-256) when a release is built. No
+  server has the key. The client has the public keys built in and checks the
+  signature, which covers the version, the size and the SHA-256 of the MSI. Someone who takes over a DoubleCheck server or the
   network cannot make machines install a program of their own.
-- **GitHub builds the MSI that is signed.** Someone who takes over the
-  repository cannot publish an update alone, but could have a changed MSI signed
-  with the next release if the maintainer does not notice.
+- **GitHub builds and signs the MSI.** The key is a secret that only the signing
+  job of a release can read. Someone who takes over the maintainer's GitHub
+  account can still release a signed client of their own, so updates are as
+  trustworthy as that account. A reserve key that is not on GitHub can then
+  replace the stolen one.
 - **No way back:** the updater and the MSI refuse an older version, so a signed
   client with a known flaw cannot be put back.
 - The MSI is downloaded to a folder that only SYSTEM and administrators can

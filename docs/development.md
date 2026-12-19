@@ -112,23 +112,25 @@ python3 scripts/third-party-notices.py
 ## Releases
 
 The server contains the Windows client, and machines only install a client that
-is signed with a key in `RegisterUI/Updater/update-keys.pem`. The key stays off
-GitHub, so one step of a release runs on the maintainer's computer:
+is signed with a key in `RegisterUI/Updater/update-keys.pem`:
 
-1. Push the tag `vX.Y.Z`. GitHub builds the MSI and a draft release.
-2. Write the release notes into the draft.
-3. Sign and publish:
-
-   ```bash
-   scripts/publish-release.sh X.Y.Z ~/somewhere/doublecheck-update-key.pem
-   ```
-
-   GitHub then builds the container image and the server programs with the
-   signed MSI in them. Images built from `main` contain no client.
+1. Push the tag `vX.Y.Z`. GitHub builds the MSI, signs it and makes a draft
+   release.
+2. Write the release notes into the draft and publish it. GitHub then builds the
+   container image and the server programs with the signed MSI in them. Images
+   built from `main` contain no client.
 
 Create a key once with `scripts/new-update-key.sh FILE` and commit the changed
-`update-keys.pem`. Create a second one as a reserve and keep its file somewhere
-else: machines only accept keys that were in the client they already have. If
+`update-keys.pem`. On GitHub, the key is the secret `UPDATE_KEY` of the
+environment `release`, which only tags `v*` can use. This asks for the key's
+passphrase and stores the key there:
+
+```bash
+key=$(openssl pkey -in FILE) && printf '%s\n' "$key" | gh secret set UPDATE_KEY --env release
+```
+
+Create a second key as a reserve and keep its file away from GitHub and from the
+first one: machines only accept keys that were in the client they already have. If
 the only key is lost, every machine needs an MSI installed by hand again. To
 retire a key that may have been stolen, release a client without it, signed with
 the other key.

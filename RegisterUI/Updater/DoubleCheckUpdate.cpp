@@ -9,7 +9,7 @@
 //
 // What is installed runs as SYSTEM on every machine, so the server is not
 // trusted with it: the update comes with a manifest (version, size and SHA-256
-// of the MSI) that is signed with a key only the maintainer has. The public
+// of the MSI) that is signed with a key that no server has. The public
 // keys are in this program (update-keys.pem). Older versions are refused here
 // and by the MSI.
 //

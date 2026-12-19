@@ -4,7 +4,7 @@
 #   scripts/sign-client.sh 2.7.0 DoubleCheck-2.7.0.msi KEY FOLDER
 #
 # Writes update.txt (version, size and SHA-256 of the MSI) and update.sig (the
-# signature of update.txt) to FOLDER. Releases use scripts/publish-release.sh.
+# signature of update.txt) to FOLDER. The release workflow does this.
 set -eu
 
 [ $# -eq 4 ] || { sed -n '2,7p' "$0"; exit 2; }
