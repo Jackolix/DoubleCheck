@@ -15,6 +15,7 @@
 #include "NetworkService.h"
 #include "CredentialUIManager.h"
 #include "CredentialUtilityManager.h"
+#include "CodePrompt.h"
 #include <windows.h>
 #include <strsafe.h>
 #include <shlguid.h>
@@ -40,6 +41,8 @@ struct RemoteLogon
         password.clear();
     }
 };
+
+class CustomProvider;
 
 class CustomCredential : public ICredentialProviderCredential2,
                          public ICredentialProviderCredentialWithFieldOptions,
@@ -145,6 +148,9 @@ public:
         _In_opt_ const RemoteLogon* pRemoteLogon);
     CustomCredential();
 
+    // The provider that lists this tile; it outlives the listing (nullptr after)
+    void SetProvider(_In_opt_ CustomProvider* pProvider) { _pProvider = pProvider; }
+
     // Friend functions
     friend DWORD WINAPI YubiKeyOATHThread(LPVOID lpParam);
 
@@ -162,6 +168,11 @@ private:
                               bool fRequestOfflineSecret, AuthResponse& authResponse);
     HRESULT SwitchToOtpStep();
     HRESULT SwitchToSmartOtpStep();
+    bool OpenCodeWindow(bool fYubiKey);
+    bool CheckYubiKeyCode(const std::wstring& code, bool fOffline, std::wstring& status);
+    void CodeWindowFinished(CodePrompt::Result result);
+    bool HasAcceptedCode() const;
+    bool TakeAcceptedCode();
     void ResetToPasswordStep(bool fForgetRemotePassword);
     HRESULT PerformSeamlessYubiKeyAuth(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
                                        PWSTR* ppwszOptionalStatusText,
@@ -181,7 +192,7 @@ private:
     bool WaitForYubiKey(IQueryContinueWithStatus* pqcws);
     bool HasTypedCode() const;
     bool HasTypedRecoveryCode() const;
-    bool SignInWithRecoveryCode();
+    bool SignInWithRecoveryCode(const std::wstring& code);
 
     // Post-login helper
     void SetPostLogin2FARequired();
@@ -283,4 +294,11 @@ private:
 
     // Parent window handle for dialogs
     HWND                                    _hwndParent;
+
+    // The boxes for the code (see OpenCodeWindow): whom to ask for the submit,
+    // and when a code was accepted (GetTickCount64; 0 without one)
+    CustomProvider*                         _pProvider;
+    ULONGLONG                               _ullCodeAccepted;
+    bool                                    _fCodeWindowFailed;      // ask for the YubiKey in Connect() instead
+    bool                                    _fWindowKeyOffline;      // the window reads the key for the PC's time
 };

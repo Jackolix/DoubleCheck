@@ -25,6 +25,9 @@ CustomProvider::CustomProvider() :
     _cpus(CPUS_INVALID),
     _pCredProviderUserArray(nullptr),
     _fServerConnected(false),
+    _pEvents(nullptr),
+    _upAdviseContext(0),
+    _pSubmitCredential(nullptr),
     _fHasRemoteLogon(false),
     _fAutoLogonRemote(false),
     _dwRemoteCredential(CREDENTIAL_PROVIDER_NO_DEFAULT)
@@ -35,6 +38,7 @@ CustomProvider::CustomProvider() :
 
 CustomProvider::~CustomProvider()
 {
+    UnAdvise();
     _ReleaseEnumeratedCredentials();
     _remoteLogon.Clear();
 
@@ -123,15 +127,46 @@ HRESULT CustomProvider::SetSerialization(
 }
 
 HRESULT CustomProvider::Advise(
-    _In_ ICredentialProviderEvents* /*pcpe*/,
-    _In_ UINT_PTR /*upAdviseContext*/)
+    _In_ ICredentialProviderEvents* pcpe,
+    _In_ UINT_PTR upAdviseContext)
 {
-    return E_NOTIMPL;
+    UnAdvise();
+    if (pcpe == nullptr)
+    {
+        return E_INVALIDARG;
+    }
+    _pEvents = pcpe;
+    _pEvents->AddRef();
+    _upAdviseContext = upAdviseContext;
+    return S_OK;
 }
 
 HRESULT CustomProvider::UnAdvise()
 {
-    return E_NOTIMPL;
+    if (_pEvents != nullptr)
+    {
+        _pEvents->Release();
+        _pEvents = nullptr;
+    }
+    _pSubmitCredential = nullptr;
+    return S_OK;
+}
+
+// LogonUI has no call to submit a tile. It lists the tiles anew, and
+// GetCredentialCount names this one as the default to sign in with.
+HRESULT CustomProvider::SubmitCredential(_In_ const CustomCredential* pCredential)
+{
+    if (_pEvents == nullptr)
+    {
+        return E_UNEXPECTED;
+    }
+    _pSubmitCredential = pCredential;
+    const HRESULT hr = _pEvents->CredentialsChanged(_upAdviseContext);
+    if (FAILED(hr))
+    {
+        _pSubmitCredential = nullptr;
+    }
+    return hr;
 }
 
 HRESULT CustomProvider::GetFieldDescriptorCount(
@@ -189,6 +224,18 @@ HRESULT CustomProvider::GetCredentialCount(
         _fAutoLogonRemote = false;
     }
 
+    // The boxes for the code accepted one (SubmitCredential)
+    for (DWORD i = 0; _pSubmitCredential != nullptr && i < *pdwCount; i++)
+    {
+        if (_credentials[i] == _pSubmitCredential)
+        {
+            *pdwDefault = i;
+            *pbAutoLogonWithDefault = TRUE;
+            break;
+        }
+    }
+    _pSubmitCredential = nullptr;
+
     return S_OK;
 }
 
@@ -240,6 +287,7 @@ void CustomProvider::_ReleaseEnumeratedCredentials()
     {
         if (credential != nullptr)
         {
+            credential->SetProvider(nullptr); // LogonUI may keep the tile longer
             credential->Release();
         }
     }
@@ -274,6 +322,7 @@ HRESULT CustomProvider::_EnumerateCredentials()
                 {
                     _dwRemoteCredential = static_cast<DWORD>(_credentials.size());
                 }
+                pCredential->SetProvider(this);
                 _credentials.push_back(pCredential);
                 hr = S_OK;
             }
@@ -307,6 +356,7 @@ HRESULT CustomProvider::_EnumerateUserCredentials()
                     hr = pCredential->Initialize(_cpus, s_rgCredProvFieldDescriptors, s_rgFieldStatePairs, pCredUser);
                     if (SUCCEEDED(hr))
                     {
+                        pCredential->SetProvider(this);
                         _credentials.push_back(pCredential);
                     }
                     else

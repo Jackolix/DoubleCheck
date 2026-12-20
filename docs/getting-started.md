@@ -95,9 +95,9 @@ enter the first code:
 ![Confirmation that the second factor is set up, with a button to continue to the desktop](images/enroll-done-light.png)
 
 The user now appears under **Users** as *Enrolled*. From now on the sign-in asks
-for a 6-digit code after the password:
+for a 6-digit code after the password. The last digit submits it:
 
-![Windows sign-in screen of Alex Miller with a field for the verification code](images/signin-code.png)
+![Windows sign-in screen of Alex Miller with six boxes for the code from the authenticator app](images/signin-code.png)
 
 ## Next steps
 

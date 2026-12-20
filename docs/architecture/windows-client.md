@@ -17,6 +17,7 @@ CLSID `{5fd3d285-0dd9-4362-8855-e0abaacd4af6}`.
 |---|---|
 | `CustomProvider.cpp` | Enumerates tiles; on first use registers the machine (`/client/register`) |
 | `CustomCredential.cpp` | The sign-in steps: password → user status → code or YubiKey → serialization |
+| `CodePrompt.cpp` | The [code window](#code-window): six boxes, the recovery code, the YubiKey steps |
 | `CustomFilter.cpp` | Credential provider filter: hides the other sign-in options, redirects Remote Desktop credentials |
 | `NetworkService.cpp` | WinHTTP client for the client API |
 | `LocalSecretManager.cpp` | Offline secrets: TPM sealing, DPAPI fallback, expiry, replay protection |
@@ -41,19 +42,19 @@ Sign-in steps, on each submit (`Connect`, then `GetSerialization`):
    password-only local or LAPS account), or an unlock that the policy lets through (see
    [Unlocking](#unlocking)) → step 9.
 5. No factor yet → let the sign-in continue; RegisterUI enrolls before the desktop.
-6. YubiKey OATH primary → read the code from the key and verify without
-   showing a field. If the key is not connected, `Connect` asks for it and
-   waits (up to two minutes, with *Cancel*). Cancelling, a key that gives no
-   code, or a code that the server refuses lead to the code field, where the
-   user connects the key and submits again, or types a code of another second
-   factor. The sign-in never continues without an accepted code. The request
-   is the `POST /client/auth/verify` of step 7, so the key's secret arrives
-   for offline sign-in the same way.
-7. Otherwise show the code field (for a LAPS-managed account in *technician's
-   code* mode also the field for the technician's user name); verify with
-   `POST /client/auth/verify`.
-   A typed code with the form of a [recovery code](#recovery-code) is checked on
-   the machine instead, whether or not the server can be reached.
+6. YubiKey OATH primary → the [code window](#code-window) asks for the key if
+   it is not connected (for up to two minutes), and for the touch if the key
+   wants one, reads the code and verifies it. A key that gives no code and a
+   code that the server refuses can be tried again, or the user types a code of
+   another second factor. The sign-in never continues without an accepted code.
+   The request is the `POST /client/auth/verify` of step 7, so the key's secret
+   arrives for offline sign-in the same way.
+7. Otherwise the code window shows the six boxes; verify with
+   `POST /client/auth/verify`. The code field on the tile is there instead for a
+   Yubico OTP, for a LAPS-managed account in *technician's code* mode (with the
+   field for the technician's user name), and where there is no window.
+   A [recovery code](#recovery-code) is checked on the machine instead, whether
+   or not the server can be reached. The code field tells it apart by its form.
 8. Server unreachable (no answer, or a 502, 503 or 504 of a proxy before it: one
    without `X-Server-Time`, see `IsServerAnswer`) → the LAPS-managed account continues with its password;
    everyone else needs a code that matches the offline secret, if any. The
@@ -64,9 +65,8 @@ Sign-in steps, on each submit (`Connect`, then `GetSerialization`):
    factor cannot enroll then and is refused until the server answers. If the
    server's last answer named a time-based YubiKey as the account's primary
    factor and the machine holds an offline secret for the account, the client
-   reads the key as in step 6 (wait in `Connect`, touch, code field when it
-   fails) and checks the code against that secret. Otherwise it shows the
-   code field.
+   reads the key as in step 6 and checks the code against that secret.
+   Otherwise it shows the code field.
 9. Hand the credential to Windows. If Windows refuses the sign-in
    (`ReportResult`), the tile goes back to step 1.
 
@@ -76,12 +76,41 @@ step 1 has passed. Each status request, answered or not, decides anew whether
 the YubiKey is read for the server or for the offline secret
 (`UpdateOfflineYubiKey`). If that changes between a touch in `Connect` and
 `GetSerialization`, the code is dropped and the tile asks for the touch again.
+With the code window, `Connect` leaves the key alone.
+
+### Code window
+
+A tile can only have the fields that Windows offers, and none of them is a row
+of boxes. So `CodePrompt` puts a window of its own over the tile, in the place
+of the password field: a layered window owned by LogonUI's (`OnCreatingWindow`),
+drawn with GDI+ in the look of the sign-in screen.
+
+- `GetSerialization` opens it after the password was accepted and returns
+  `CPGSR_NO_CREDENTIAL_NOT_FINISHED`. LogonUI runs on; the window gets its
+  messages on the same thread. Only reading the YubiKey has a thread of its own.
+- The window calls back with what was typed or read, and the checks are the same
+  ones as for the code field. It closes when one accepts.
+- LogonUI has no call to submit a tile. `CustomProvider::SubmitCredential` calls
+  `CredentialsChanged`, `GetCredentialCount` then names the tile as the default
+  to sign in with, and `GetSerialization` finds the accepted code
+  (`TakeAcceptedCode`). An accepted code counts once, for ten seconds, and only
+  for the password and user name it was given for.
+- Esc goes back one step and in the end to the password. Two minutes without
+  input, another tile, or the end of the tile close the window, and the sign-in
+  starts with the password again.
+
+The code field is still there as the way without the window. It is used when the
+window cannot be shown, with `CodeWindow` = 0 (see [Registry](#registry)), and
+after a crash: while the window is open, `CodeWindowOpen` has a value for the
+process. If a process ends and leaves its value there, the next LogonUI uses the
+code field until it ends itself.
 
 ### Recovery code
 
-The machine's code (see [Security](security.md#recovery-codes)) is typed into
-the code field. `RecoveryCode::LooksLike` tells it apart by its form: 20 letters
-and digits, which no other code has. `NetworkService::SyncRecoveryCode` sends
+The machine's code (see [Security](security.md#recovery-codes)) has its own
+field in the code window, behind *Use a recovery code*. The code field takes it
+too: `RecoveryCode::LooksLike` tells it apart by its form, 20 letters and
+digits, which no other code has. `NetworkService::SyncRecoveryCode` sends
 `POST /client/recovery-code` with the ID of the code the machine has and the
 last use, if it was not reported yet. An answer with a `verifier` is a new code:
 the client stores it and asks again, which confirms it. This happens when the
@@ -383,6 +412,7 @@ opposite, and the MSI removes `Disabled` when it installs. See
 | `ServerAsksAtComputer`, `ServerAsksOverRdp` | Client | 0: the server asks nobody for a second factor at this place on this machine, as of its last answer. Used only while it cannot be reached |
 | `HideOtherProviders` | MSI (`HIDE_OTHER_PROVIDERS`) | 1: the filter hides the other sign-in options; 0: exemption |
 | `AllowedProviders` | Administrator (REG_MULTI_SZ) | Provider CLSIDs that stay available; replaces the default list (FIDO2) |
+| `CodeWindow` | Administrator | 0: no [code window](#code-window), the tile has the code field. Missing: the window |
 | `SafeModeBreakGlass` | MSI (`SAFE_MODE_BREAK_GLASS`) | 1: the filter does nothing in Safe Mode |
 | `LoggingLevel`, `LoggingLocalFile`, `LoggingSendToServer` | MSI | Logging |
 
@@ -393,6 +423,9 @@ time step.
 `HKLM\SOFTWARE\DoubleCheck\2FA\Recovery` (SYSTEM and Administrators only):
 `Code` (ID and verifier of the unused recovery code) and `Used` (the last used
 one, by whom and when, and whether the server knows).
+
+`HKLM\SOFTWARE\DoubleCheck\2FA\CodeWindowOpen`: one value per process that shows
+the [code window](#code-window) right now. Gone after a restart of Windows.
 
 `HKLM\SOFTWARE\DoubleCheck\2FA\Sessions\<SID>`: `LastSecondFactor` (time of the
 account's last accepted second factor on this machine), `ComputerSignIn`,
@@ -522,6 +555,18 @@ them:
   who may sign in through Remote Desktop but not locally gets in.
 - Selecting another tile and coming back starts with the password again.
 
+Check the code window:
+
+- A wrong code turns the boxes red and empties them; the right one signs in by
+  itself. Esc leads back to the password field, which is empty.
+- Selecting another tile closes the window. Coming back starts with the password.
+- The YubiKey steps with touch policy `NEVER` and `ALWAYS`: the key connected
+  before and during the step, no touch, the wrong key, and *Try again*.
+- With LogonUI ended in the middle (`Stop-Process -Name LogonUI` from a
+  session as SYSTEM), the next sign-in uses the code field, the one after a
+  restart the window again. With `CodeWindow` = 0 it is always the field.
+- Over Remote Desktop, the window sits below the user name.
+
 Check the places with a policy for the machine that does not ask at the
 computer, but over Remote Desktop:
 
@@ -553,8 +598,7 @@ sign-in:
   account, Activity shows *Offline sign-in enabled*, and `Sessions\<SID>` has
   `PrimaryMethod` = `yubikey_totp`.
 - Without network: sign-in and unlock ask for the key (and the touch) and get
-  in; without the key, *Connect your YubiKey to sign in* waits, and *Cancel*
-  leads to the code field that asks for the key.
+  in; without the key, *Insert your YubiKey* waits.
 - Without network and with the PC's clock set an hour forward: the key still
   signs in. Do this in a virtual machine; setting the clock back afterwards
   blocks offline sign-in until that hour has passed.
@@ -577,8 +621,8 @@ Check the recovery code:
 - Without network: the Windows password and then the code sign in. Locking and
   unlocking with the same code works, also after the PC slept. After a sign-out
   or a restart the same code is refused, and so it is for another account.
-- With a YubiKey as the second factor, *Cancel* while the tile waits for the key
-  leads to the code field, and the code works there.
+- With a YubiKey as the second factor, *Use a code instead* and then *Use a
+  recovery code* lead to the field, and the code works there.
 - With the server in reach, Activity shows the sign-in at once, and the console
   shows another code.
 

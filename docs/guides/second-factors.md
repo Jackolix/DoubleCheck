@@ -23,6 +23,10 @@ Standard RFC 6238 codes: 6 digits, 30 seconds, SHA-1, a 160-bit secret. The
 server accepts the previous, current and next code (±30 s clock drift) and
 never accepts the same code twice.
 
+At sign-in, Windows shows six boxes for the digits. The last digit submits the
+code. *Use a recovery code* leads to a field for the machine's
+[recovery code](recovery.md#recovery-code), and Esc goes back one step.
+
 ## YubiKey OATH (time-based or counter)
 
 RegisterUI programs an OATH credential onto the YubiKey during enrollment. At
@@ -31,10 +35,14 @@ user does not type anything.
 
 ![Setting up a YubiKey: its name, and whether it waits for a touch at sign-in](../images/enroll-yubikey-light.png)
 
-If the key is not connected at sign-in, Windows shows *Connect your YubiKey to
-sign in* and continues as soon as it is there. *Cancel* leads to a code field:
-connect the key and press Enter, or type a code of another second factor of
-the account (an authenticator app, for example).
+If the key is not connected at sign-in, Windows shows *Insert your YubiKey*
+and continues as soon as it is there:
+
+![Windows sign-in screen of Alex Miller that asks to insert the YubiKey, with the link Use a code instead](../images/signin-yubikey.png)
+
+*Use a code instead* leads to six boxes for a code of another second factor of
+the account (an authenticator app, for example). If the key gives no code or
+the server refuses it, the screen says why and offers *Try again*.
 
 A YubiKey has no clock. The client asks it for the code at the server's time,
 so a PC with a wrong clock still enrolls and signs in.
@@ -44,15 +52,17 @@ factor also signs in while the server cannot be reached, on machines where the
 user has signed in with the key online before and the policy allows
 [offline sign-in](offline-sign-in.md). The sign-in looks the same: connect the
 key, touch it if it asks. The machine checks the code itself, at its own
-clock's time, so a wrong clock does not matter here either. The code field
-then only takes the key (connect it and press Enter); a code of another second
-factor is not accepted offline. Counter-based keys need the server.
+clock's time, so a wrong clock does not matter here either. A code of another
+second factor is not accepted offline. Counter-based keys need the server.
 
 **Touch policy:**
 
 - `NEVER`: the code is read without touching the key (fastest).
-- `ALWAYS`: the user touches the key at every sign-in (proves presence). The
-  first touch is already part of the setup:
+- `ALWAYS`: the user touches the key at every sign-in (proves presence):
+
+![Windows sign-in screen of Alex Miller that asks to touch the YubiKey when it blinks](../images/signin-yubikey-touch.png)
+
+  The first touch is already part of the setup:
 
 ![Setting up a YubiKey: DoubleCheck asks the user to touch the blinking key](../images/enroll-yubikey-touch-light.png)
 

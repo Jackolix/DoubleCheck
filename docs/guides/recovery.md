@@ -52,9 +52,13 @@ road, after a lost phone. The Windows password is still needed.
 1. Make sure you know who is asking. With the code and the Windows password,
    anyone signs in to that machine.
 2. In the console, open the machine under **Machines** and click **Show code**.
-3. The user enters the Windows password, and then the code where the sign-in
-   asks for the verification code. Dashes and upper or lower case do not matter.
-   If the tile waits for a YubiKey instead, *Cancel* leads to the code field.
+3. The user enters the Windows password, clicks *Use a recovery code* below the
+   six boxes, types the code and presses Enter. Dashes and upper or lower case
+   do not matter. If the screen asks for a YubiKey instead, *Use a code instead*
+   leads to the boxes. If it shows a single field *Verification Code*, the
+   recovery code goes in there.
+
+![Windows sign-in screen of Alex Miller with a field for the recovery code](../images/signin-recovery.png)
 
 Good to know:
 

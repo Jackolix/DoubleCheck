@@ -62,6 +62,9 @@ public:
 
     IFACEMETHODIMP SetUserArray(_In_ ICredentialProviderUserArray* users);
 
+    // Has LogonUI submit this tile now, as if the user had pressed Enter
+    HRESULT SubmitCredential(_In_ const CustomCredential* pCredential);
+
     friend HRESULT Custom_CreateInstance(_In_ REFIID riid, _Outptr_ void** ppv);
 
 protected:
@@ -85,6 +88,11 @@ private:
     CREDENTIAL_PROVIDER_USAGE_SCENARIO      _cpus;
     ICredentialProviderUserArray* _pCredProviderUserArray;
     bool                                    _fServerConnected;       // Server connectivity status
+
+    // LogonUI, to have a tile submitted (SubmitCredential)
+    ICredentialProviderEvents*              _pEvents;
+    UINT_PTR                                _upAdviseContext;
+    const CustomCredential*                 _pSubmitCredential; // at the next listing, once
 
     // Credential from a Remote Desktop client (SetSerialization)
     RemoteLogon                             _remoteLogon;

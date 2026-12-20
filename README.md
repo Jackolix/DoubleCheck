@@ -34,7 +34,7 @@ at the console, over Remote Desktop, and on laptops that are offline.
 
 | The code after the Windows password | Enrollment before the desktop starts |
 |---|---|
-| <img src="docs/images/signin-code.png" alt="Windows sign-in screen of Alex Miller with a field for the verification code"> | <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/enroll-choose-dark.png">  <img src="docs/images/enroll-choose-light.png" alt="Enrollment screen that offers an authenticator app or a YubiKey"></picture> |
+| <img src="docs/images/signin-code.png" alt="Windows sign-in screen of Alex Miller with six boxes for the code from the authenticator app"> | <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/enroll-choose-dark.png">  <img src="docs/images/enroll-choose-light.png" alt="Enrollment screen that offers an authenticator app or a YubiKey"></picture> |
 
 <sub>Screenshots show made-up names and data.</sub>
 
