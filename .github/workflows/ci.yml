@@ -119,6 +119,7 @@ jobs:
       - uses: microsoft/setup-msbuild@v2
       # One patch version after the latest release, so that the MSI installs over it.
       # MSBuild reads ClientVersion from the environment (Directory.Build.targets).
+      # The upgrade test uses the same release, also when a newer one comes out meanwhile.
       - name: Version
         shell: pwsh
         env:
@@ -126,6 +127,7 @@ jobs:
         run: |
           $tag = gh release view --json tagName --jq .tagName
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "LATEST_RELEASE=$tag" | Tee-Object -Append $env:GITHUB_ENV
           $v = [version]$tag.TrimStart("v")
           "ClientVersion=$($v.Major).$($v.Minor).$($v.Build + 1)" | Tee-Object -Append $env:GITHUB_ENV
       - name: Build credential provider
@@ -150,7 +152,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          gh release download --pattern "DoubleCheck-*.msi" --dir old
+          gh release download $env:LATEST_RELEASE --pattern "DoubleCheck-*.msi" --dir old
           git fetch --depth 1 origin tag v2.4.0
           cd installer
           (git show v2.4.0:installer/Product-configurable.wxs) -replace 'Version="2\.0\.0\.0"', 'Version="2.4.0"' | Set-Content Product-2.4.0.wxs
