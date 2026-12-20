@@ -1,8 +1,15 @@
 # DoubleCheck documentation
 
+DoubleCheck is a second factor for every Windows PC in your company. After the
+password, Windows asks for a code from an app or for a YubiKey: at the PC, over
+Remote Desktop and offline. You manage all PCs and users centrally, on your own
+server.
+
+![Windows sign-in screen of Alex Miller with six boxes for the code from the authenticator app](images/signin-code.png)
+
 ## Start here
 
-- [Getting started](getting-started.md): install the server, create the first administrator, protect the first machine.
+- [Getting started](getting-started.md): install the server, create the first administrator, protect the first PC.
 
 ## Deployment
 
