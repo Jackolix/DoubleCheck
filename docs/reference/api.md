@@ -83,6 +83,11 @@ directory groups and machines. `GET /directory/groups?q=` searches the groups to
 `POST /users/{userId}/move-methods` gives a user's second factors to another
 user.
 
+`GET /server-update` tells whether a newer server version was released. In multi
+mode it is for platform administrators, who turn the check on or off with
+`PUT /platform/server-update`; in single mode that is `check_server_updates` in
+the settings.
+
 Browse them with any OpenAPI viewer, for example:
 
 ```bash

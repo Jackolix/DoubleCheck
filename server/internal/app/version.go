@@ -44,6 +44,17 @@ func ClientOutdated(clientVersion string) bool {
 	return ok && client.compare(server) < 0
 }
 
+// serverOutdated reports whether a release is newer than this server. It is
+// false when one of them is not a release.
+func serverOutdated(release string) bool {
+	server, ok := parseRelease(Version)
+	if !ok {
+		return false
+	}
+	latest, ok := parseRelease(release)
+	return ok && server.compare(latest) < 0
+}
+
 // outdatedClients returns the outdated versions the tenant's machines have,
 // and how many machines that are.
 func (a *App) outdatedClients(ctx context.Context, tenantID string) (versions []string, machines int, err error) {

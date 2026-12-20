@@ -61,6 +61,25 @@ copy a known TOTP seed onto another user's row.
 - Failed sign-ins take the same time whether the account exists or not.
 - Roles: owner, administrator, viewer (read-only); platform admins cannot read tenant data.
 
+## Outgoing connections
+
+Besides its database, the server opens only these connections:
+
+| To | When | What it sends |
+|---|---|---|
+| Your domain controllers, or Microsoft Entra ID (`login.microsoftonline.com`, `graph.microsoft.com`) | Only with [directory sync](../guides/directory-sync.md) set up | The credentials you entered for it, and queries for users and groups |
+| GitHub (`api.github.com`) | Once a day, unless you [turn it off](../guides/administration.md#new-server-versions) | A request for the latest DoubleCheck release |
+
+The request to GitHub has no host name, ID, version or number of users, and its
+`User-Agent` is only `DoubleCheck`. GitHub does see the public IP address it
+comes from, so it can tell that someone there uses DoubleCheck.
+
+The answer is only used to show a notice. The server downloads and installs
+nothing, takes only a version number from the answer, and makes the link to the
+release notes itself. Someone who forges the answer can announce a version that
+does not exist or hide a new one, no more. The notice is shown to signed-in
+administrators who can update the server; the public `/meta` does not have it.
+
 ## Windows client
 
 - The second factor starts only after Windows accepted the password (see

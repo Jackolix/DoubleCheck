@@ -6,7 +6,8 @@ import (
 )
 
 // RunJobs runs background work until ctx is cancelled: scheduled directory
-// syncs every minute and cleanup every hour. With PostgreSQL every job takes
+// syncs every minute, cleanup every hour and a check for a new server version
+// every day. With PostgreSQL every job takes
 // a cluster-wide lock, so N replicas run each job once.
 func (a *App) RunJobs(ctx context.Context) {
 	a.cleanup(ctx)
@@ -19,6 +20,7 @@ func (a *App) RunJobs(ctx context.Context) {
 			return
 		case <-minute.C:
 			a.scheduleDirectorySyncs(ctx)
+			a.CheckServerReleaseIfDue(ctx)
 			if time.Since(lastCleanup) >= time.Hour {
 				a.cleanup(ctx)
 				lastCleanup = time.Now()

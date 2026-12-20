@@ -72,7 +72,8 @@ type Settings struct {
 	OverRDP                AskRule         `json:"over_rdp"`
 	Policies               []Policy        `json:"policies"`
 	ClientHeartbeatMinutes int             `json:"client_heartbeat_minutes"`
-	AutoUpdateClients      bool            `json:"auto_update_clients"` // machines install the client of this server's version
+	AutoUpdateClients      bool            `json:"auto_update_clients"`  // machines install the client of this server's version
+	CheckServerUpdates     bool            `json:"check_server_updates"` // ask GitHub for new releases; in multi mode only the platform tenant's counts
 
 	legacyAsk
 }
@@ -217,6 +218,7 @@ func DefaultSettings() Settings {
 		Policies:               []Policy{},
 		ClientHeartbeatMinutes: 15,
 		AutoUpdateClients:      true,
+		CheckServerUpdates:     true,
 	}
 }
 

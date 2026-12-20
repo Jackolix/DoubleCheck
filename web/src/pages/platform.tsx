@@ -6,6 +6,8 @@ import { toast } from "sonner"
 import { api, call, errorMessage, type TenantSummary } from "@/api/client"
 import { Empty, ErrorNote, LoadingRows, Page, Tag } from "@/components/common"
 import { useConfirm } from "@/components/confirm"
+import { ServerUpdateNotice, checkHint, checkLabel, useServerUpdate } from "@/components/server-update"
+import { Toggle } from "@/components/settings-fields"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -42,6 +44,7 @@ export function TenantsPage() {
         </Button>
       }
     >
+      <ServerUpdateNotice />
       {tenants.isPending ? (
         <LoadingRows />
       ) : tenants.error ? (
@@ -131,6 +134,38 @@ export function TenantsPage() {
       )}
       <CreateTenantDialog open={adding} onOpenChange={setAdding} />
       {confirmDialog}
+    </Page>
+  )
+}
+
+export function PlatformSettingsPage() {
+  const qc = useQueryClient()
+  const update = useServerUpdate()
+  const save = useMutation({
+    mutationFn: (check_enabled: boolean) => call(api.PUT("/platform/server-update", { body: { check_enabled } })),
+    onSuccess: (d) => {
+      qc.setQueryData(["server-update"], d)
+      toast.success("Settings saved")
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  return (
+    <Page title="Settings" description="For this server. Each tenant has its own settings in its console.">
+      {update.isPending ? (
+        <LoadingRows />
+      ) : update.error ? (
+        <ErrorNote error={update.error} />
+      ) : (
+        <div className="max-w-2xl rounded-lg border bg-card px-6 py-6">
+          <Toggle
+            label={checkLabel}
+            hint={checkHint}
+            checked={update.data.check_enabled}
+            disabled={save.isPending}
+            onChange={(v) => save.mutate(v)}
+          />
+        </div>
+      )}
     </Page>
   )
 }

@@ -5,6 +5,7 @@ import { toast } from "sonner"
 
 import { api, call, errorMessage, type Settings } from "@/api/client"
 import { ErrorNote, LoadingRows, Page } from "@/components/common"
+import { checkHint, checkLabel } from "@/components/server-update"
 import { Choice, NumberField, Toggle } from "@/components/settings-fields"
 import { Button } from "@/components/ui/button"
 import { useRole } from "@/lib/session"
@@ -56,6 +57,7 @@ export function SettingsPage() {
     mutationFn: (body: Settings) => call(api.PUT("/settings", { body })),
     onSuccess: (d) => {
       qc.setQueryData(["settings"], d)
+      qc.invalidateQueries({ queryKey: ["server-update"] })
       toast.success("Settings saved")
     },
     onError: (e) => toast.error(errorMessage(e)),
@@ -174,6 +176,18 @@ export function SettingsPage() {
           />
           <p className="text-xs text-muted-foreground">Machines look for an update then. They check in at most every 15 minutes.</p>
         </Group>
+
+        {s.check_server_updates !== undefined && (
+          <Group title="Server">
+            <Toggle
+              label={checkLabel}
+              hint={checkHint}
+              checked={s.check_server_updates}
+              disabled={ro}
+              onChange={(v) => set({ check_server_updates: v })}
+            />
+          </Group>
+        )}
       </div>
 
       {canWrite && (

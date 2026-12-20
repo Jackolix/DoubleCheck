@@ -6,8 +6,10 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { api, call } from "@/api/client"
 import { ActivityList } from "@/components/activity"
 import { Empty, ErrorNote, LoadingRows, Page, Section } from "@/components/common"
+import { ServerUpdateNotice } from "@/components/server-update"
 import { Button } from "@/components/ui/button"
 import { plural } from "@/lib/format"
+import { useRole } from "@/lib/session"
 
 function Coverage({ total, enrolled, exempt }: { total: number; enrolled: number; exempt: number }) {
   const pct = total === 0 ? 0 : Math.round((enrolled / total) * 100)
@@ -75,6 +77,7 @@ function Attention({
 }
 
 export function OverviewPage() {
+  const { mode } = useRole()
   const stats = useQuery({ queryKey: ["stats"], queryFn: () => call(api.GET("/stats")), refetchInterval: 30_000 })
 
   if (stats.isPending) return <Page title="Overview"><LoadingRows /></Page>
@@ -85,6 +88,8 @@ export function OverviewPage() {
 
   return (
     <Page title="Overview">
+      {/* In multi mode the platform administrators update the server. */}
+      <ServerUpdateNotice enabled={mode === "single"} />
       {s.users_total === 0 && s.machines_total === 0 ? (
         <Empty
           title="Nothing is protected yet"

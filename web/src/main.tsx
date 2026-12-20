@@ -24,6 +24,7 @@ const MachinesPage = lazy(() => import("@/pages/machines").then((m) => ({ defaul
 const PoliciesPage = lazy(() => import("@/pages/policies").then((m) => ({ default: m.PoliciesPage })))
 const OverviewPage = lazy(() => import("@/pages/overview").then((m) => ({ default: m.OverviewPage })))
 const TenantsPage = lazy(() => import("@/pages/platform").then((m) => ({ default: m.TenantsPage })))
+const PlatformSettingsPage = lazy(() => import("@/pages/platform").then((m) => ({ default: m.PlatformSettingsPage })))
 const SettingsPage = lazy(() => import("@/pages/settings").then((m) => ({ default: m.SettingsPage })))
 const TokensPage = lazy(() => import("@/pages/tokens").then((m) => ({ default: m.TokensPage })))
 const UserDetailPage = lazy(() => import("@/pages/user-detail").then((m) => ({ default: m.UserDetailPage })))
@@ -75,6 +76,7 @@ createRoot(document.getElementById("root")!).render(
               >
                 <Route index element={<TenantsPage />} />
                 <Route path="admins" element={<AdminsPage platform />} />
+                <Route path="settings" element={<PlatformSettingsPage />} />
                 <Route path="account" element={<AccountPage />} />
                 <Route path="*" element={<Navigate to="/platform" replace />} />
               </Route>

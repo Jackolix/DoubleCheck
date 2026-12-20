@@ -14,7 +14,7 @@ flowchart TB
   subgraph DoubleCheck server
     API[REST API /api/v1]
     WEB[Web console<br/>embedded SPA]
-    JOBS[Jobs: directory sync, cleanup]
+    JOBS[Jobs: directory sync, cleanup,<br/>check for new versions]
     DB[(SQLite or PostgreSQL)]
     API --- DB
     JOBS --- DB
@@ -23,6 +23,7 @@ flowchart TB
   RUI -- "client API, machine credential" --> API
   Admin((Administrator)) --> WEB --> API
   JOBS -- LDAPS / Graph --> DIR[(AD / Entra ID)]
+  JOBS -- "latest release, once a day" --> GH[(GitHub)]
 ```
 
 ## Server

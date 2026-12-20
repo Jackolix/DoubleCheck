@@ -33,6 +33,9 @@ type App struct {
 	// ClientMSI is the Windows client that machines update themselves with;
 	// nil when the server was built without one.
 	ClientMSI *clientmsi.Package
+	// ReleaseURL is where the server asks for its newest release; tests
+	// replace it.
+	ReleaseURL string
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
 
@@ -41,7 +44,8 @@ type App struct {
 
 // New creates an App.
 func New(st *store.Store, keys *secrets.Keyring, cfg *config.Config, log *slog.Logger) *App {
-	return &App{Store: st, Keys: keys, Cfg: cfg, Log: log, Now: store.Now, directory: defaultConnector{}}
+	return &App{Store: st, Keys: keys, Cfg: cfg, Log: log, Now: store.Now,
+		ReleaseURL: latestReleaseURL, directory: defaultConnector{}}
 }
 
 // Mode returns the deployment mode.

@@ -911,7 +911,49 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /server-update:
+    get:
+      tags: [settings]
+      operationId: getServerUpdate
+      summary: Whether a newer server version was released
+      description: |
+        For the administrators who can update the server. In multi mode these are the platform
+        administrators; a tenant's administrators get 403.
+      security:
+        - adminSession: []
+        - platformSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerUpdate" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   # ---------------------------------------------------------------- platform
+  /platform/server-update:
+    put:
+      tags: [platform]
+      operationId: updatePlatformServerUpdate
+      summary: Turn the check for new server versions on or off
+      security:
+        - platformSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [check_enabled]
+              properties:
+                check_enabled: { type: boolean }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerUpdate" }
+
   /platform/tenants:
     get:
       tags: [platform]
@@ -2055,6 +2097,28 @@ components:
         auto_update_clients:
           type: boolean
           description: Machines install the Windows client of the server's version by themselves
+        check_server_updates:
+          type: boolean
+          description: |
+            The server asks GitHub once a day for a newer release of DoubleCheck. Without it in a
+            request, the setting stays as it is. Single mode only: in multi mode it is missing here
+            and ignored, see `PUT /platform/server-update`.
+
+    ServerUpdate:
+      type: object
+      required: [check_enabled, version]
+      properties:
+        check_enabled: { type: boolean, description: The server asks GitHub once a day for a newer release }
+        version: { type: string, description: The version of this server }
+        available: { $ref: "#/components/schemas/ServerRelease" }
+
+    ServerRelease:
+      type: object
+      description: A release that is newer than this server
+      required: [version, release_notes_url]
+      properties:
+        version: { type: string }
+        release_notes_url: { type: string }
 
     # ------------------------------------------------------------ directory
     DirectoryGroup:

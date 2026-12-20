@@ -235,6 +235,31 @@ rejects the codes of every authenticator app.
   registered, it deletes a new token unused. A blocked machine does not register
   again and stays blocked.
 
+## New server versions
+
+When a newer DoubleCheck release exists, the **Overview** says so, with its
+version and a link to the release notes. The server does not update itself:
+[update it](../deployment/docker.md#update) ([on Windows
+Server](../deployment/windows-server.md#update)) when it suits you. The machines
+then [follow by themselves](../deployment/windows-client.md#automatic-updates).
+
+For this, the server asks GitHub (`api.github.com`, HTTPS) once a day, the first
+time about a minute after it starts. The request says nothing about your
+installation; see
+[Outgoing connections](../architecture/security.md#outgoing-connections).
+
+- The check is on by default, also after an update from a version without it.
+  Turn it off under **Settings → Tell me when a new server version is
+  available**. The server then no longer contacts GitHub, and the notice is
+  gone.
+- Without internet access everything else works as usual, and the console shows
+  no error. The server's log has one line a day about the failed check; turn it
+  off to avoid that.
+- Pre-releases are not announced, and development builds do not check.
+- In multi-tenant mode, only platform administrators see the notice and have
+  the switch (**Settings** in the platform console). Tenants cannot update the
+  server.
+
 ## Administrators and roles
 
 | Role | Can |

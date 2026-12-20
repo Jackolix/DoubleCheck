@@ -77,6 +77,8 @@ administrator**. Platform administrators work at `https://2fa.example.com`:
 - suspend and reactivate tenants (their admins and machines are locked out)
 - delete tenants with all their data
 - manage other platform administrators
+- see when a [new server version](../guides/administration.md#new-server-versions)
+  is available, and turn that check off
 
 Platform administrators cannot see tenant users or machines. Tenant owners
 sign in at `https://<slug>.2fa.example.com` and manage everything inside their

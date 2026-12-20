@@ -185,7 +185,8 @@ func fromSettings(in api.Settings) app.Settings {
 		SelfEnrollment: in.SelfEnrollment, SelfServiceMethods: in.SelfServiceMethods, AutoCreateUsers: in.AutoCreateUsers,
 		EnrollmentLimit:  app.EnrollmentLimit{Enabled: in.EnrollmentLimit.Enabled, Days: in.EnrollmentLimit.Days},
 		LockoutThreshold: in.LockoutThreshold,
-		LockoutMinutes:   in.LockoutMinutes, ClientHeartbeatMinutes: in.ClientHeartbeatMinutes, AutoUpdateClients: in.AutoUpdateClients}
+		LockoutMinutes:   in.LockoutMinutes, ClientHeartbeatMinutes: in.ClientHeartbeatMinutes, AutoUpdateClients: in.AutoUpdateClients,
+		CheckServerUpdates: deref(in.CheckServerUpdates)}
 	for _, p := range in.Policies {
 		s.Policies = append(s.Policies, fromPolicy(p))
 	}

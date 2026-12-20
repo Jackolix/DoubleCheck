@@ -61,6 +61,7 @@ const tenantNav: NavItem[] = [
 const platformNav: NavItem[] = [
   { to: "/platform", label: "Tenants", icon: Building2, end: true },
   { to: "/platform/admins", label: "Platform admins", icon: ShieldCheck },
+  { to: "/platform/settings", label: "Settings", icon: Settings },
 ]
 
 function Nav({ items, onNavigate }: { items: NavItem[]; onNavigate?: () => void }) {

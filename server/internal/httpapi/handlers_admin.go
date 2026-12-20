@@ -7,6 +7,7 @@ import (
 
 	"github.com/Jackolix/DoubleCheck/server/internal/api"
 	"github.com/Jackolix/DoubleCheck/server/internal/app"
+	"github.com/Jackolix/DoubleCheck/server/internal/config"
 	"github.com/Jackolix/DoubleCheck/server/internal/store"
 )
 
@@ -315,7 +316,16 @@ func (h *Handler) GetSettings(ctx context.Context, _ api.GetSettingsRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	return api.GetSettings200JSONResponse(toSettings(s, h.groupMembers(ctx), h.hostnames(ctx))), nil
+	return api.GetSettings200JSONResponse(h.toSettings(ctx, s)), nil
+}
+
+// toSettings converts the settings of the administrator's tenant.
+func (h *Handler) toSettings(ctx context.Context, s app.Settings) api.Settings {
+	out := toSettings(s, h.groupMembers(ctx), h.hostnames(ctx))
+	if h.app.Mode() == config.ModeSingle {
+		out.CheckServerUpdates = &s.CheckServerUpdates
+	}
+	return out
 }
 
 // groupMembers returns the number of synced users per policy group.
@@ -342,11 +352,45 @@ func (h *Handler) UpdateSettings(ctx context.Context, req api.UpdateSettingsRequ
 	if !a.CanWrite() {
 		return nil, app.Forbidden("your role is read-only")
 	}
-	s, err := h.app.UpdateSettings(ctx, a, fromSettings(*req.Body))
+	in := fromSettings(*req.Body)
+	if req.Body.CheckServerUpdates == nil || h.app.Mode() != config.ModeSingle {
+		old, err := h.app.GetSettings(ctx, a.TenantID)
+		if err != nil {
+			return nil, err
+		}
+		in.CheckServerUpdates = old.CheckServerUpdates
+	}
+	s, err := h.app.UpdateSettings(ctx, a, in)
 	if err != nil {
 		return nil, err
 	}
-	return api.UpdateSettings200JSONResponse(toSettings(s, h.groupMembers(ctx), h.hostnames(ctx))), nil
+	return api.UpdateSettings200JSONResponse(h.toSettings(ctx, s)), nil
+}
+
+// --------------------------------------------------------- server updates
+
+func (h *Handler) GetServerUpdate(ctx context.Context, _ api.GetServerUpdateRequestObject) (api.GetServerUpdateResponseObject, error) {
+	u, err := h.app.GetServerUpdate(ctx, actor(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return api.GetServerUpdate200JSONResponse(toServerUpdate(u)), nil
+}
+
+func (h *Handler) UpdatePlatformServerUpdate(ctx context.Context, req api.UpdatePlatformServerUpdateRequestObject) (api.UpdatePlatformServerUpdateResponseObject, error) {
+	u, err := h.app.SetServerUpdateCheck(ctx, actor(ctx), req.Body.CheckEnabled)
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdatePlatformServerUpdate200JSONResponse(toServerUpdate(u)), nil
+}
+
+func toServerUpdate(u app.ServerUpdate) api.ServerUpdate {
+	out := api.ServerUpdate{CheckEnabled: u.CheckEnabled, Version: u.Version}
+	if u.Available != "" {
+		out.Available = &api.ServerRelease{Version: u.Available, ReleaseNotesUrl: u.ReleaseNotesURL()}
+	}
+	return out
 }
 
 // ------------------------------------------------------------- directory
