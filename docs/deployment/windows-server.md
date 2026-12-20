@@ -6,17 +6,20 @@ server, no IIS. This suits organizations with one DoubleCheck tenant.
 ## Requirements
 
 - Windows Server 2019 or later (or Windows 10/11), x64
-- A port reachable from the protected machines (8443 is used below)
-- A TLS certificate for the server name the clients use, as PEM files
+- A port reachable from the protected PCs (8443 is used below)
+- A TLS certificate for the server name the clients use, as PEM files: see
+  [HTTPS and certificates](https.md)
 
 ## Install
 
-From an elevated PowerShell:
+Download `doublecheck-<version>-windows-amd64.exe` from the
+[releases page](https://github.com/Jackolix/DoubleCheck/releases/latest). Then, from an
+elevated PowerShell in the folder with the download:
 
 ```powershell
 $dir = "C:\Program Files\DoubleCheck"
 New-Item -ItemType Directory $dir -Force | Out-Null
-Copy-Item .\doublecheck-2.0.0-windows-amd64.exe "$dir\doublecheck.exe"
+Copy-Item .\doublecheck-*-windows-amd64.exe "$dir\doublecheck.exe"
 & "$dir\doublecheck.exe" service install
 ```
 
@@ -70,24 +73,15 @@ DOUBLECHECK_DATABASE_URL=postgres://doublecheck:secret@db01:5432/doublecheck?ssl
 
 ## Backup
 
-Back up the whole data directory. For a consistent copy of the SQLite database
-while the service runs, use the SQLite backup command, or stop the service
-briefly:
-
-```powershell
-& "$dir\doublecheck.exe" service stop
-Copy-Item C:\ProgramData\DoubleCheck\* D:\Backup\DoubleCheck\ -Recurse
-& "$dir\doublecheck.exe" service start
-```
-
-Keep `master.key` with the database backup, but store both securely: together
-they contain every user's second-factor secret.
+The data directory is all you need. See [Backup and restore](backup.md#windows-server).
 
 ## Update
 
+[Back up](#backup) first. Then, in the folder with only the new version in it:
+
 ```powershell
 & "$dir\doublecheck.exe" service stop
-Copy-Item .\doublecheck-2.1.0-windows-amd64.exe "$dir\doublecheck.exe"
+Copy-Item .\doublecheck-*-windows-amd64.exe "$dir\doublecheck.exe"
 & "$dir\doublecheck.exe" service start
 ```
 

@@ -10,6 +10,8 @@ Every server has a **default policy**. Groups of users and machines can get
 policies of their own, for example stricter rules for administrators or other
 rules for terminal servers.
 
+![List of policies in the console: administrators, terminal servers, finance, and the default policy for everyone else](../images/console-policies-light.png)
+
 ## What a policy sets
 
 | Setting | Choices |
@@ -108,7 +110,10 @@ Windows LAPS manages keep their own rules.
 1. **Policies → Add policy**, for example "Terminal servers".
 2. Add the terminal servers under **Machines**.
 3. Under **When to ask for the code**, set *At the computer → Signing in* to
-   *Don't ask* and leave *Remote Desktop* at *Ask*.
+   *Don't ask* and leave *Remote Desktop* at *Ask*:
+
+   ![Policy for terminal servers: signing in at the computer does not ask, Remote Desktop asks](../images/console-policy-ask-light.png)
+
 4. Move the policy above others that match the same users, for example one for
    administrators, unless those should still ask at the console.
 

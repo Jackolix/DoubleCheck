@@ -192,11 +192,11 @@
             <input id="q" name="q" type="search" autocomplete="off">
           </form>
           <ul class="tickets">
-            <li><a href="wiki/guides/administration.html#a-user-lost-their-phone-or-yubikey"><b>Lost phone or YubiKey</b><span>Remove the second factor and issue an enrollment code. The code works once, for 24 hours.</span></a></li>
-            <li><a href="wiki/guides/administration.html#lockouts"><b>User is locked out</b><span>Unlock the user in the console, or wait until the lockout ends.</span></a></li>
+            <li><a href="wiki/guides/users.html#a-user-lost-their-phone-or-yubikey"><b>Lost phone or YubiKey</b><span>Remove the second factor and issue an enrollment code. The code works once, for 24 hours.</span></a></li>
+            <li><a href="wiki/guides/users.html#lockouts"><b>User is locked out</b><span>Unlock the user in the console, or wait until the lockout ends.</span></a></li>
             <li><a href="wiki/guides/offline-sign-in.html#revoking"><b>Stolen laptop</b><span>Block the machine and reset the user’s second factor.</span></a></li>
             <li><a href="wiki/guides/recovery.html"><b>Nobody can sign in on a PC</b><span>Safe Mode or the recovery script brings the Windows password back, on one PC or on many.</span></a></li>
-            <li><a href="wiki/guides/administration.html#the-account-managed-by-windows-laps"><b>Signing in with the LAPS account</b><span>With the password only, or also with the technician’s code, so the activity log shows who it was.</span></a></li>
+            <li><a href="wiki/guides/users.html#the-account-managed-by-windows-laps"><b>Signing in with the LAPS account</b><span>With the password only, or also with the technician’s code, so the activity log shows who it was.</span></a></li>
             <li><a href="wiki/guides/directory-sync.html#troubleshooting"><b>Directory sync fails</b><span>Error messages from Active Directory and Entra ID, and what to check.</span></a></li>
           </ul>
           <p class="more"><a href="wiki/">All wiki pages</a></p>
@@ -205,11 +205,11 @@
 
       <section class="pine" id="start">
         <div class="wrap">
-          <h2>Up and running in about 15 minutes</h2>
+          <h2>Up and running in a few steps</h2>
           <div class="grid" style="--min: 400px">
             <div>
               <h3>Start the server</h3>
-              <p>The log shows a one-time setup token. Open port 8080 and create the first administrator with it. Before you roll out to users, <a href="wiki/reference/configuration.html#tls">add HTTPS</a>.</p>
+              <p>The log shows a one-time setup token. Open port 8080 and create the first administrator with it. Then give the server <a href="wiki/deployment/https.html">a certificate</a>: the client only talks to it over HTTPS.</p>
               <div class="command"><pre tabindex="0">docker run -d --name doublecheck \
   -p 8080:8080 -v doublecheck-data:/data \
   ghcr.io/jackolix/doublecheck
@@ -217,7 +217,7 @@ docker logs doublecheck</pre></div>
             </div>
             <div>
               <h3>Install the client</h3>
-              <p>Create an enrollment token in the console and install the <a href="https://github.com/Jackolix/DoubleCheck/releases/latest">MSI</a> on the first Windows 11 PC.</p>
+              <p>Create an enrollment token in the console and install the <a href="https://github.com/Jackolix/DoubleCheck/releases/latest">MSI</a>, saved as DoubleCheck.msi, on the first Windows 11 PC.</p>
               <div class="command"><pre tabindex="0">msiexec /i DoubleCheck.msi /qn `
   SERVER_ENDPOINT="https://2fa.example.com/api/v1" `
   ENROLLMENT_TOKEN="dce_..."</pre></div>
@@ -226,8 +226,8 @@ docker logs doublecheck</pre></div>
           <p class="lead">Then sign in on that PC: DoubleCheck asks you to set up a second factor, and for a code from then on. <a href="wiki/getting-started.html">Read the full guide</a></p>
 
           <div class="grid servers">
-            <div><h3>Deploy the MSI</h3><p>With <a href="wiki/deployment/windows-client.html#intune">Intune</a>, <a href="wiki/deployment/windows-client.html#group-policy">Group Policy</a> or <a href="wiki/deployment/windows-client.html#sccm--configuration-manager">Configuration Manager</a>. Enrollment tokens can have an expiry date and a limit of machines.</p></div>
-            <div><h3>Roll out in steps</h3><p>With the policy <i>Enrolled users only</i>, nobody else is asked yet. Then <a href="wiki/guides/policies.html#examples">require it group by group</a>.</p></div>
+            <div><h3>Deploy the MSI</h3><p>With <a href="wiki/deployment/windows-client.html#intune">Intune</a>, <a href="wiki/deployment/windows-client.html#group-policy">Group Policy</a> or <a href="wiki/deployment/windows-client.html#configuration-manager">Configuration Manager</a>. Enrollment tokens can have an expiry date and a limit of machines.</p></div>
+            <div><h3>Roll out in steps</h3><p>With the policy <i>Enrolled users only</i>, nobody else is asked yet. Then <a href="wiki/guides/rollout.html">require it group by group</a>.</p></div>
             <div><h3>Enrollment at the sign-in</h3><p>After the password, users scan a QR code or set up their YubiKey before the desktop starts.</p></div>
           </div>
         </div>
@@ -235,7 +235,7 @@ docker logs doublecheck</pre></div>
 
       <section class="wrap" id="limits">
         <h2>Known limits</h2>
-        <p class="lead">DoubleCheck changes how people get into their PCs. Try it on a test machine first and keep a <a href="wiki/guides/administration.html#break-glass-accounts">break-glass account</a>, and plan for <a href="wiki/guides/recovery.html">when nobody can sign in</a>.</p>
+        <p class="lead">DoubleCheck changes how people get into their PCs. Try it on a test machine first and keep a <a href="wiki/guides/users.html#break-glass-accounts">break-glass account</a>, and plan for <a href="wiki/guides/recovery.html">when nobody can sign in</a>.</p>
         <div class="grid" style="--min: 420px">
           <div><h3>Only the sign-in screen is covered</h3><p>File shares, PowerShell remoting, <code>runas</code> and UAC prompts still check the password alone.</p></div>
           <div><h3>Safe Mode is open by default</h3><p>A Windows password is enough there. <code>SAFE_MODE_BREAK_GLASS=0</code> is meant to close it, but depends on the Windows version, so test it.</p></div>

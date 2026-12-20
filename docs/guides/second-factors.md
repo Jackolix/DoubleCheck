@@ -8,7 +8,7 @@ Users set up their first one at the Windows sign-in. More come from an
 administrator (an enrollment code, or **Add** in the console), or, if the
 organization allows it, from the user: Start menu → **DoubleCheck - Add a
 second factor**, after a code of one they have (see
-[Administration](administration.md#users-add-more-second-factors-themselves)).
+[Users](users.md#users-add-more-second-factors-themselves)).
 
 | Type | How the user signs in | Offline sign-in |
 |---|---|---|
@@ -24,7 +24,7 @@ server accepts the previous, current and next code (±30 s clock drift) and
 never accepts the same code twice.
 
 At sign-in, Windows shows six boxes for the digits. The last digit submits the
-code. *Use a recovery code* leads to a field for the machine's
+code. *Use a recovery code* leads to a field for the PC's
 [recovery code](recovery.md#recovery-code), and Esc goes back one step.
 
 ## YubiKey OATH (time-based or counter)
@@ -48,10 +48,10 @@ A YubiKey has no clock. The client asks it for the code at the server's time,
 so a PC with a wrong clock still enrolls and signs in.
 
 **Without the server:** a time-based YubiKey that is the user's primary second
-factor also signs in while the server cannot be reached, on machines where the
+factor also signs in while the server cannot be reached, on PCs where the
 user has signed in with the key online before and the policy allows
 [offline sign-in](offline-sign-in.md). The sign-in looks the same: connect the
-key, touch it if it asks. The machine checks the code itself, at its own
+key, touch it if it asks. The PC checks the code itself, at its own
 clock's time, so a wrong clock does not matter here either. A code of another
 second factor is not accepted offline. Counter-based keys need the server.
 

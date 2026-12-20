@@ -6,6 +6,8 @@ keeps its data in `/data`.
 
 ## SQLite (simplest)
 
+The commands on this page run in a copy of the
+[repository](https://github.com/Jackolix/DoubleCheck), with
 [`deploy/docker-compose.yml`](../../deploy/docker-compose.yml):
 
 ```bash
@@ -13,7 +15,8 @@ docker compose -f deploy/docker-compose.yml up -d
 docker compose -f deploy/docker-compose.yml logs doublecheck   # setup token
 ```
 
-The volume holds the database and `master.key`. Back up the volume.
+The volume holds the database and `master.key`. See [Backup
+and restore](backup.md#docker-with-sqlite).
 
 ## PostgreSQL
 
@@ -33,17 +36,15 @@ docker run --rm ghcr.io/jackolix/doublecheck keygen   # prints a new key
 # then set DOUBLECHECK_MASTER_KEY=<key> (or DOUBLECHECK_MASTER_KEY_FILE for a Docker secret)
 ```
 
-## TLS
+## HTTPS
 
-Terminate TLS in a reverse proxy (Traefik, Caddy, nginx) and set:
+The Windows client needs HTTPS. Put a reverse proxy in front, or give the container
+a certificate: see [HTTPS and certificates](https.md), also for a ready compose file
+with Caddy.
 
-```yaml
-environment:
-  DOUBLECHECK_PUBLIC_URL: "https://2fa.example.com"   # enables secure cookies
-  DOUBLECHECK_TRUSTED_PROXIES: "172.16.0.0/12"         # so audit logs show client IPs
-```
-
-Or give the container a certificate: `DOUBLECHECK_TLS_CERT` and `DOUBLECHECK_TLS_KEY`.
+Set `DOUBLECHECK_PUBLIC_URL` in the compose file to your own address. While it
+starts with `https://`, sign in to the console at that address: over plain HTTP,
+browsers do not keep the sign-in.
 
 ## Health checks
 
@@ -62,6 +63,8 @@ docker exec doublecheck doublecheck admin reset --email ops@example.com --disabl
 ```
 
 ## Update
+
+[Back up](backup.md) first.
 
 ```bash
 docker compose -f deploy/docker-compose.yml pull

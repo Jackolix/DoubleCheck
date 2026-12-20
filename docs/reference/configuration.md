@@ -42,7 +42,8 @@ Either terminate TLS in front of the server (reverse proxy, load balancer,
 ingress) and set `DOUBLECHECK_PUBLIC_URL` to the `https://` address and
 `DOUBLECHECK_TRUSTED_PROXIES` to the proxy's address, or give the server a
 certificate with `DOUBLECHECK_TLS_CERT` and `DOUBLECHECK_TLS_KEY`. The Windows
-client must trust the certificate.
+client must trust the certificate. [HTTPS and certificates](../deployment/https.md)
+shows the ways step by step.
 
 ## Tenant settings
 

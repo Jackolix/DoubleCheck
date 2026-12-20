@@ -258,7 +258,7 @@ handed to DoubleCheck, which asks only for the second factor.
 - **Enrollment can be put off, without a limit by default.** A user without a
   second factor can choose *Set up later* at every sign-in, and so can anyone
   who knows that user's password. Set a
-  [limit](../guides/administration.md#how-long-users-can-put-the-setup-off).
+  [limit](../guides/users.md#how-long-users-can-put-the-setup-off).
   Until it is reached, the desktop also starts when RegisterUI is ended,
   crashes or cannot reach the server, so that a fault in it locks nobody out.
   An enrolled user's second factor is not affected: the sign-in screen has

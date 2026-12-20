@@ -64,25 +64,25 @@ docker logs doublecheck   # prints the one-time setup token
 ```
 
 Open `http://localhost:8080`, enter the setup token and create the first
-administrator. Before you roll out to users,
-[add HTTPS](docs/reference/configuration.md#tls). Then:
+administrator. The client only talks to the server over HTTPS, so
+[give it a certificate](docs/deployment/https.md) next. Then:
 
 1. Under **Enrollment tokens**, create a token.
-2. Install the [client](https://github.com/Jackolix/DoubleCheck/releases/latest) on the first Windows 11 PC with that token:
+2. Install the [client](https://github.com/Jackolix/DoubleCheck/releases/latest) (`DoubleCheck-<version>.msi`, saved as `DoubleCheck.msi`) on the first Windows 11 PC with that token:
    ```powershell
    msiexec /i DoubleCheck.msi /qn SERVER_ENDPOINT="https://2fa.example.com/api/v1" ENROLLMENT_TOKEN="dce_..."
    ```
 3. Sign in on that PC. DoubleCheck asks you to enroll an authenticator
    app or YubiKey, and asks for a code at every later sign-in.
 
-To install the client on all PCs, see [Windows client](docs/deployment/windows-client.md).
+For all PCs of a company, see [Roll out in a company](docs/guides/rollout.md).
 For the server on Windows Server, see [Getting started](docs/getting-started.md). The
 [multi-tenant cloud setup](docs/deployment/cloud.md) is not tested enough yet for
 production.
 
 > [!IMPORTANT]
 > DoubleCheck changes how people get into their PCs. Try it on a test machine
-> first, keep a [break-glass account](docs/guides/administration.md#break-glass-accounts),
+> first, keep a [break-glass account](docs/guides/users.md#break-glass-accounts),
 > plan for [when nobody can sign in](docs/guides/recovery.md), and read the
 > [known limits](docs/architecture/security.md#known-limits). The MSI is not
 > code-signed yet, so Windows may warn about it.
@@ -124,15 +124,15 @@ check the code against a secret sealed by their TPM. See
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md)
-- Deployment: [Windows Server](docs/deployment/windows-server.md), [Docker](docs/deployment/docker.md),
-  [Cloud (multi-tenant, experimental)](docs/deployment/cloud.md), [Windows client](docs/deployment/windows-client.md)
-- Guides: [Administration](docs/guides/administration.md), [Policies](docs/guides/policies.md), [Second factors](docs/guides/second-factors.md),
-  [Offline sign-in](docs/guides/offline-sign-in.md), [Directory sync](docs/guides/directory-sync.md),
-  [When nobody can sign in](docs/guides/recovery.md)
-- [Architecture](docs/architecture/overview.md), [Security model](docs/architecture/security.md)
-- Reference: [Configuration](docs/reference/configuration.md), [Command line](docs/reference/cli.md), [API](docs/reference/api.md)
-- [Development](docs/development.md)
+- [Getting started](docs/getting-started.md), [Roll out in a company](docs/guides/rollout.md), [Troubleshooting](docs/guides/troubleshooting.md)
+- Deployment: [HTTPS and certificates](docs/deployment/https.md), [Windows Server](docs/deployment/windows-server.md),
+  [Docker](docs/deployment/docker.md), [Cloud (multi-tenant, experimental)](docs/deployment/cloud.md),
+  [Windows client](docs/deployment/windows-client.md), [Backup and restore](docs/deployment/backup.md)
+- Guides: [Users](docs/guides/users.md), [PCs](docs/guides/machines.md), [The console](docs/guides/administration.md),
+  [Policies](docs/guides/policies.md), [Second factors](docs/guides/second-factors.md), [Offline sign-in](docs/guides/offline-sign-in.md),
+  [Directory sync](docs/guides/directory-sync.md), [When nobody can sign in](docs/guides/recovery.md), [For employees](docs/guides/for-employees.md)
+- Reference: [Security model](docs/architecture/security.md), [Configuration](docs/reference/configuration.md), [Command line](docs/reference/cli.md)
+- For developers: [Architecture](docs/architecture/overview.md), [API](docs/reference/api.md), [Development](docs/development.md)
 
 ## Security
 
