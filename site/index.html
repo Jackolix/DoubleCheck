@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>DoubleCheck: a second factor for the Windows sign-in</title>
-    <meta name="description" content="DoubleCheck asks for a second factor after the Windows password: a code from an authenticator app or a YubiKey. At the PC, over Remote Desktop and offline. Self-hosted and open source.">
+    <title>DoubleCheck: a second factor for every Windows PC in your company</title>
+    <meta name="description" content="DoubleCheck asks for a second factor after the Windows password: a code from an authenticator app or a YubiKey. All PCs and users are managed centrally, on your own server. Open source.">
     <meta name="color-scheme" content="light dark">
     <meta property="og:type" content="website">
-    <meta property="og:title" content="DoubleCheck: a second factor for the Windows sign-in">
-    <meta property="og:description" content="Authenticator apps and YubiKeys at the PC, over Remote Desktop and offline. Self-hosted and open source.">
+    <meta property="og:title" content="DoubleCheck: a second factor for every Windows PC in your company">
+    <meta property="og:description" content="Authenticator apps and YubiKeys at the Windows sign-in, managed centrally on your own server. Open source.">
     <meta property="og:url" content="https://doublecheck.page/">
     <meta property="og:image" content="https://doublecheck.page/images/console-overview-light.png">
     <link rel="canonical" href="https://doublecheck.page/">
@@ -38,28 +38,119 @@
 
         <div class="intro">
           <div>
-            <h1>A second factor for the Windows <span class="keep">sign-in</span></h1>
-            <p class="sub">After the password, DoubleCheck asks for a code from an authenticator app or a YubiKey. It covers sign-ins at the PC and over Remote Desktop, and works on laptops that are offline. The server is self-hosted.</p>
+            <h1>A second factor for every Windows PC in your company</h1>
+            <p class="sub">After the password, Windows asks for a code from an app or for a YubiKey. You manage all PCs and users centrally, on your own server.</p>
             <div class="actions">
-              <a class="button primary" href="#start">Set up a test server</a>
+              <a class="button primary" href="#start">Get started</a>
               <a class="button" href="wiki/">Open the wiki</a>
             </div>
             <p class="note">Open source under GPL-3.0</p>
           </div>
 
-          <div class="card" role="img" aria-label="Illustration of a sign-in: the password is accepted, and a six-digit code from an authenticator app is being entered">
-            <div class="person"><span class="avatar">A</span><div><b>Alice Martin</b><span>EXAMPLE\a.martin</span></div></div>
-            <p class="label">Password</p>
-            <div class="field">••••••••••<svg class="mark" viewBox="4 9 17 14" width="26" height="21"><path d="M5.5 17l4.5 4.5 9-11"/></svg></div>
-            <p class="label">Code from your authenticator app</p>
-            <div class="digits"><i>4</i><i>9</i><i>2</i><i>8</i><i>1</i><i>7</i></div>
-            <div class="submit">Sign in</div>
-          </div>
+          <img class="shot" src="images/signin-code.png" width="720" height="450" alt="Windows sign-in screen of Alex Miller: six boxes for the code from the authenticator app">
         </div>
       </div>
     </header>
 
     <main id="main">
+      <section class="band" id="look">
+        <div class="wrap">
+          <h2>Manage all PCs and users in one place</h2>
+          <p class="lead">Roll the client out with Intune or Group Policy. Every PC connects to your server, and the web console shows who is enrolled, locked out or still without a second factor.</p>
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="images/console-overview-dark.png">
+            <img class="shot" src="images/console-overview-light.png" width="1920" height="1200" alt="Overview page of the web console: 9 of 11 users can pass the second factor, a chart of second-factor checks over 14 days, and recent activity">
+          </picture>
+          <p class="caption">The console with made-up data.</p>
+        </div>
+      </section>
+
+      <section class="wrap">
+        <h2>Users set up their second factor themselves</h2>
+        <p class="lead">At their next sign-in, before the desktop starts.</p>
+        <div class="shots">
+          <figure>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="images/enroll-choose-dark.png">
+              <img class="shot" src="images/enroll-choose-light.png" width="860" height="620" loading="lazy" alt="Enrollment screen that offers an authenticator app or a YubiKey">
+            </picture>
+            <figcaption>Choose an app or a YubiKey</figcaption>
+          </figure>
+          <figure>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="images/enroll-authenticator-dark.png">
+              <img class="shot" src="images/enroll-authenticator-light.png" width="860" height="620" loading="lazy" alt="Setting up an authenticator app: a QR code to scan and six boxes for the code">
+            </picture>
+            <figcaption>Scan the QR code and type the first code</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="wrap" id="sign-in" style="padding-top: 0">
+        <h2>What happens at a sign-in</h2>
+        <div class="ways" role="group" aria-label="Way to sign in"></div>
+
+        <div class="way" id="way-app">
+          <h3>Authenticator app</h3>
+          <ol class="steps">
+            <li><h3>Password</h3><p>Windows checks it first. A user name alone never gets anyone to the code prompt.</p></li>
+            <li><h3>The server decides</h3><p>It tells the PC what this user needs: a code, a YubiKey, or to enroll first.</p></li>
+            <li><h3>Six digits</h3><p>The user types the code from any TOTP app, such as Microsoft Authenticator or 1Password.</p></li>
+            <li><h3>Desktop</h3><p>The same code is never accepted twice. Too many wrong ones lock the account.</p></li>
+          </ol>
+          <div class="shots">
+            <figure>
+              <img class="shot" src="images/signin-password.png" width="720" height="450" loading="lazy" alt="Windows sign-in screen of Alex Miller with the password field">
+              <figcaption>The password comes first</figcaption>
+            </figure>
+            <figure>
+              <img class="shot" src="images/signin-rdp.png" width="720" height="480" loading="lazy" alt="Sign-in screen in a Remote Desktop session: the user name is filled in, the verification code is asked for">
+              <figcaption>The code in a Remote Desktop session</figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <div class="way" id="way-yubikey">
+          <h3>YubiKey</h3>
+          <ol class="steps">
+            <li><h3>Password</h3><p>Windows checks it first. A user name alone never gets anyone to the code prompt.</p></li>
+            <li><h3>Connect the key</h3><p>If it is not plugged in, Windows asks for it and continues as soon as it is there.</p></li>
+            <li><h3>Nothing to type</h3><p>The client reads the code from the key. The key can be set to require a touch.</p></li>
+            <li><h3>Desktop</h3><p>Keys that type a one-time password when touched (Yubico OTP) work too.</p></li>
+          </ol>
+          <div class="shots">
+            <figure>
+              <img class="shot" src="images/signin-yubikey.png" width="720" height="450" loading="lazy" alt="Windows sign-in screen that asks to insert the YubiKey">
+              <figcaption>Windows waits for the key</figcaption>
+            </figure>
+            <figure>
+              <img class="shot" src="images/signin-yubikey-touch.png" width="720" height="450" loading="lazy" alt="Windows sign-in screen that asks to touch the YubiKey when it blinks">
+              <figcaption>A key that requires a touch</figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <div class="way" id="way-offline">
+          <h3>Offline laptop</h3>
+          <ol class="steps">
+            <li><h3>Password</h3><p>Windows checks it, just as it does online.</p></li>
+            <li><h3>No server in reach</h3><p>Only then does the laptop check by itself. A “no” from the server is always final.</p></li>
+            <li><h3>The usual code</h3><p>It is checked against a secret sealed by the laptop’s TPM after an earlier online sign-in.</p></li>
+            <li><h3>Desktop</h3><p>Wrong codes make each new try wait longer. After twenty, the laptop deletes the secret.</p></li>
+          </ol>
+          <div class="shots">
+            <figure>
+              <img class="shot" src="images/signin-offline.png" width="720" height="450" loading="lazy" alt="Windows sign-in screen with the message that the DoubleCheck server cannot be reached">
+              <figcaption>The laptop says that it is offline</figcaption>
+            </figure>
+            <figure>
+              <img class="shot" src="images/signin-code.png" width="720" height="450" loading="lazy" alt="Windows sign-in screen with six boxes for the code">
+              <figcaption>Then it asks for the usual code</figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
       <section class="wrap">
         <h2>What it runs on and works with</h2>
         <dl class="specs">
@@ -73,55 +164,6 @@
           <div><dt>Windows LAPS</dt><dd>The LAPS account signs in with its rotated password, or additionally with the technician’s own code.</dd></div>
         </dl>
         <p class="more"><a href="wiki/deployment/windows-server.html">Server on Windows</a> <a href="wiki/deployment/docker.html">Server in Docker</a> <a href="wiki/deployment/windows-client.html">Windows client</a></p>
-      </section>
-
-      <section class="band">
-        <div class="wrap">
-          <div class="split">
-            <h2>Every user’s status in the web console</h2>
-            <p>Shows who is enrolled, locked out or without a second factor. Enrollment codes, unlocking, offline sign-in, machines and policies are managed here, and the activity log records every check.</p>
-          </div>
-          <picture>
-            <source media="(prefers-color-scheme: dark)" srcset="images/console-overview-dark.png">
-            <img src="images/console-overview-light.png" width="1920" height="1200" loading="lazy" alt="Overview page of the web console: 9 of 11 users can pass the second factor, a chart of second-factor checks over 14 days, and recent activity">
-          </picture>
-          <p class="caption">The console with made-up data.</p>
-        </div>
-      </section>
-
-      <section class="wrap" id="sign-in">
-        <h2>What happens at a sign-in</h2>
-        <div class="ways" role="group" aria-label="Way to sign in"></div>
-
-        <div class="way" id="way-app">
-          <h3>Authenticator app</h3>
-          <ol class="steps">
-            <li><h3>Password</h3><p>Windows checks it first. A user name alone never gets anyone to the code prompt.</p></li>
-            <li><h3>The server decides</h3><p>It tells the PC what this user needs: a code, a YubiKey, or to enroll first.</p></li>
-            <li><h3>Six digits</h3><p>The user types the code from any TOTP app, such as Microsoft Authenticator or 1Password.</p></li>
-            <li><h3>Desktop</h3><p>The same code is never accepted twice. Too many wrong ones lock the account.</p></li>
-          </ol>
-        </div>
-
-        <div class="way" id="way-yubikey">
-          <h3>YubiKey</h3>
-          <ol class="steps">
-            <li><h3>Password</h3><p>Windows checks it first. A user name alone never gets anyone to the code prompt.</p></li>
-            <li><h3>Connect the key</h3><p>If it is not plugged in, Windows asks for it and continues as soon as it is there.</p></li>
-            <li><h3>Nothing to type</h3><p>The client reads the code from the key. The key can be set to require a touch.</p></li>
-            <li><h3>Desktop</h3><p>Keys that type a one-time password when touched (Yubico OTP) work too.</p></li>
-          </ol>
-        </div>
-
-        <div class="way" id="way-offline">
-          <h3>Offline laptop</h3>
-          <ol class="steps">
-            <li><h3>Password</h3><p>Windows checks it, just as it does online.</p></li>
-            <li><h3>No server in reach</h3><p>Only then does the laptop check by itself. A “no” from the server is always final.</p></li>
-            <li><h3>The usual code</h3><p>It is checked against a secret sealed by the laptop’s TPM after an earlier online sign-in.</p></li>
-            <li><h3>Desktop</h3><p>Wrong codes make each new try wait longer. After twenty, the laptop deletes the secret.</p></li>
-          </ol>
-        </div>
       </section>
 
       <section class="wrap" style="padding-top: 0">
@@ -163,11 +205,11 @@
 
       <section class="pine" id="start">
         <div class="wrap">
-          <h2>Set up a test in about 15 minutes</h2>
+          <h2>Up and running in about 15 minutes</h2>
           <div class="grid" style="--min: 400px">
             <div>
               <h3>Start the server</h3>
-              <p>The log shows a one-time setup token. Open port 8080 and create the first administrator with it.</p>
+              <p>The log shows a one-time setup token. Open port 8080 and create the first administrator with it. Before you roll out to users, <a href="wiki/reference/configuration.html#tls">add HTTPS</a>.</p>
               <div class="command"><pre tabindex="0">docker run -d --name doublecheck \
   -p 8080:8080 -v doublecheck-data:/data \
   ghcr.io/jackolix/doublecheck
@@ -175,13 +217,13 @@ docker logs doublecheck</pre></div>
             </div>
             <div>
               <h3>Install the client</h3>
-              <p>Create an enrollment token in the console and install the <a href="https://github.com/Jackolix/DoubleCheck/releases/latest">MSI</a> on a Windows 11 test machine.</p>
+              <p>Create an enrollment token in the console and install the <a href="https://github.com/Jackolix/DoubleCheck/releases/latest">MSI</a> on the first Windows 11 PC.</p>
               <div class="command"><pre tabindex="0">msiexec /i DoubleCheck.msi /qn `
   SERVER_ENDPOINT="https://2fa.example.com/api/v1" `
   ENROLLMENT_TOKEN="dce_..."</pre></div>
             </div>
           </div>
-          <p class="lead">Then sign in on that machine: DoubleCheck asks you to set up a second factor, and for a code from then on. <a href="wiki/getting-started.html">Read the full guide</a></p>
+          <p class="lead">Then sign in on that PC: DoubleCheck asks you to set up a second factor, and for a code from then on. <a href="wiki/getting-started.html">Read the full guide</a></p>
 
           <div class="grid servers">
             <div><h3>Deploy the MSI</h3><p>With <a href="wiki/deployment/windows-client.html#intune">Intune</a>, <a href="wiki/deployment/windows-client.html#group-policy">Group Policy</a> or <a href="wiki/deployment/windows-client.html#sccm--configuration-manager">Configuration Manager</a>. Enrollment tokens can have an expiry date and a limit of machines.</p></div>
