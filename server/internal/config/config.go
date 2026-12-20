@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -56,6 +57,26 @@ type Config struct {
 // SecureCookies reports whether session cookies need the Secure flag.
 func (c *Config) SecureCookies() bool {
 	return c.TLSCert != "" || strings.HasPrefix(strings.ToLower(c.PublicURL), "https://")
+}
+
+// ConsoleURL is where a browser on the server itself opens the web console:
+// the public URL, or else the address the server listens on.
+func (c *Config) ConsoleURL() string {
+	if c.PublicURL != "" {
+		return c.PublicURL
+	}
+	scheme := "http"
+	if c.TLSCert != "" {
+		scheme = "https"
+	}
+	host, port, err := net.SplitHostPort(c.Listen)
+	if err != nil {
+		return scheme + "://" + c.Listen
+	}
+	if ip, err := netip.ParseAddr(host); host == "" || err == nil && ip.IsUnspecified() {
+		host = "localhost"
+	}
+	return scheme + "://" + net.JoinHostPort(host, port)
 }
 
 // SetupTokenFile is where the one-time setup token is written.

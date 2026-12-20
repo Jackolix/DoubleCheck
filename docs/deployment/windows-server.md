@@ -51,6 +51,10 @@ New-NetFirewallRule -DisplayName "DoubleCheck" -Direction Inbound -Protocol TCP 
 Get-Content C:\ProgramData\DoubleCheck\setup-token.txt
 ```
 
+On every start, the service also writes the link **DoubleCheck - Web console** to
+the Start menu of all users. It opens `DOUBLECHECK_PUBLIC_URL`; after changing
+that setting, restart the service.
+
 Continue with [Getting started, step 2](../getting-started.md#2-create-the-first-administrator).
 
 ### Using PostgreSQL instead of SQLite
@@ -93,7 +97,7 @@ Database migrations run automatically on start.
 & "$dir\doublecheck.exe" service uninstall
 ```
 
-The data directory is kept. Delete it yourself when you no longer need the data.
+This also removes the Start menu link. The data directory is kept. Delete it yourself when you no longer need the data.
 
 ## Troubleshooting
 

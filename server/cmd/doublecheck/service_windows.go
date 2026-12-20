@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
@@ -22,6 +23,7 @@ const (
 	serviceName    = "DoubleCheck"
 	serviceDisplay = "DoubleCheck Server"
 	serviceDesc    = "Two-factor authentication server for Windows sign-in (API and web console)."
+	shortcutName   = "DoubleCheck - Web console.url"
 )
 
 func runningAsService() bool {
@@ -75,6 +77,10 @@ func runService() error {
 		return err
 	}
 	defer lf.Close()
+	if err := writeConsoleShortcut(); err != nil {
+		// The server works without it.
+		fmt.Fprintf(lf, "time=%s level=WARN msg=%q\n", time.Now().Format(time.RFC3339), "no Start menu link to the web console: "+err.Error())
+	}
 	return svc.Run(serviceName, &windowsService{logFile: lf})
 }
 
@@ -132,6 +138,9 @@ func serviceCommand(args []string) error {
 		if err := s.Delete(); err != nil {
 			return err
 		}
+		if err := removeConsoleShortcut(); err != nil {
+			fmt.Fprintln(os.Stderr, "warning: the Start menu link was not removed:", err)
+		}
 		fmt.Println("service removed (the data directory was kept)")
 		return nil
 	case "start":
@@ -152,6 +161,41 @@ func serviceCommand(args []string) error {
 	default:
 		return fmt.Errorf("unknown service command %q", args[0])
 	}
+}
+
+// consoleShortcutPath is the link to the web console in the Start menu of all
+// users.
+func consoleShortcutPath() (string, error) {
+	dir, err := windows.KnownFolderPath(windows.FOLDERID_CommonPrograms, windows.KF_FLAG_DEFAULT)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, shortcutName), nil
+}
+
+// writeConsoleShortcut runs on every service start, not on install: the address
+// is only configured after installing, and it can change later.
+func writeConsoleShortcut() error {
+	cfg, err := config.Load(false)
+	if err != nil {
+		return err
+	}
+	path, err := consoleShortcutPath()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte("[InternetShortcut]\r\nURL="+cfg.ConsoleURL()+"\r\n"), 0o644)
+}
+
+func removeConsoleShortcut() error {
+	path, err := consoleShortcutPath()
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // secureDataDir creates the data directory and restricts it to SYSTEM and

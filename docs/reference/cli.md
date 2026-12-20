@@ -54,7 +54,11 @@ Run from an elevated prompt.
 | Subcommand | Does |
 |---|---|
 | `install` | Registers the service *DoubleCheck Server* (automatic, delayed start, restart on failure) and restricts the data directory to SYSTEM and Administrators. Honors `DOUBLECHECK_DATA_DIR` at install time. |
-| `uninstall` | Stops and removes the service; keeps the data directory |
+| `uninstall` | Stops and removes the service; keeps the data directory. Also removes the Start menu link. |
 | `start`, `stop` | Starts or stops the service |
+
+Each time the service starts, it writes the Start menu link *DoubleCheck - Web
+console* for all users. It opens `DOUBLECHECK_PUBLIC_URL`, or the listen address
+on `localhost` when that is not set.
 
 When running as a service, logs go to `<data dir>\logs\doublecheck.log`.
