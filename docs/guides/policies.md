@@ -41,9 +41,8 @@ there. With *Don't ask*, whoever reaches the screen in one of these ways needs
 only a Windows password.
 
 **Remote Desktop** is every remote session, also on a terminal server. The
-password comes from the Remote Desktop client, so only the code is missing:
-
-![Sign-in screen in a Remote Desktop session: the user name is filled in, the verification code is asked for](../images/signin-rdp.png)
+password comes from the Remote Desktop client, so only the code is missing: the
+sign-in screen shows the user name, and the boxes for the code below it.
 
 **Signing in** starts a session or connects to one over Remote Desktop. Where
 it does not ask, unlocking does not ask either, and users without a second
