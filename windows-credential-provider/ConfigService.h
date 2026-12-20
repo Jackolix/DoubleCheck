@@ -21,6 +21,11 @@ struct TwoFAConfig {
         bool enabled = true;
         std::wstring enforcement_mode = L"all_users"; // "all_users", "registered_only"
         bool require_for_rdp = true;
+        // Whether the server asks any account for a second factor here, at the
+        // computer and over Remote Desktop, as of its last answer. Only used
+        // while it cannot be reached.
+        bool asks_at_computer = true;
+        bool asks_over_rdp = true;
     } twofa;
 
     // Offline caching (for future implementation)
@@ -89,6 +94,9 @@ public:
     std::wstring GetEnrollmentToken() const;
     void ClearEnrollmentToken();
     void UpdateServerConfig(const std::wstring& enforcement, int cacheHours, int maxAttempts, int lockoutMinutes);
+
+    // Keeps whether any account is asked on this machine at each place
+    void SetAskedPlaces(bool atComputer, bool overRdp);
     
     // Network configuration methods
     bool TryLoadNetworkConfig();

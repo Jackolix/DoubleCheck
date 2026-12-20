@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -139,7 +140,7 @@ func policies(t *testing.T, s *testServer) {
 	policy := func(name string, groups []string, extra map[string]any) map[string]any {
 		p := map[string]any{"id": "", "name": name, "enforcement": "all_users", "allowed_methods": []string{"totp"},
 			"offline_login": map[string]any{"enabled": false, "require_tpm": true, "max_days": 14},
-			"unlock":        map[string]any{"mode": "always", "minutes": 15}, "remote_desktop": "always"}
+			"at_computer":   ask(true, "always", 15), "over_rdp": ask(true, "always", 15), "machines": []any{}}
 		gs := []map[string]any{}
 		for _, g := range groups {
 			gs = append(gs, map[string]any{"id": strings.ToUpper(g), "name": g}) // IDs are compared without case
@@ -151,8 +152,8 @@ func policies(t *testing.T, s *testServer) {
 		return p
 	}
 	settings := owner.must(200, "GET", "/api/v1/settings", nil).m(t)
-	if len(settings["policies"].([]any)) != 0 || settings["remote_desktop"] != "same" ||
-		settings["unlock"].(map[string]any)["mode"] != "always" {
+	if len(settings["policies"].([]any)) != 0 || !reflect.DeepEqual(settings["at_computer"], ask(true, "always", 15)) ||
+		!reflect.DeepEqual(settings["over_rdp"], ask(true, "always", 15)) {
 		t.Fatalf("default settings: %v", settings)
 	}
 	save := func(status int, policies ...map[string]any) map[string]any {
@@ -163,16 +164,17 @@ func policies(t *testing.T, s *testServer) {
 
 	// The default policy: only enrolled users are asked, an unlock within half an hour does not ask again.
 	settings["enforcement"] = "enrolled_only"
-	settings["unlock"] = map[string]any{"mode": "after_minutes", "minutes": 30}
+	settings["at_computer"] = ask(true, "after_minutes", 30)
+	settings["over_rdp"] = ask(true, "after_minutes", 30)
 	admins := policy("Admins", []string{"g-admins"}, nil)
-	lab := policy("Lab", []string{"g-lab"}, map[string]any{"enforcement": "disabled", "remote_desktop": "same"})
+	lab := policy("Lab", []string{"g-lab"}, map[string]any{"enforcement": "disabled"})
 
-	save(400, policy("Admins", nil, nil))                                                                                        // no group
-	save(400, admins, policy("admins", []string{"g-lab"}, nil))                                                                  // same name
-	save(400, policy("default", []string{"g-lab"}, nil))                                                                         // reserved name
-	save(400, policy("Lab", []string{"g-lab"}, map[string]any{"unlock": map[string]any{"mode": "after_minutes", "minutes": 0}})) // no time
+	save(400, policy("Admins", nil, nil))                                                                     // no group, no machine
+	save(400, admins, policy("admins", []string{"g-lab"}, nil))                                               // same name
+	save(400, policy("default", []string{"g-lab"}, nil))                                                      // reserved name
+	save(400, policy("Lab", []string{"g-lab"}, map[string]any{"at_computer": ask(true, "after_minutes", 0)})) // no time
 	save(400, policy("Lab", []string{"g-lab"}, map[string]any{"allowed_methods": []string{}}))
-	save(400, policy("Lab", []string{"g-lab"}, map[string]any{"remote_desktop": "never"}))
+	save(400, policy("Lab", []string{"g-lab"}, map[string]any{"over_rdp": ask(true, "sometimes", 15)}))
 
 	saved := save(200, admins, lab)
 	syncDirectory(t, owner) // the save started a sync for the new groups
@@ -200,9 +202,9 @@ func policies(t *testing.T, s *testServer) {
 		}
 	}
 	check("member of the admins group", status("alice", "S-1-5-21-1-2-3-1001"), map[string]any{"policy_name": "Admins",
-		"twofa_enabled": true, "require_setup": true, "unlock_mode": "always", "remote_desktop_mode": "always"})
+		"twofa_enabled": true, "require_setup": true, "unlock_mode": "always", "rdp_unlock_mode": "always"})
 	check("member of the lab group", status("bob", "S-1-5-21-1-2-3-1002"), map[string]any{"policy_name": "Lab",
-		"twofa_enabled": false, "enforcement_mode": "disabled", "remote_desktop_mode": "same"})
+		"twofa_enabled": false, "enforcement_mode": "disabled"})
 	check("member of no group", status("carol", "S-1-5-21-1-2-3-1003"), map[string]any{"policy_name": "Default",
 		"twofa_enabled": false, "enforcement_mode": "enrolled_only", "unlock_mode": "after_minutes", "unlock_minutes": float64(30)})
 	check("unknown account", status("dave", "S-1-5-21-1-2-3-1004"), map[string]any{"policy_name": "Default", "twofa_enabled": false})
@@ -377,4 +379,109 @@ func lapsAccounts(t *testing.T, s *testServer) {
 	if v := verify(`CORP\jsmith`, code()); v["success"] != true {
 		t.Fatalf("technician with domain: %v", v)
 	}
+}
+
+// ask is when the second factor is asked at one place.
+func ask(signIn bool, unlock string, minutes int) map[string]any {
+	return map[string]any{"sign_in": signIn, "unlock": map[string]any{"mode": unlock, "minutes": float64(minutes)}}
+}
+
+func TestMachinePolicies(t *testing.T) {
+	for name, dbURL := range databases(t) {
+		t.Run(name, func(t *testing.T) { machinePolicies(t, newServer(t, dbURL(t), config.ModeSingle)) })
+	}
+}
+
+// machinePolicies checks terminal servers that ask over Remote Desktop only:
+// a policy for machines, and rules that differ by place.
+func machinePolicies(t *testing.T, s *testServer) {
+	owner := setupSingle(t, s)
+	ts, pc := registerMachine(t, s, owner, "TS01"), registerMachine(t, s, owner, "PC01")
+	ids := map[string]string{}
+	for _, m := range owner.must(200, "GET", "/api/v1/machines", nil).m(t)["items"].([]any) {
+		ids[m.(map[string]any)["hostname"].(string)] = m.(map[string]any)["id"].(string)
+	}
+	status := func(m *client, body map[string]any, place string) map[string]any {
+		t.Helper()
+		b := map[string]any{"username": "alice", "domain": "CORP"}
+		for k, v := range body {
+			b[k] = v
+		}
+		if place != "" {
+			b["place"] = place
+		}
+		return m.must(200, "POST", "/api/v1/client/users/status", b).m(t)
+	}
+	check := func(what string, st map[string]any, want map[string]any) {
+		t.Helper()
+		for k, v := range want {
+			if st[k] != v {
+				t.Fatalf("%s: %s = %v, want %v (%v)", what, k, st[k], v, st)
+			}
+		}
+	}
+	machineConfig := func(m *client) map[string]any {
+		return m.must(200, "POST", "/api/v1/client/config", nil).m(t)["server_config"].(map[string]any)
+	}
+	check("config without policies", machineConfig(ts), map[string]any{"computer_sign_in": true, "rdp_sign_in": true})
+
+	settings := owner.must(200, "GET", "/api/v1/settings", nil).m(t)
+	policy := map[string]any{"id": "", "name": "Terminal servers", "groups": []any{},
+		"machines":    []any{map[string]any{"id": ids["TS01"], "hostname": "old name"}},
+		"enforcement": "all_users", "allowed_methods": []string{"totp"},
+		"offline_login": settings["offline_login"], "at_computer": ask(false, "always", 15), "over_rdp": ask(true, "after_minutes", 20)}
+	settings["policies"] = []any{policy}
+	settings["laps_accounts"] = "technician_code"
+	saved := owner.must(200, "PUT", "/api/v1/settings", settings).m(t)
+	m := saved["policies"].([]any)[0].(map[string]any)["machines"].([]any)[0].(map[string]any)
+	if m["hostname"] != "TS01" || m["removed"] != nil {
+		t.Fatalf("machine of the policy: %v", m)
+	}
+
+	// An account DoubleCheck does not know yet enrolls over Remote Desktop only.
+	for place, asked := range map[string]bool{"computer": false, "remote_desktop": true, "": true} {
+		check("unknown account at TS01, place "+place, status(ts, nil, place), map[string]any{"policy_name": "Terminal servers",
+			"twofa_enabled": asked, "require_setup": asked, "can_enroll": asked})
+		check("unknown account at PC01, place "+place, status(pc, nil, place), map[string]any{"policy_name": "Default", "twofa_enabled": true, "require_setup": true})
+	}
+	// Both rules reach the client, which keeps them for while it is offline.
+	check("rules for the client", status(ts, nil, "computer"), map[string]any{"computer_sign_in": false, "rdp_sign_in": true,
+		"rdp_unlock_mode": "after_minutes", "rdp_unlock_minutes": float64(20)})
+	check("config of TS01", machineConfig(ts), map[string]any{"computer_sign_in": false, "rdp_sign_in": true})
+	check("config of PC01", machineConfig(pc), map[string]any{"computer_sign_in": true, "rdp_sign_in": true})
+
+	// The same for a user with a second factor, and a technician at the LAPS account.
+	enrollTOTP(t, s, pc, "alice", "CORP")
+	check("enrolled user at the console", status(ts, nil, "computer"), map[string]any{"twofa_enabled": false, "require_setup": false})
+	check("enrolled user over Remote Desktop", status(ts, nil, "remote_desktop"), map[string]any{"twofa_enabled": true, "require_setup": false})
+	laps := map[string]any{"username": "Administrator", "domain": "", "account_type": "local", "sid": "S-1-5-21-7-8-9-500", "laps_managed": true}
+	check("LAPS account at the console", status(ts, laps, "computer"), map[string]any{"twofa_enabled": false, "technician_required": false})
+	check("LAPS account over Remote Desktop", status(ts, laps, "remote_desktop"), map[string]any{"twofa_enabled": true, "technician_required": true})
+
+	// Wrong codes over Remote Desktop do not lock the console; disabling the user does.
+	for i := 0; i < 5; i++ {
+		ts.must(200, "POST", "/api/v1/client/auth/verify", map[string]any{"username": "alice", "domain": "CORP", "otp_code": "000000"})
+	}
+	check("locked over Remote Desktop", status(ts, nil, "remote_desktop"), map[string]any{"is_locked": true})
+	check("locked, at the console", status(ts, nil, "computer"), map[string]any{"is_locked": false, "twofa_enabled": false})
+	alice := status(pc, nil, "")["user_id"].(string)
+	d := owner.must(200, "GET", "/api/v1/users/"+alice, nil).m(t)
+	if mp := d["machine_policies"].([]any); d["policy"].(map[string]any)["name"] != "Default" || len(mp) != 1 || mp[0].(map[string]any)["name"] != "Terminal servers" {
+		t.Fatalf("policies on the user page: %v, %v", d["policy"], mp)
+	}
+	owner.must(200, "PATCH", "/api/v1/users/"+alice, map[string]any{"enabled": false})
+	check("disabled, at the console", status(ts, nil, "computer"), map[string]any{"is_locked": true, "twofa_enabled": true})
+
+	// A place nobody else knows is refused.
+	ts.must(400, "POST", "/api/v1/client/users/status", map[string]any{"username": "alice", "domain": "CORP", "place": "moon"})
+
+	// A removed machine stays in the policy, which must not spread to other machines.
+	owner.must(204, "DELETE", "/api/v1/machines/"+ids["TS01"], nil)
+	saved = owner.must(200, "GET", "/api/v1/settings", nil).m(t)
+	owner.must(200, "PUT", "/api/v1/settings", saved)
+	m = owner.must(200, "GET", "/api/v1/settings", nil).m(t)["policies"].([]any)[0].(map[string]any)["machines"].([]any)[0].(map[string]any)
+	if m["hostname"] != "TS01" || m["removed"] != true {
+		t.Fatalf("removed machine of the policy: %v", m)
+	}
+	check("other machine after the removal", status(pc, map[string]any{"username": "bob"}, "computer"), map[string]any{"policy_name": "Default", "twofa_enabled": true})
 }

@@ -669,11 +669,16 @@ std::wstring NetworkService::CreateJsonFromUserStatusRequest(const UserStatusReq
     OutputDebugStringW((L"[2FA-DEBUG]   Machine GUID: " + request.machine_guid + L"\n").c_str());
     OutputDebugStringW((L"[2FA-DEBUG]   Account: " + request.account.Display() + L" (" + request.account.type + L", " + request.account.sid + L")\n").c_str());
     
+    // Where the account signs in. Not sent when that is unclear: the server then
+    // asks if either place does.
+    const char* const place = SignInPlaceName(CurrentSignInPlace());
+
     std::wostringstream json;
     json << L"{"
          << L"\"machine_guid\":\"" << EscapeJsonString(request.machine_guid) << L"\","
-         << AccountJson(request.account)
-         << L"}";
+         << AccountJson(request.account);
+    if (*place) json << L",\"place\":\"" << place << L"\"";
+    json << L"}";
          
     std::wstring jsonStr = json.str();
     OutputDebugStringW((L"[2FA-DEBUG] Final JSON: " + jsonStr + L"\n").c_str());
@@ -1055,17 +1060,22 @@ bool NetworkService::ParseUserStatusResponse(const std::wstring& jsonResponse, U
         response.is_locked = jsonResponse.find(L"\"is_locked\":true") != std::wstring::npos;
         response.message = JsonStringValue(jsonResponse, L"message");
 
-        // LAPS-managed account, and the policy for unlocking and Remote Desktop.
-        // Servers that do not send them ask at every unlock, as before.
+        // LAPS-managed account, and when the policy asks at each place
         response.technician_required = jsonResponse.find(L"\"technician_required\":true") != std::wstring::npos;
-        const std::wstring unlockMode = JsonStringValue(jsonResponse, L"unlock_mode");
-        if (!unlockMode.empty()) {
-            response.unlock_mode = unlockMode;
-        }
-        response.unlock_minutes = JsonIntValue(jsonResponse, L"unlock_minutes", 0);
-        const std::wstring remoteDesktopMode = JsonStringValue(jsonResponse, L"remote_desktop_mode");
-        if (!remoteDesktopMode.empty()) {
-            response.remote_desktop_mode = remoteDesktopMode;
+        SecondFactorSession::AskRule& computer = response.policy.computer;
+        SecondFactorSession::AskRule& remoteDesktop = response.policy.remote_desktop;
+        computer.unlock_mode = JsonStringValue(jsonResponse, L"computer_unlock_mode");
+        remoteDesktop.unlock_mode = JsonStringValue(jsonResponse, L"rdp_unlock_mode");
+        if (!computer.unlock_mode.empty() && !remoteDesktop.unlock_mode.empty()) {
+            computer.sign_in = jsonResponse.find(L"\"computer_sign_in\":false") == std::wstring::npos;
+            computer.unlock_minutes = JsonIntValue(jsonResponse, L"computer_unlock_minutes", 0);
+            remoteDesktop.sign_in = jsonResponse.find(L"\"rdp_sign_in\":false") == std::wstring::npos;
+            remoteDesktop.unlock_minutes = JsonIntValue(jsonResponse, L"rdp_unlock_minutes", 0);
+        } else {
+            // A server up to 2.7.0. One without any rule asks at every unlock.
+            const std::wstring unlockMode = JsonStringValue(jsonResponse, L"unlock_mode");
+            response.policy = SecondFactorSession::PolicyFromOneRule(unlockMode.empty() ? L"always" : unlockMode,
+                JsonIntValue(jsonResponse, L"unlock_minutes", 0), JsonStringValue(jsonResponse, L"remote_desktop_mode"));
         }
 
         // Extract available_methods array
@@ -1222,6 +1232,10 @@ void NetworkService::ParseServerConfig(const std::wstring& jsonResponse, size_t 
         }
     }
     
+    // Servers up to 2.7.0 do not send these: they ask at both places
+    response.server_config.computer_sign_in = jsonResponse.find(L"\"computer_sign_in\":false", configObjectStart) == std::wstring::npos;
+    response.server_config.rdp_sign_in = jsonResponse.find(L"\"rdp_sign_in\":false", configObjectStart) == std::wstring::npos;
+
     OutputDebugStringW((L"[2FA-DEBUG] Server config parsed - enforcement: " + response.server_config.twofa_enforcement + 
                        L", cache_hours: " + std::to_wstring(response.server_config.offline_cache_hours) + 
                        L", max_attempts: " + std::to_wstring(response.server_config.max_otp_attempts) + L"\n").c_str());

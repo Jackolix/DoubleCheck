@@ -1,5 +1,5 @@
 //
-// SecondFactorSession.cpp - when an unlock may skip the second factor.
+// SecondFactorSession.cpp - when a sign-in or an unlock may skip the second factor.
 //
 
 #define WIN32_LEAN_AND_MEAN
@@ -159,7 +159,37 @@ bool OwnSessionLogonTime(const std::wstring& sid, ULONGLONG& logon)
     return ProcessIdToSessionId(GetCurrentProcessId(), &sessionId) && IsSessionOf(sessionId, sid) && LogonTimeOf(sessionId, logon);
 }
 
+// The registry values of the rule for one place: ComputerSignIn, ...
+void WriteRule(HKEY key, const std::wstring& place, const AskRule& rule)
+{
+    const DWORD signIn = rule.sign_in ? 1 : 0;
+    const DWORD minutes = rule.unlock_minutes > 0 ? static_cast<DWORD>(rule.unlock_minutes) : 0;
+    RegSetValueExW(key, (place + L"SignIn").c_str(), 0, REG_DWORD, reinterpret_cast<const BYTE*>(&signIn), sizeof(signIn));
+    WriteString(key, (place + L"UnlockMode").c_str(), rule.unlock_mode);
+    RegSetValueExW(key, (place + L"UnlockMinutes").c_str(), 0, REG_DWORD, reinterpret_cast<const BYTE*>(&minutes), sizeof(minutes));
+}
+
+bool ReadRule(HKEY key, const std::wstring& place, AskRule& rule)
+{
+    DWORD signIn = 1, minutes = 0;
+    rule.unlock_mode = ReadString(key, (place + L"UnlockMode").c_str());
+    if (rule.unlock_mode.empty() || !ReadDword(key, (place + L"SignIn").c_str(), signIn)) return false;
+    ReadDword(key, (place + L"UnlockMinutes").c_str(), minutes);
+    rule.sign_in = signIn != 0;
+    rule.unlock_minutes = static_cast<int>(minutes);
+    return true;
+}
+
 } // namespace
+
+Policy PolicyFromOneRule(const std::wstring& unlock_mode, int unlock_minutes, const std::wstring& remote_desktop_mode)
+{
+    Policy policy;
+    policy.computer.unlock_mode = unlock_mode;
+    policy.computer.unlock_minutes = unlock_minutes;
+    if (remote_desktop_mode == L"same") policy.remote_desktop = policy.computer;
+    return policy;
+}
 
 bool SessionLogonTime(const std::wstring& sid, ULONGLONG& logon)
 {
@@ -183,10 +213,10 @@ void RememberPolicy(const std::wstring& sid, const Policy& policy)
 {
     HKEY key = OpenKey(sid, true);
     if (!key) return;
-    const DWORD minutes = policy.unlock_minutes > 0 ? static_cast<DWORD>(policy.unlock_minutes) : 0;
-    WriteString(key, L"UnlockMode", policy.unlock_mode);
-    RegSetValueExW(key, L"UnlockMinutes", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&minutes), sizeof(minutes));
-    WriteString(key, L"RemoteDesktopMode", policy.remote_desktop_mode);
+    WriteRule(key, L"Computer", policy.computer);
+    WriteRule(key, L"RemoteDesktop", policy.remote_desktop);
+    // What clients up to 2.7.0 kept; one that is installed again asks until it has an answer
+    for (const wchar_t* old : { L"UnlockMode", L"UnlockMinutes", L"RemoteDesktopMode" }) RegDeleteValueW(key, old);
     RegCloseKey(key);
 }
 
@@ -195,15 +225,19 @@ bool CachedPolicy(const std::wstring& sid, Policy& policy)
     HKEY key = OpenKey(sid, false);
     if (!key) return false;
     Policy cached;
-    cached.unlock_mode = ReadString(key, L"UnlockMode");
-    cached.remote_desktop_mode = ReadString(key, L"RemoteDesktopMode");
-    DWORD minutes = 0;
-    ReadDword(key, L"UnlockMinutes", minutes);
-    cached.unlock_minutes = static_cast<int>(minutes);
+    bool found = ReadRule(key, L"Computer", cached.computer) && ReadRule(key, L"RemoteDesktop", cached.remote_desktop);
+    if (!found)
+    {
+        // Kept by a client up to 2.7.0
+        const std::wstring mode = ReadString(key, L"UnlockMode"), remoteDesktop = ReadString(key, L"RemoteDesktopMode");
+        DWORD minutes = 0;
+        ReadDword(key, L"UnlockMinutes", minutes);
+        cached = PolicyFromOneRule(mode, static_cast<int>(minutes), remoteDesktop);
+        found = !mode.empty() && !remoteDesktop.empty();
+    }
     RegCloseKey(key);
-    if (cached.unlock_mode.empty() || cached.remote_desktop_mode.empty()) return false;
-    policy = cached;
-    return true;
+    if (found) policy = cached;
+    return found;
 }
 
 void RememberPrimaryMethod(const std::wstring& sid, const PrimaryMethod& method)
@@ -255,21 +289,24 @@ void RememberSetupRequired(const std::wstring& sid, bool required)
 
 bool CanSkipAtUnlock(const std::wstring& sid, const Policy& policy)
 {
-    const bool afterMinutes = policy.unlock_mode == L"after_minutes";
-    if (!afterMinutes && policy.unlock_mode != L"never") return false; // "always", or a mode this client does not know
-    if (policy.remote_desktop_mode != L"same" && GetSystemMetrics(SM_REMOTESESSION) != 0) return false;
-
     ULONGLONG last = 0, logon = 0;
     if (!LastSecondFactor(sid, last) || !OwnSessionLogonTime(sid, logon)) return false;
     const ULONGLONG now = Now();
     if (last > now) return false;                 // the clock was set back
     if (last + kLogonSlack < logon) return false; // the session was signed in to without a second factor
-    if (afterMinutes)
+
+    const auto allows = [&](const AskRule& rule)
     {
-        if (policy.unlock_minutes <= 0) return false;
-        return now - last <= static_cast<ULONGLONG>(policy.unlock_minutes) * 60 * 10000000;
+        if (!rule.sign_in || rule.unlock_mode == L"never") return true;
+        if (rule.unlock_mode != L"after_minutes" || rule.unlock_minutes <= 0) return false; // "always", or a mode this client does not know
+        return now - last <= static_cast<ULONGLONG>(rule.unlock_minutes) * 60 * 10000000;
+    };
+    switch (CurrentSignInPlace())
+    {
+    case SignInPlace::Computer: return allows(policy.computer);
+    case SignInPlace::RemoteDesktop: return allows(policy.remote_desktop);
+    default: return allows(policy.computer) && allows(policy.remote_desktop);
     }
-    return true;
 }
 
 } // namespace SecondFactorSession

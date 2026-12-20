@@ -36,20 +36,25 @@ const (
 	UnlockNever        = "never"
 )
 
-// How Remote Desktop sign-ins are treated.
+// Where somebody signs in. A client that does not say (or cannot tell) sends
+// neither.
 const (
-	RDPSame   = "same"   // like a sign-in at the machine
-	RDPAlways = "always" // always ask, also at an unlock
+	PlaceComputer = "computer"       // the machine's own screen, or the console of its virtualization host
+	PlaceRDP      = "remote_desktop" // a Remote Desktop session
 )
 
-const maxPolicies = 50
+const (
+	maxPolicies       = 50
+	maxPolicyGroups   = 50
+	maxPolicyMachines = 500
+)
 
 // Settings is a tenant's configuration. It is stored as JSON in
 // tenants.settings; missing fields take their defaults, so new settings need
 // no migration.
 //
-// Enforcement, AllowedMethods, Offline, Unlock and RemoteDesktop are the
-// default policy: they apply to every account that no entry of Policies
+// Enforcement, AllowedMethods, Offline, AtComputer and OverRDP are the
+// default policy: they apply to every sign-in that no entry of Policies
 // matches.
 type Settings struct {
 	Enforcement            string          `json:"enforcement"`
@@ -63,11 +68,32 @@ type Settings struct {
 	LockoutThreshold       int             `json:"lockout_threshold"`
 	LockoutMinutes         int             `json:"lockout_minutes"`
 	Offline                OfflineSettings `json:"offline_login"`
-	Unlock                 UnlockSettings  `json:"unlock"`
-	RemoteDesktop          string          `json:"remote_desktop"`
+	AtComputer             AskRule         `json:"at_computer"`
+	OverRDP                AskRule         `json:"over_rdp"`
 	Policies               []Policy        `json:"policies"`
 	ClientHeartbeatMinutes int             `json:"client_heartbeat_minutes"`
 	AutoUpdateClients      bool            `json:"auto_update_clients"` // machines install the client of this server's version
+
+	legacyAsk
+}
+
+// legacyAsk is how settings up to 2.7.0 said when to ask: one unlock rule, and
+// whether Remote Desktop follows it ("same") or asks at every unlock
+// ("always"). It is only read; parseSettings turns it into AskRules.
+type legacyAsk struct {
+	Unlock        *UnlockSettings `json:"unlock,omitempty"`
+	RemoteDesktop string          `json:"remote_desktop,omitempty"`
+}
+
+func (l *legacyAsk) upgrade(atComputer, overRDP *AskRule) {
+	if l.Unlock != nil {
+		*atComputer = AskRule{SignIn: true, Unlock: *l.Unlock}
+		*overRDP = *atComputer
+		if l.RemoteDesktop == "always" {
+			overRDP.Unlock.Mode = UnlockAlways
+		}
+	}
+	*l = legacyAsk{}
 }
 
 // EnrollmentLimit is how long users may put off setting up the second factor
@@ -88,18 +114,75 @@ type UnlockSettings struct {
 	Minutes int    `json:"minutes"` // for UnlockAfterMinutes
 }
 
-// Policy decides whether, how and how often the second factor is asked. A
-// policy with Groups applies to the members of those directory groups; the
-// first policy of Settings.Policies that matches an account wins.
+// AskRule is when the second factor is asked at one place.
+type AskRule struct {
+	SignIn bool           `json:"sign_in"` // false: the password is enough here, also to unlock
+	Unlock UnlockSettings `json:"unlock"`
+}
+
+// unlock is the rule for unlocking, which never asks where signing in does not.
+func (r AskRule) unlock() UnlockSettings {
+	if !r.SignIn {
+		return UnlockSettings{Mode: UnlockNever, Minutes: r.Unlock.Minutes}
+	}
+	return r.Unlock
+}
+
+// Policy decides whether, where, how and how often the second factor is
+// asked. It applies to the members of Groups, on Machines; an empty list does
+// not restrict it, and one of the two is set. The first policy of
+// Settings.Policies that matches a sign-in wins.
 type Policy struct {
 	ID             string          `json:"id"` // "" for the default policy
 	Name           string          `json:"name"`
 	Groups         []PolicyGroup   `json:"groups"`
+	Machines       []PolicyMachine `json:"machines"`
 	Enforcement    string          `json:"enforcement"`
 	AllowedMethods []string        `json:"allowed_methods"`
 	Offline        OfflineSettings `json:"offline_login"`
-	Unlock         UnlockSettings  `json:"unlock"`
-	RemoteDesktop  string          `json:"remote_desktop"`
+	AtComputer     AskRule         `json:"at_computer"`
+	OverRDP        AskRule         `json:"over_rdp"`
+
+	legacyAsk
+}
+
+// PolicyMachine is a machine a policy names. A machine that was removed stays
+// in the list: without it the policy could apply to every machine.
+type PolicyMachine struct {
+	ID       string `json:"id"`
+	Hostname string `json:"hostname"` // as of when the policy was saved
+}
+
+// asks reports whether signing in at a place asks for the second factor. When
+// the place is not known, one that asks is enough.
+func (p Policy) asks(place string) bool {
+	switch place {
+	case PlaceComputer:
+		return p.AtComputer.SignIn
+	case PlaceRDP:
+		return p.OverRDP.SignIn
+	default:
+		return p.AtComputer.SignIn || p.OverRDP.SignIn
+	}
+}
+
+// LegacyUnlock is the policy for clients up to 2.7.0. They know one unlock
+// rule, for both places, and whether Remote Desktop asks at every unlock
+// instead. Where that cannot express the policy, they ask more often, never
+// less.
+func (p Policy) LegacyUnlock() (unlock UnlockSettings, rdpAlways bool) {
+	pc, rdp := p.AtComputer.unlock(), p.OverRDP.unlock()
+	if rdp.Mode == UnlockAlways {
+		return pc, pc.Mode != UnlockAlways
+	}
+	switch {
+	case pc.Mode == UnlockAlways, rdp.Mode == UnlockNever:
+		return pc, false
+	case pc.Mode == UnlockNever:
+		return rdp, false
+	}
+	pc.Minutes = min(pc.Minutes, rdp.Minutes)
+	return pc, false
 }
 
 // PolicyGroup is a directory group: an Entra ID group's object ID or an
@@ -129,8 +212,8 @@ func DefaultSettings() Settings {
 		LockoutThreshold:       5,
 		LockoutMinutes:         15,
 		Offline:                OfflineSettings{Enabled: false, RequireTPM: true, MaxDays: 14},
-		Unlock:                 UnlockSettings{Mode: UnlockAlways, Minutes: 15},
-		RemoteDesktop:          RDPSame,
+		AtComputer:             AskRule{SignIn: true, Unlock: UnlockSettings{Mode: UnlockAlways, Minutes: 15}},
+		OverRDP:                AskRule{SignIn: true, Unlock: UnlockSettings{Mode: UnlockAlways, Minutes: 15}},
 		Policies:               []Policy{},
 		ClientHeartbeatMinutes: 15,
 		AutoUpdateClients:      true,
@@ -142,32 +225,80 @@ func parseSettings(raw string) Settings {
 	if raw != "" {
 		_ = json.Unmarshal([]byte(raw), &s)
 	}
+	s.legacyAsk.upgrade(&s.AtComputer, &s.OverRDP)
+	for i := range s.Policies {
+		p := &s.Policies[i]
+		p.legacyAsk.upgrade(&p.AtComputer, &p.OverRDP)
+	}
 	if s.Policies == nil {
 		s.Policies = []Policy{}
 	}
 	return s
 }
 
-// DefaultPolicy returns the policy for accounts that no group policy matches.
+// DefaultPolicy returns the policy for sign-ins that no other policy matches.
 func (s Settings) DefaultPolicy() Policy {
 	return Policy{Name: DefaultPolicyName, Enforcement: s.Enforcement, AllowedMethods: s.AllowedMethods,
-		Offline: s.Offline, Unlock: s.Unlock, RemoteDesktop: s.RemoteDesktop}
+		Offline: s.Offline, AtComputer: s.AtComputer, OverRDP: s.OverRDP}
 }
 
-// PolicyFor returns the policy of an account that is a member of the given
-// directory groups (see GroupKey): the first group policy that names one of
-// them, or the default policy.
-func (s Settings) PolicyFor(groups []string) Policy {
-	if len(groups) > 0 {
-		for _, p := range s.Policies {
-			for _, g := range p.Groups {
-				if slices.Contains(groups, GroupKey(g.ID)) {
-					return p
-				}
-			}
+// hasMember reports whether the policy applies to a member of the given
+// directory groups (see GroupKey), on the machines it is for.
+func (p Policy) hasMember(groups []string) bool {
+	if len(p.Groups) == 0 {
+		return len(p.Machines) > 0 // a policy without both would apply to everyone
+	}
+	return slices.ContainsFunc(p.Groups, func(g PolicyGroup) bool { return slices.Contains(groups, GroupKey(g.ID)) })
+}
+
+// onMachine reports whether the policy applies on a machine ("": on any).
+func (p Policy) onMachine(id string) bool {
+	return len(p.Machines) == 0 || slices.ContainsFunc(p.Machines, func(m PolicyMachine) bool { return m.ID == id })
+}
+
+// PolicyFor returns the policy for an account that is a member of the given
+// directory groups on a machine: the first policy that matches both, or the
+// default policy. Without a machine, policies for machines do not match.
+func (s Settings) PolicyFor(groups []string, machineID string) Policy {
+	for _, p := range s.Policies {
+		if p.hasMember(groups) && p.onMachine(machineID) {
+			return p
 		}
 	}
 	return s.DefaultPolicy()
+}
+
+// machinePoliciesFor returns the policies that apply to a member of the given
+// groups instead of PolicyFor(groups, ""), on the machines they name.
+func (s Settings) machinePoliciesFor(groups []string) []Policy {
+	var out []Policy
+	for _, p := range s.Policies {
+		if !p.hasMember(groups) {
+			continue
+		}
+		if len(p.Machines) == 0 {
+			break // comes first on every machine
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// anyoneAsked reports whether some account could be asked for a second factor
+// when it signs in on a machine at a place.
+func (s Settings) anyoneAsked(machineID, place string) bool {
+	for _, p := range s.Policies {
+		if !p.onMachine(machineID) || len(p.Groups)+len(p.Machines) == 0 {
+			continue
+		}
+		if p.asks(place) {
+			return true
+		}
+		if len(p.Groups) == 0 {
+			return false // applies to everyone on this machine
+		}
+	}
+	return s.DefaultPolicy().asks(place)
 }
 
 // GroupKey is how directory group IDs are compared and stored: distinguished
@@ -210,22 +341,24 @@ func (p *Policy) validate() error {
 	if p.Offline.MaxDays < 0 || p.Offline.MaxDays > 365 {
 		return Invalid("offline login days must be between 0 and 365")
 	}
-	switch p.Unlock.Mode {
+	if err := p.AtComputer.Unlock.validate(); err != nil {
+		return err
+	}
+	return p.OverRDP.Unlock.validate()
+}
+
+func (u *UnlockSettings) validate() error {
+	switch u.Mode {
 	case UnlockAlways, UnlockNever:
+		if u.Minutes < 1 || u.Minutes > 1440 {
+			u.Minutes = 15 // unused; keep a sensible value for when the mode changes
+		}
 	case UnlockAfterMinutes:
-		if p.Unlock.Minutes < 1 || p.Unlock.Minutes > 1440 {
+		if u.Minutes < 1 || u.Minutes > 1440 {
 			return Invalid("the time before an unlock asks again must be between 1 and 1440 minutes")
 		}
 	default:
-		return Invalid("unknown unlock mode %q", p.Unlock.Mode)
-	}
-	if p.Unlock.Mode != UnlockAfterMinutes && (p.Unlock.Minutes < 1 || p.Unlock.Minutes > 1440) {
-		p.Unlock.Minutes = 15 // unused; keep a sensible value for when the mode changes
-	}
-	switch p.RemoteDesktop {
-	case RDPSame, RDPAlways:
-	default:
-		return Invalid("unknown Remote Desktop mode %q", p.RemoteDesktop)
+		return Invalid("unknown unlock mode %q", u.Mode)
 	}
 	return nil
 }
@@ -236,7 +369,7 @@ func (s *Settings) Validate(mode config.Mode) error {
 	if err := def.validate(); err != nil {
 		return err
 	}
-	s.AllowedMethods, s.Unlock = def.AllowedMethods, def.Unlock
+	s.AllowedMethods, s.AtComputer, s.OverRDP = def.AllowedMethods, def.AtComputer, def.OverRDP
 	switch s.LocalAccounts {
 	case LocalIncluded, LocalPasswordOnly:
 	default:
@@ -284,11 +417,14 @@ func (s *Settings) validatePolicies() error {
 			p.ID = newID()
 		}
 		ids[p.ID] = true
-		if len(p.Groups) == 0 {
-			return Invalid("policy %q needs at least one directory group", p.Name)
+		if len(p.Groups) == 0 && len(p.Machines) == 0 {
+			return Invalid("policy %q needs at least one directory group or machine", p.Name)
 		}
-		if len(p.Groups) > 50 {
-			return Invalid("policy %q has more than 50 groups", p.Name)
+		if len(p.Groups) > maxPolicyGroups {
+			return Invalid("policy %q has more than %d groups", p.Name, maxPolicyGroups)
+		}
+		if len(p.Machines) > maxPolicyMachines {
+			return Invalid("policy %q has more than %d machines", p.Name, maxPolicyMachines)
 		}
 		seen := map[string]bool{}
 		groups := p.Groups[:0]
@@ -306,6 +442,19 @@ func (s *Settings) validatePolicies() error {
 			}
 		}
 		p.Groups = groups
+		seen = map[string]bool{}
+		machines := p.Machines[:0]
+		for _, m := range p.Machines {
+			if m.ID == "" || len(m.ID) > 64 {
+				return Invalid("policy %q has a machine without an ID", p.Name)
+			}
+			if !seen[m.ID] {
+				seen[m.ID] = true
+				m.Hostname = truncate(m.Hostname, 256)
+				machines = append(machines, m)
+			}
+		}
+		p.Machines = machines
 		if err := p.validate(); err != nil {
 			return Invalid("policy %q: %s", p.Name, err.Error())
 		}
@@ -332,6 +481,9 @@ func (a *App) UpdateSettings(ctx context.Context, actor Actor, s Settings) (Sett
 		return Settings{}, err
 	}
 	old := parseSettings(t.Settings)
+	if err := a.nameMachines(ctx, t.ID, s.Policies); err != nil {
+		return Settings{}, err
+	}
 	raw, _ := json.Marshal(s)
 	t.Settings, t.UpdatedAt = string(raw), a.now()
 	if err := a.Store.SetTenantSettings(ctx, t.ID, t.Settings, t.UpdatedAt); err != nil {
@@ -357,6 +509,26 @@ func (a *App) UpdateSettings(ctx context.Context, actor Actor, s Settings) (Sett
 	return s, nil
 }
 
+// nameMachines stores the current names of the machines that policies name, to
+// still show them after a machine was removed.
+func (a *App) nameMachines(ctx context.Context, tenantID string, policies []Policy) error {
+	if !slices.ContainsFunc(policies, func(p Policy) bool { return len(p.Machines) > 0 }) {
+		return nil
+	}
+	names, err := a.Store.MachineHostnames(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	for _, p := range policies {
+		for i, m := range p.Machines {
+			if name, ok := names[m.ID]; ok {
+				p.Machines[i].Hostname = name
+			}
+		}
+	}
+	return nil
+}
+
 // syncForPolicies starts a directory sync if a directory is set up.
 func (a *App) syncForPolicies(ctx context.Context, actor Actor) {
 	c, err := a.Store.GetDirectoryConfig(ctx, actor.TenantID)
@@ -368,15 +540,21 @@ func (a *App) syncForPolicies(ctx context.Context, actor Actor) {
 	}
 }
 
-// userPolicy returns the policy that applies to a user; nil is an account
-// DoubleCheck does not know yet.
-func (a *App) userPolicy(ctx context.Context, s Settings, u *store.User) (Policy, error) {
-	if u == nil || len(s.Policies) == 0 {
-		return s.DefaultPolicy(), nil
-	}
-	groups, err := a.Store.ListUserGroups(ctx, u.TenantID, u.ID)
+// userPolicy returns the policy that applies to a user on a machine ("": on
+// machines that no policy names). nil is an account DoubleCheck does not know
+// yet.
+func (a *App) userPolicy(ctx context.Context, s Settings, u *store.User, machineID string) (Policy, error) {
+	groups, err := a.policyGroupsOf(ctx, s, u)
 	if err != nil {
 		return Policy{}, err
 	}
-	return s.PolicyFor(groups), nil
+	return s.PolicyFor(groups, machineID), nil
+}
+
+// policyGroupsOf returns the directory groups of a user that policies name.
+func (a *App) policyGroupsOf(ctx context.Context, s Settings, u *store.User) ([]string, error) {
+	if u == nil || len(s.Policies) == 0 {
+		return nil, nil
+	}
+	return a.Store.ListUserGroups(ctx, u.TenantID, u.ID)
 }

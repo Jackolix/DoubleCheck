@@ -256,7 +256,7 @@ func (a *App) RegisterMachine(ctx context.Context, in RegisterInput) (*Registrat
 	return &Registration{
 		Machine:    stored,
 		Credential: machineTokenPrefix + stored.ID + "_" + secret,
-		Config:     clientConfig(parseSettings(tenant.Settings)),
+		Config:     clientConfig(parseSettings(tenant.Settings), m.ID),
 	}, nil
 }
 

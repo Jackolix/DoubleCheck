@@ -1719,12 +1719,8 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                         hasServerInfo = true;
                         isRegistered = response.user_exists && response.has_2fa_methods;
 
-                        // The policy for unlocking, for when the server cannot be reached
-                        SecondFactorSession::Policy policy;
-                        policy.unlock_mode = response.unlock_mode;
-                        policy.unlock_minutes = response.unlock_minutes;
-                        policy.remote_desktop_mode = response.remote_desktop_mode;
-                        SecondFactorSession::RememberPolicy(account.sid, policy);
+                        // When the policy asks, for when the server cannot be reached
+                        SecondFactorSession::RememberPolicy(account.sid, response.policy);
 
                         // ... and what the account signs in with (see UpdateOfflineYubiKey)
                         SecondFactorSession::PrimaryMethod primary;
@@ -1780,7 +1776,9 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                         if (response.require_setup) {
                             isRegistered = false;
                         } else if (!response.requires_2fa) {
-                            // Exempt, not enforced, or an account that signs in with the password only
+                            // Exempt, not enforced, not asked at this place, or an account that signs in with the
+                            // password only. An earlier sign-in, at the other place, may have needed the setup.
+                            SecondFactorSession::RememberSetupRequired(account.sid, false);
                             CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Password valid, no second factor required for this account");
                             goto SerializeCredentials;
                         } else if (CanSkipSecondFactor(response)) {
@@ -1808,7 +1806,7 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                         goto SerializeCredentials;
                     }
                     if (CanSkipSecondFactor(status)) {
-                        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Server unreachable - the last known policy does not ask for the second factor at this unlock");
+                        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(_pszQualifiedUserName ? _pszQualifiedUserName : L"", true, L"Server unreachable - the last known policy does not ask for the second factor here");
                         goto SerializeCredentials;
                     }
                 }
@@ -2343,24 +2341,35 @@ void CustomCredential::SetPostLogin2FARequired()
     }
 }
 
-// Whether this unlock may skip the second factor. With an answer from the
-// server its policy decides; while the server cannot be reached, the policy of
-// its last answer does. Sign-ins always ask: CanSkipAtUnlock tells them apart.
+// Whether the policy does not ask for the second factor now.
+//
+// With an answer from the server, this is about unlocking: the answer already
+// says whether signing in at this place asks (requires_2fa). While the server
+// cannot be reached, its last answers decide both: the one about this machine,
+// for accounts that never signed in here, and the one about the account.
 bool CustomCredential::CanSkipSecondFactor(const UserStatusResponse& status)
 {
     const AccountIdentity& account = Account();
-    SecondFactorSession::Policy policy;
     if (status.success)
     {
-        policy.unlock_mode = status.unlock_mode;
-        policy.unlock_minutes = status.unlock_minutes;
-        policy.remote_desktop_mode = status.remote_desktop_mode;
+        return SecondFactorSession::CanSkipAtUnlock(account.sid, status.policy);
     }
-    else if (status.reached_server || !SecondFactorSession::CachedPolicy(account.sid, policy))
+    if (status.reached_server)
     {
         return false;
     }
-    return SecondFactorSession::CanSkipAtUnlock(account.sid, policy);
+
+    const SignInPlace place = CurrentSignInPlace();
+    SecondFactorSession::Policy anyAccount;
+    anyAccount.computer.sign_in = ConfigService::GetInstance().GetConfig().twofa.asks_at_computer;
+    anyAccount.remote_desktop.sign_in = ConfigService::GetInstance().GetConfig().twofa.asks_over_rdp;
+    if (!anyAccount.AsksAt(place))
+    {
+        return true;
+    }
+    SecondFactorSession::Policy policy;
+    return SecondFactorSession::CachedPolicy(account.sid, policy) &&
+           (!policy.AsksAt(place) || SecondFactorSession::CanSkipAtUnlock(account.sid, policy));
 }
 
 void CustomCredential::RecordSecondFactor()
@@ -2665,10 +2674,10 @@ HRESULT CustomCredential::Connect(_In_ IQueryContinueWithStatus* pqcws)
         }
     }
 
-    // An unlock that does not ask for the second factor needs no YubiKey touch
+    // A sign-in or unlock that does not ask for the second factor needs no YubiKey touch
     if (!_fPasswordValidated && CanSkipSecondFactor(_smartLoginFlow))
     {
-        OutputDebugStringW(L"[2FA-DEBUG] The policy does not ask for the second factor at this unlock, skipping Connect handling\n");
+        OutputDebugStringW(L"[2FA-DEBUG] The policy does not ask for the second factor now, skipping Connect handling\n");
         return S_OK;
     }
 

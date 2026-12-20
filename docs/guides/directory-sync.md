@@ -75,7 +75,7 @@ with several replicas, each tenant's sync still runs only once at a time.
 
 ## Groups for policies
 
-A [policy](policies.md) applies to the members of directory groups. For every
+A [policy](policies.md) can apply to the members of directory groups. For every
 group that a policy names, each sync also reads the group's members (members
 of nested groups count) and stores which DoubleCheck users are among them.
 Saving a policy with a new group starts a sync.

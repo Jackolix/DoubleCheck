@@ -60,9 +60,13 @@ Requests about a user carry the Windows account: `username`, `domain`,
 user by SID; see [ADR 0002](../adr/0002-account-identity-and-policy-scope.md).
 A local account that Windows LAPS manages is sent with `laps_managed: true`.
 
-`/client/users/status` answers with the account's policy: besides whether a
-second factor is needed and which, `unlock_mode`, `unlock_minutes` and
-`remote_desktop_mode` (when an unlock may skip the second factor), and
+`/client/users/status` takes the `place` of the sign-in (`computer` or
+`remote_desktop`) and answers whether a second factor is needed there, and which.
+Without a `place`, it is needed if either place asks. The answer carries the
+account's rules for both places (`computer_sign_in`, `computer_unlock_mode`,
+`computer_unlock_minutes`, and the same with `rdp_`), for unlocking and for when
+the server cannot be reached. `unlock_mode`, `unlock_minutes` and
+`remote_desktop_mode` are for clients up to 2.7.0. It also has
 `technician_required` for a LAPS-managed account in *technician's code* mode.
 The client then sends the technician's user name as `technician` with
 `/client/auth/verify`.
@@ -73,9 +77,9 @@ Grouped by tag in the OpenAPI file: `auth`, `users`, `machines`, `enrollment`,
 `audit`, `settings`, `directory`, `admins`, `platform`, `system`.
 
 Policies are part of the settings document: `GET` / `PUT /settings` carries
-the default policy (`enforcement`, `allowed_methods`, `offline_login`, `unlock`,
-`remote_desktop`) and `policies`, the ordered list of policies for directory
-groups. `GET /directory/groups?q=` searches the groups to choose from, and
+the default policy (`enforcement`, `allowed_methods`, `offline_login`,
+`at_computer`, `over_rdp`) and `policies`, the ordered list of policies for
+directory groups and machines. `GET /directory/groups?q=` searches the groups to choose from, and
 `POST /users/{userId}/move-methods` gives a user's second factors to another
 user.
 

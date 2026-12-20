@@ -84,11 +84,16 @@ copy a known TOTP seed onto another user's row.
   the server's `X-Server-Time` header comes from a proxy whose server is down and
   counts as not reached. That gives an attacker nothing new: whoever can forge
   it can also cut the connection.
-- A [policy](../guides/policies.md#unlocking) can let an unlock skip the second
-  factor. The client only does so for the account's own session, when that
-  session began with a second factor on this machine, and records the time of
+- A [policy](../guides/policies.md#when-to-ask-for-the-code) can let an unlock
+  skip the second factor. Where signing in asks, the client only does so for the
+  account's own session, when that session began with a second factor on this
+  machine, and records the time of
   each second factor under `HKLM\SOFTWARE\DoubleCheck\2FA\Sessions`, which only
-  SYSTEM and administrators can write. Signing in always asks.
+  SYSTEM and administrators can write.
+- A policy can also ask at one place only, at the computer or over Remote
+  Desktop. The client decides where a sign-in happens and tells the server; when
+  Windows' answers do not agree, the second factor is needed if either place asks
+  (see [the client](windows-client.md#at-the-computer-or-over-remote-desktop)).
 - The account that Windows LAPS manages has no second factor of its own. By
   default its (unique, rotating) password is enough; with *technician's code*
   the person using it proves who they are with their own second factor, and
@@ -195,8 +200,13 @@ handed to DoubleCheck, which asks only for the second factor.
   cannot be reached**, also in *technician's code* mode: it is the break-glass
   account. Whoever knows the current LAPS password and can keep the machine
   from reaching the server gets in without a second factor.
+- **A place that does not ask is protected by the password only.** With *Don't
+  ask* at the computer, that includes a virtual machine's console in the
+  hypervisor and programs such as TeamViewer or VNC. Somebody who signed in there
+  can also reach what the machine's users over Remote Desktop can, within their
+  Windows rights.
 - **An unlock that skips the second factor is protected by the password only.**
-  With *after a while* or *never*, someone who knows the password and reaches
+  With *Ask after a set time* or *Don't ask*, someone who knows the password and reaches
   the locked machine in time unlocks the session.
 - **Only the sign-in screen is covered.** Other Windows logons check the
   password only: network sign-ins (file shares, WinRM/PowerShell remoting)

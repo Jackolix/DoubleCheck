@@ -62,6 +62,8 @@ type UserDetail struct {
 	Methods []store.Method
 	Grants  []store.OfflineGrant
 	Policy  Policy // the policy that applies to the user
+	// MachinePolicies apply to the user instead, but only on the machines they name.
+	MachinePolicies []Policy
 }
 
 // GetUser returns a user with its methods.
@@ -81,8 +83,14 @@ func (a *App) GetUser(ctx context.Context, actor Actor, id string) (*UserDetail,
 	if err != nil {
 		return nil, err
 	}
-	if d.Policy, err = a.userPolicy(ctx, s, &u.User); err != nil {
+	groups, err := a.policyGroupsOf(ctx, s, &u.User)
+	if err != nil {
 		return nil, err
+	}
+	if u.MachineID != nil { // a local account signs in on one machine only
+		d.Policy = s.PolicyFor(groups, *u.MachineID)
+	} else {
+		d.Policy, d.MachinePolicies = s.PolicyFor(groups, ""), s.machinePoliciesFor(groups)
 	}
 	return d, nil
 }
@@ -231,7 +239,7 @@ func (a *App) StartUserOTPMethod(ctx context.Context, actor Actor, userID, typ, 
 	if err != nil {
 		return nil, notFound(err, "user")
 	}
-	policy, err := a.userPolicy(ctx, parseSettings(tenant.Settings), u)
+	policy, err := a.userPolicy(ctx, parseSettings(tenant.Settings), u, deref(u.MachineID))
 	if err != nil {
 		return nil, err
 	}

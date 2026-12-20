@@ -156,6 +156,8 @@ bool ConfigService::LoadFromRegistry() {
     ReadRegistryValue(hKey, L"TwoFAEnabled", config_.twofa.enabled, true);
     ReadRegistryValue(hKey, L"TwoFAEnforcementMode", config_.twofa.enforcement_mode, L"all_users");
     ReadRegistryValue(hKey, L"TwoFARequireForRdp", config_.twofa.require_for_rdp, true);
+    ReadRegistryValue(hKey, L"ServerAsksAtComputer", config_.twofa.asks_at_computer, true);
+    ReadRegistryValue(hKey, L"ServerAsksOverRdp", config_.twofa.asks_over_rdp, true);
 
     // Load offline settings
     ReadRegistryValue(hKey, L"OfflineEnabled", config_.offline.enabled, true);
@@ -198,6 +200,8 @@ bool ConfigService::SaveToRegistry() {
     WriteRegistryValue(hKey, L"TwoFAEnabled", config_.twofa.enabled);
     WriteRegistryValue(hKey, L"TwoFAEnforcementMode", config_.twofa.enforcement_mode);
     WriteRegistryValue(hKey, L"TwoFARequireForRdp", config_.twofa.require_for_rdp);
+    WriteRegistryValue(hKey, L"ServerAsksAtComputer", config_.twofa.asks_at_computer);
+    WriteRegistryValue(hKey, L"ServerAsksOverRdp", config_.twofa.asks_over_rdp);
 
     // Save offline settings
     WriteRegistryValue(hKey, L"OfflineEnabled", config_.offline.enabled);
@@ -417,6 +421,12 @@ bool ConfigService::SetClientSecret(const std::wstring& clientSecret) {
     }
 }
 
+void ConfigService::SetAskedPlaces(bool atComputer, bool overRdp) {
+    config_.twofa.asks_at_computer = atComputer;
+    config_.twofa.asks_over_rdp = overRdp;
+    SaveToRegistry();
+}
+
 void ConfigService::UpdateServerConfig(const std::wstring& enforcement, int cacheHours, int maxAttempts, int lockoutMinutes) {
     try {
         // The enforcement is not stored: TwoFAEnabled is the installer's local
@@ -501,6 +511,7 @@ bool ConfigService::TryLoadNetworkConfig() {
                 serverConfig.server_config.max_otp_attempts,
                 serverConfig.server_config.lockout_duration_minutes
             );
+            SetAskedPlaces(serverConfig.server_config.computer_sign_in, serverConfig.server_config.rdp_sign_in);
             
             appLogger.LogInfo(L"Network configuration applied successfully", L"ConfigService");
             return true;

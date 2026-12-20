@@ -341,9 +341,16 @@ export function UserDetailPage() {
             ["Account type", accountTypeName(u)],
             [
               "Policy",
-              <Link to="/policies" className="hover:underline">
-                {u.policy.name}
-              </Link>,
+              <>
+                <Link to="/policies" className="hover:underline">
+                  {u.policy.name}
+                </Link>
+                {u.machine_policies.length > 0 && (
+                  <span className="block text-xs text-muted-foreground">
+                    On the machines they name: {u.machine_policies.map((p) => p.name).join(", ")}
+                  </span>
+                )}
+              </>,
             ],
             ...(u.sid ? ([["SID", <span className="font-mono break-all">{u.sid}</span>]] as [string, ReactNode][]) : []),
             ...(u.entra_sid

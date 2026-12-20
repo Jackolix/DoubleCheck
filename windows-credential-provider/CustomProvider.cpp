@@ -470,6 +470,9 @@ bool CustomProvider::_RegisterMachine(MachineRegistrationRequest& machine)
     OutputDebugStringW(L"[2FA-DEBUG] Machine registration successful\n");
     ApplicationLogger::GetInstance().LogInfo(L"Machine registration successful", L"CustomProvider");
 
+    // The rules of an earlier registration do not count any more
+    configService.SetAskedPlaces(response.server_config.computer_sign_in, response.server_config.rdp_sign_in);
+
     // Store the client secret; the enrollment token is no longer needed
     if (configService.SetClientSecret(response.client_secret)) {
         configService.ClearEnrollmentToken();

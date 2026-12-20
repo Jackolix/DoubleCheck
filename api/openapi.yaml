@@ -1573,7 +1573,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/User"
         - type: object
-          required: [methods, offline_grants, policy]
+          required: [methods, offline_grants, policy, machine_policies]
           properties:
             policy:
               type: object
@@ -1582,6 +1582,15 @@ components:
               properties:
                 id: { type: string, description: Empty for the default policy }
                 name: { type: string }
+            machine_policies:
+              type: array
+              description: Policies that apply to this user instead, but only on the machines they name
+              items:
+                type: object
+                required: [id, name]
+                properties:
+                  id: { type: string }
+                  name: { type: string }
             methods:
               type: array
               items: { $ref: "#/components/schemas/Method" }
@@ -1889,13 +1898,14 @@ components:
       description: |
         When unlocking a session asks for the second factor again.
         `always`: at every unlock. `after_minutes`: only when the last second factor on
-        that machine is older than `minutes`. `never`: only at sign-in.
+        that machine was more than `minutes` ago. `never`: only at sign-in.
 
     RemoteDesktopMode:
       type: string
       enum: [same, always]
       description: |
-        `same`: Remote Desktop follows the same rules as a sign-in at the machine.
+        For clients up to 2.7.0, which know one unlock rule for both places.
+        `same`: it applies in Remote Desktop sessions too.
         `always`: Remote Desktop always asks for the second factor, also at an unlock.
 
     OfflineLogin:
@@ -1919,6 +1929,35 @@ components:
         mode: { $ref: "#/components/schemas/UnlockMode" }
         minutes: { type: integer, minimum: 1, maximum: 1440, description: "For `after_minutes`" }
 
+    AskRule:
+      type: object
+      description: When the second factor is asked at one place, at the computer or over Remote Desktop
+      required: [sign_in, unlock]
+      properties:
+        sign_in:
+          type: boolean
+          description: |
+            Signing in here asks for the second factor. When false, the password is enough here,
+            also to unlock, whatever `unlock` says.
+        unlock: { $ref: "#/components/schemas/Unlock" }
+
+    Place:
+      type: string
+      enum: [computer, remote_desktop]
+      description: |
+        Where somebody signs in. `computer`: at the machine's own screen, which for a virtual
+        machine is the console of its host. Remote control programs show that screen too.
+
+    PolicyMachine:
+      type: object
+      required: [id, hostname]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64, description: ID of a registered machine }
+        hostname: { type: string, maxLength: 256, description: "The machine's current name; ignored when saving unless the machine is gone" }
+        removed:
+          type: boolean
+          description: The machine is no longer registered. Set by the server; ignored when saving.
+
     PolicyGroup:
       type: object
       required: [id, name]
@@ -1932,24 +1971,32 @@ components:
     Policy:
       type: object
       description: |
-        Whether, how and how often the second factor is asked, for the members of
-        directory groups. The first policy in the list that matches a user applies;
-        users that match none follow the default policy (the same fields of `Settings`).
-      required: [id, name, groups, enforcement, allowed_methods, offline_login, unlock, remote_desktop]
+        Whether, where and how often the second factor is asked, for the members of
+        directory groups, on chosen machines, or both: with `groups` and `machines`, it
+        applies to those users on those machines. At least one of them is needed.
+        The first policy in the list that matches a sign-in applies; sign-ins that match
+        none follow the default policy (the same fields of `Settings`).
+      required: [id, name, groups, machines, enforcement, allowed_methods, offline_login, at_computer, over_rdp]
       properties:
         id: { type: string, description: Assigned by the server; send an empty string for a new policy }
         name: { type: string, minLength: 1, maxLength: 128 }
         groups:
           type: array
-          minItems: 1
+          maxItems: 50
+          description: Empty for every user
           items: { $ref: "#/components/schemas/PolicyGroup" }
+        machines:
+          type: array
+          maxItems: 500
+          description: Empty for every machine
+          items: { $ref: "#/components/schemas/PolicyMachine" }
         enforcement: { $ref: "#/components/schemas/Enforcement" }
         allowed_methods:
           type: array
           items: { $ref: "#/components/schemas/MethodType" }
         offline_login: { $ref: "#/components/schemas/OfflineLogin" }
-        unlock: { $ref: "#/components/schemas/Unlock" }
-        remote_desktop: { $ref: "#/components/schemas/RemoteDesktopMode" }
+        at_computer: { $ref: "#/components/schemas/AskRule" }
+        over_rdp: { $ref: "#/components/schemas/AskRule" }
 
     Enforcement:
       type: string
@@ -1972,19 +2019,19 @@ components:
     Settings:
       type: object
       description: |
-        `enforcement`, `allowed_methods`, `offline_login`, `unlock` and `remote_desktop` are the
-        default policy: they apply to every user that no entry of `policies` matches.
-      required: [enforcement, local_accounts, laps_accounts, self_enrollment, self_service_methods, auto_create_users, enrollment_limit, allowed_methods, lockout_threshold, lockout_minutes, offline_login, unlock, remote_desktop, policies, client_heartbeat_minutes, auto_update_clients]
+        `enforcement`, `allowed_methods`, `offline_login`, `at_computer` and `over_rdp` are the
+        default policy: they apply to every sign-in that no entry of `policies` matches.
+      required: [enforcement, local_accounts, laps_accounts, self_enrollment, self_service_methods, auto_create_users, enrollment_limit, allowed_methods, lockout_threshold, lockout_minutes, offline_login, at_computer, over_rdp, policies, client_heartbeat_minutes, auto_update_clients]
       properties:
         enforcement: { $ref: "#/components/schemas/Enforcement" }
         local_accounts: { $ref: "#/components/schemas/LocalAccountPolicy" }
         laps_accounts: { $ref: "#/components/schemas/LapsAccountPolicy" }
-        unlock: { $ref: "#/components/schemas/Unlock" }
-        remote_desktop: { $ref: "#/components/schemas/RemoteDesktopMode" }
+        at_computer: { $ref: "#/components/schemas/AskRule" }
+        over_rdp: { $ref: "#/components/schemas/AskRule" }
         policies:
           type: array
           maxItems: 50
-          description: Policies for directory groups, in the order they are tried
+          description: Policies for directory groups and machines, in the order they are tried
           items: { $ref: "#/components/schemas/Policy" }
         self_enrollment:
           type: boolean
@@ -2226,7 +2273,7 @@ components:
 
     ClientConfig:
       type: object
-      required: [twofa_enforcement, offline_enabled, offline_require_tpm, offline_max_days, max_otp_attempts, lockout_duration_minutes, heartbeat_minutes]
+      required: [twofa_enforcement, offline_enabled, offline_require_tpm, offline_max_days, max_otp_attempts, lockout_duration_minutes, heartbeat_minutes, computer_sign_in, rdp_sign_in]
       properties:
         twofa_enforcement: { $ref: "#/components/schemas/Enforcement" }
         offline_enabled: { type: boolean }
@@ -2235,6 +2282,12 @@ components:
         max_otp_attempts: { type: integer }
         lockout_duration_minutes: { type: integer }
         heartbeat_minutes: { type: integer }
+        computer_sign_in:
+          type: boolean
+          description: |
+            False when no account at all is asked for a second factor at this machine's own screen.
+            The client uses it while it cannot reach the server, for accounts it has no rule for.
+        rdp_sign_in: { type: boolean, description: The same for Remote Desktop }
 
     ClientRegisterRequest:
       type: object
@@ -2312,6 +2365,12 @@ components:
           description: |
             The local account whose password Windows LAPS manages on this machine, as the client
             reads it from the LAPS policy. Such an account is shared and never enrolls.
+        place:
+          allOf:
+            - $ref: "#/components/schemas/Place"
+          description: |
+            Where the account signs in. Without it (clients up to 2.7.0, or when the client cannot
+            tell) the second factor is needed if the policy asks for it at any place.
 
     ClientRecoveryCodeRequest:
       type: object
@@ -2354,11 +2413,11 @@ components:
       allOf:
         - $ref: "#/components/schemas/ClientResult"
         - type: object
-          required: [user_exists, twofa_enabled, has_registered_method, require_setup, can_enroll, can_skip_setup, can_add_methods, is_locked, enforcement_mode, available_methods, show_otp_field, seamless_auth, primary_method_type, touch_policy, offline_enabled, local_secret_allowed, allowed_method_types, technician_required, unlock_mode, unlock_minutes, remote_desktop_mode]
+          required: [user_exists, twofa_enabled, has_registered_method, require_setup, can_enroll, can_skip_setup, can_add_methods, is_locked, enforcement_mode, available_methods, show_otp_field, seamless_auth, primary_method_type, touch_policy, offline_enabled, local_secret_allowed, allowed_method_types, technician_required, unlock_mode, unlock_minutes, remote_desktop_mode, computer_sign_in, computer_unlock_mode, computer_unlock_minutes, rdp_sign_in, rdp_unlock_mode, rdp_unlock_minutes]
           properties:
             user_exists: { type: boolean }
             user_id: { type: string }
-            twofa_enabled: { type: boolean, description: This user must pass a second factor }
+            twofa_enabled: { type: boolean, description: This user must pass a second factor to sign in at `place` (without it, at one of the places) }
             has_registered_method: { type: boolean }
             require_setup: { type: boolean, description: Must enroll a method before the login can complete }
             can_enroll: { type: boolean, description: Enrollment at this workstation is allowed right now }
@@ -2398,6 +2457,12 @@ components:
             unlock_mode: { $ref: "#/components/schemas/UnlockMode" }
             unlock_minutes: { type: integer }
             remote_desktop_mode: { $ref: "#/components/schemas/RemoteDesktopMode" }
+            computer_sign_in: { type: boolean, description: "`at_computer.sign_in` of the policy. The client keeps these for while it cannot reach the server." }
+            computer_unlock_mode: { $ref: "#/components/schemas/UnlockMode" }
+            computer_unlock_minutes: { type: integer }
+            rdp_sign_in: { type: boolean, description: "`over_rdp.sign_in` of the policy" }
+            rdp_unlock_mode: { $ref: "#/components/schemas/UnlockMode" }
+            rdp_unlock_minutes: { type: integer }
             policy_name: { type: string, description: The policy that applies to this account }
 
     ClientVerifyRequest:

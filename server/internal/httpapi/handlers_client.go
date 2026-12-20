@@ -96,13 +96,19 @@ func (h *Handler) ClientUpdateMsi(_ context.Context, _ api.ClientUpdateMsiReques
 
 func (h *Handler) ClientUserStatus(ctx context.Context, req api.ClientUserStatusRequestObject) (api.ClientUserStatusResponseObject, error) {
 	b := req.Body
-	st, err := h.app.UserStatus(ctx, machineFrom(ctx), account(b.Username, b.Domain, b.AccountType, b.Sid, b.LapsManaged))
+	st, err := h.app.UserStatus(ctx, machineFrom(ctx), account(b.Username, b.Domain, b.AccountType, b.Sid, b.LapsManaged), string(deref(b.Place)))
 	if code, msg, ok := clientFailure(err); ok {
 		return api.ClientUserStatus200JSONResponse{Success: false, Error: &code, Message: &msg}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	unlock, rdpAlways := st.Policy.LegacyUnlock()
+	rdpMode := api.RemoteDesktopModeSame
+	if rdpAlways {
+		rdpMode = api.RemoteDesktopModeAlways
+	}
+	pc, rdp := st.Policy.AtComputer, st.Policy.OverRDP
 	out := api.ClientUserStatus{Success: true, UserExists: st.User != nil, TwofaEnabled: st.TwoFA,
 		HasRegisteredMethod: len(st.Methods) > 0, RequireSetup: st.RequireSetup, CanEnroll: st.CanEnroll, CanAddMethods: st.CanAddMethods,
 		CanSkipSetup: st.CanSkipSetup, SetupDaysLeft: st.SetupDaysLeft,
@@ -110,8 +116,10 @@ func (h *Handler) ClientUserStatus(ctx context.Context, req api.ClientUserStatus
 		AvailableMethods: []api.ClientMethodInfo{}, AllowedMethodTypes: []api.MethodType{}, ShowOtpField: true,
 		SeamlessAuth: st.SeamlessAuth, TouchPolicy: api.TouchPolicy(st.TouchPolicy), OfflineEnabled: st.Policy.Offline.Enabled,
 		LocalSecretAllowed: st.LocalSecretAllowed, TechnicianRequired: st.Technician,
-		UnlockMode: api.UnlockMode(st.Policy.Unlock.Mode), UnlockMinutes: st.Policy.Unlock.Minutes,
-		RemoteDesktopMode: api.RemoteDesktopMode(st.Policy.RemoteDesktop), PolicyName: &st.Policy.Name}
+		UnlockMode: api.UnlockMode(unlock.Mode), UnlockMinutes: unlock.Minutes, RemoteDesktopMode: rdpMode,
+		ComputerSignIn: pc.SignIn, ComputerUnlockMode: api.UnlockMode(pc.Unlock.Mode), ComputerUnlockMinutes: pc.Unlock.Minutes,
+		RdpSignIn: rdp.SignIn, RdpUnlockMode: api.UnlockMode(rdp.Unlock.Mode), RdpUnlockMinutes: rdp.Unlock.Minutes,
+		PolicyName: &st.Policy.Name}
 	if st.User != nil {
 		out.UserId = &st.User.ID
 	}

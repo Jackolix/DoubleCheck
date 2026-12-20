@@ -20,12 +20,16 @@ type ClientConfig struct {
 	LockoutThreshold       int
 	LockoutMinutes         int
 	ClientHeartbeatMinutes int
+	// Whether any account is asked on this machine, at its own screen and over
+	// Remote Desktop.
+	ComputerSignIn, RDPSignIn bool
 }
 
-func clientConfig(s Settings) ClientConfig {
+func clientConfig(s Settings, machineID string) ClientConfig {
 	return ClientConfig{Enforcement: s.Enforcement, OfflineEnabled: s.Offline.Enabled, OfflineRequireTPM: s.Offline.RequireTPM,
 		OfflineMaxDays: s.Offline.MaxDays, LockoutThreshold: s.LockoutThreshold, LockoutMinutes: s.LockoutMinutes,
-		ClientHeartbeatMinutes: s.ClientHeartbeatMinutes}
+		ClientHeartbeatMinutes: s.ClientHeartbeatMinutes,
+		ComputerSignIn:         s.anyoneAsked(machineID, PlaceComputer), RDPSignIn: s.anyoneAsked(machineID, PlaceRDP)}
 }
 
 // HeartbeatInput updates what the server knows about a machine.
@@ -58,12 +62,12 @@ func (a *App) Heartbeat(ctx context.Context, ms *MachineSession, in HeartbeatInp
 	if err := a.Store.ReportMachine(ctx, m); err != nil {
 		return ClientConfig{}, err
 	}
-	return clientConfig(parseSettings(ms.Tenant.Settings)), nil
+	return clientConfig(parseSettings(ms.Tenant.Settings), m.ID), nil
 }
 
 // Config returns the policy for a machine.
 func (a *App) Config(ms *MachineSession) ClientConfig {
-	return clientConfig(parseSettings(ms.Tenant.Settings))
+	return clientConfig(parseSettings(ms.Tenant.Settings), ms.Machine.ID)
 }
 
 // ---------------------------------------------------------------- accounts
@@ -277,23 +281,25 @@ type UserStatus struct {
 	Technician         bool   // LAPS-managed account: ask who is signing in, and for their code
 }
 
-// UserStatus evaluates the policy for a Windows account.
-func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account) (*UserStatus, error) {
+// UserStatus evaluates the policy for a Windows account that signs in at a
+// place (PlaceComputer, PlaceRDP, or "" when the client does not say).
+func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account, place string) (*UserStatus, error) {
 	if err := acc.normalize(ms); err != nil {
 		return nil, err
 	}
 	s := parseSettings(ms.Tenant.Settings)
-	st := &UserStatus{TouchPolicy: TouchNever, Policy: s.DefaultPolicy()}
+	st := &UserStatus{TouchPolicy: TouchNever, Policy: s.PolicyFor(nil, ms.Machine.ID)}
 	if acc.passwordOnly(s) {
 		return st, nil
 	}
 	if acc.technicianCode(s) {
-		st.TwoFA, st.Technician = true, true
+		st.TwoFA = st.Policy.asks(place)
+		st.Technician = st.TwoFA
 		return st, nil
 	}
 	u, err := a.findAccount(ctx, ms, acc)
 	if errors.Is(err, store.ErrNotFound) {
-		st.TwoFA = s.Enforcement == EnforceAllUsers
+		st.TwoFA = st.Policy.Enforcement == EnforceAllUsers && st.Policy.asks(place)
 		st.RequireSetup = st.TwoFA
 		st.CanEnroll = st.TwoFA && s.SelfEnrollment && s.AutoCreateUsers
 		return st, a.applyEnrollmentLimit(ctx, ms, s, acc, st)
@@ -312,7 +318,7 @@ func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account) (
 	if !st.Locked {
 		st.LockedUntil = nil
 	}
-	p, err := a.userPolicy(ctx, s, u)
+	p, err := a.userPolicy(ctx, s, u, ms.Machine.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -334,6 +340,10 @@ func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account) (
 		st.TwoFA = true
 	default: // enrolled_only
 		st.TwoFA = has
+	}
+	if !p.asks(place) {
+		// Wrong codes lock the second factor, which is not needed here.
+		st.TwoFA, st.Locked, st.LockedUntil = false, false, nil
 	}
 	st.RequireSetup = st.TwoFA && !has
 	st.CanEnroll = !has && s.SelfEnrollment
@@ -508,7 +518,7 @@ func (a *App) Verify(ctx context.Context, ms *MachineSession, in VerifyInput, ip
 		return record(res.fail("ACCOUNT_LOCKED", "Too many wrong codes. Try again later or ask your administrator.")), nil
 	}
 
-	p, err := a.userPolicy(ctx, s, u)
+	p, err := a.userPolicy(ctx, s, u, ms.Machine.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -726,7 +736,7 @@ func (a *App) enrollUser(ctx context.Context, ms *MachineSession, s Settings, in
 	} else if err != nil {
 		return nil, err
 	}
-	p, err := a.userPolicy(ctx, s, u)
+	p, err := a.userPolicy(ctx, s, u, ms.Machine.ID)
 	if err != nil {
 		return nil, err
 	}

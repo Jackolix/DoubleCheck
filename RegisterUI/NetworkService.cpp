@@ -2,6 +2,7 @@
 #include "ConfigService.h"
 #include "FileLogger.h"
 #include "../windows-credential-provider/ServerClock.h"
+#include "../windows-credential-provider/SignInPlace.h"
 #include <iostream>
 #include <sstream>
 #include <vector>
@@ -379,11 +380,16 @@ std::string NetworkService::AccountJson(const AccountRef& account) {
 
 // JSON creation methods (simplified implementations)
 std::string NetworkService::CreateJsonFromUserStatusRequest(const UserStatusRequest& request) {
+    // Where the account signed in. Not sent when that is unclear: the server then
+    // asks if either place does.
+    const char* const place = SignInPlaceName(CurrentSignInPlace());
+
     std::ostringstream json;
     json << "{"
          << "\"machine_guid\":\"" << EscapeJsonString(request.machine_guid) << "\","
-         << AccountJson(request.account)
-         << "}";
+         << AccountJson(request.account);
+    if (*place) json << ",\"place\":\"" << place << "\"";
+    json << "}";
     return json.str();
 }
 

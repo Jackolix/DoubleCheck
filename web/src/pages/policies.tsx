@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import { Link } from "react-router"
 import { toast } from "sonner"
 
-import { api, call, errorMessage, type MethodType, type Policy, type Settings } from "@/api/client"
+import { api, call, errorMessage, type AskRule, type MethodType, type Policy, type Settings } from "@/api/client"
 import { ErrorNote, LoadingRows, Page, Tag } from "@/components/common"
 import { useConfirm } from "@/components/confirm"
 import { Choice, NumberField, Toggle } from "@/components/settings-fields"
@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { methodTypeName, plural } from "@/lib/format"
 import { useRole } from "@/lib/session"
@@ -23,44 +24,41 @@ const enforcement = [
 ] as const
 
 const unlock = [
-  ["always", "Every time", "Unlocking asks for the second factor, like signing in."],
-  ["after_minutes", "After a while", "Unlocking asks again only when the last second factor on that machine is older than this."],
-  ["never", "Never", "The password unlocks a session that was signed in with the second factor. Signing in always asks."],
-] as const
-
-const remoteDesktop = [
-  ["same", "Like at the machine", "Remote Desktop sessions follow the unlock rule above."],
-  ["always", "Always ask", "In a Remote Desktop session, unlocking always asks for the second factor."],
+  ["always", "Always ask"],
+  ["after_minutes", "Ask after a set time"],
+  ["never", "Don't ask"],
 ] as const
 
 const methodTypes = ["totp", "yubikey_totp", "yubikey_hotp", "yubikey_otp"] as const
 
 /** The settings every policy consists of; the default policy is these fields of Settings. */
-type Rules = Pick<Policy, "enforcement" | "allowed_methods" | "offline_login" | "unlock" | "remote_desktop">
+type Rules = Pick<Policy, "enforcement" | "allowed_methods" | "offline_login" | "at_computer" | "over_rdp">
 
 function rulesOf(p: Rules): Rules {
   return {
     enforcement: p.enforcement,
     allowed_methods: p.allowed_methods,
     offline_login: p.offline_login,
-    unlock: p.unlock,
-    remote_desktop: p.remote_desktop,
+    at_computer: p.at_computer,
+    over_rdp: p.over_rdp,
   }
+}
+
+function askSummary(r: AskRule): string {
+  if (!r.sign_in) return "password only"
+  if (r.unlock.mode === "always") return "every sign-in and unlock"
+  if (r.unlock.mode === "never") return "every sign-in, not at unlocking"
+  return `every sign-in, unlocking after ${plural(r.unlock.minutes, "minute")}`
 }
 
 /** One line that says what a policy does. */
 function summary(p: Rules): string {
-  if (p.enforcement === "disabled") return "Nobody is asked for a second factor"
+  if (p.enforcement === "disabled" || (!p.at_computer.sign_in && !p.over_rdp.sign_in)) return "Nobody is asked for a second factor"
   const parts = [p.enforcement === "all_users" ? "Everyone is asked" : "Enrolled users are asked"]
   parts.push(p.allowed_methods.length === methodTypes.length ? "any second factor" : p.allowed_methods.map(methodTypeName).join(", "))
-  parts.push(
-    p.unlock.mode === "always"
-      ? "every unlock asks"
-      : p.unlock.mode === "never"
-        ? "unlocking does not ask"
-        : `unlocking asks after ${plural(p.unlock.minutes, "minute")}`,
-  )
-  if (p.remote_desktop === "always" && p.unlock.mode !== "always") parts.push("Remote Desktop always asks")
+  const [pc, rdp] = [askSummary(p.at_computer), askSummary(p.over_rdp)]
+  if (pc === rdp) parts.push(p.at_computer.sign_in ? pc : "but only for the password")
+  else parts.push(`at the computer: ${pc}`, `Remote Desktop: ${rdp}`)
   parts.push(
     p.offline_login.enabled
       ? p.offline_login.max_days
@@ -80,30 +78,133 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-/** Picks the directory groups a policy applies to. */
-function GroupPicker({ groups, onChange }: { groups: Policy["groups"]; onChange: (g: Policy["groups"]) => void }) {
+/** What an unlock does under a rule, as the end of a sentence about signing in. */
+function unlockText(u: AskRule["unlock"]): string {
+  if (u.mode === "always") return "asks at every sign-in and every unlock"
+  if (u.mode === "never") return "asks at every sign-in. Unlocking needs only the password"
+  return `asks at every sign-in. Unlocking needs only the password for ${plural(u.minutes, "minute")} after the last code, then the code again`
+}
+
+/** The rules for both places in plain sentences. */
+function AskSummary({ rules }: { rules: Pick<Rules, "at_computer" | "over_rdp"> }) {
+  const text = (r: AskRule) => (r.sign_in ? unlockText(r.unlock) : "needs only the password")
+  const [pc, rdp] = [text(rules.at_computer), text(rules.over_rdp)]
+  return (
+    <div className="space-y-1 rounded-md border bg-muted/40 px-3 py-2.5 text-xs" aria-live="polite">
+      {pc === rdp ? (
+        <p>
+          <strong>Everywhere:</strong> {pc}.
+        </p>
+      ) : (
+        <>
+          <p>
+            <strong>At the computer:</strong> {pc}.
+          </p>
+          <p>
+            <strong>Remote Desktop:</strong> {rdp}.
+          </p>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** When one place asks for the second factor. */
+function AskFields({ id, title, rule, onChange }: { id: string; title: string; rule: AskRule; onChange: (r: AskRule) => void }) {
+  return (
+    <div className="space-y-3 rounded-md border px-3 py-3">
+      <p className="font-medium">{title}</p>
+      <div className="space-y-1.5">
+        <Label htmlFor={`${id}-sign-in`}>Signing in</Label>
+        <Select value={rule.sign_in ? "ask" : "skip"} onValueChange={(v) => onChange({ ...rule, sign_in: v === "ask" })}>
+          <SelectTrigger id={`${id}-sign-in`} className="w-full bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="ask">Ask</SelectItem>
+            <SelectItem value="skip">Don't ask</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor={`${id}-unlock`}>Unlocking</Label>
+        <Select
+          value={rule.sign_in ? rule.unlock.mode : "never"}
+          disabled={!rule.sign_in}
+          onValueChange={(v) => onChange({ ...rule, unlock: { ...rule.unlock, mode: v as AskRule["unlock"]["mode"] } })}
+        >
+          <SelectTrigger id={`${id}-unlock`} className="w-full bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {unlock.map(([v, label]) => (
+              <SelectItem key={v} value={v}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {rule.sign_in && rule.unlock.mode === "after_minutes" && (
+        <label className="flex flex-wrap items-center gap-2">
+          <Input
+            type="number"
+            min={1}
+            max={1440}
+            required
+            value={rule.unlock.minutes}
+            onChange={(e) => onChange({ ...rule, unlock: { ...rule.unlock, minutes: Number(e.target.value) } })}
+            className="w-20 bg-card text-right tabular-nums"
+          />
+          <span className="text-muted-foreground">min after last code</span>
+        </label>
+      )}
+    </div>
+  )
+}
+
+type Found = { id: string; name: string; description?: string }
+
+/** Searches for things and lists the chosen ones as tags. */
+function Picker({
+  id,
+  label,
+  placeholder,
+  empty,
+  nothing,
+  hint,
+  chosen,
+  search,
+  onChange,
+}: {
+  id: string
+  label: string
+  placeholder: string
+  empty: string
+  nothing: string
+  hint: ReactNode
+  chosen: { id: string; name: string; gone?: boolean }[]
+  search: (q: string) => Promise<Found[]>
+  onChange: (ids: { id: string; name: string }[]) => void
+}) {
   const [q, setQ] = useState("")
   const [dq, setDq] = useState("")
   useEffect(() => {
     const t = setTimeout(() => setDq(q.trim()), 300)
     return () => clearTimeout(t)
   }, [q])
-  const found = useQuery({
-    queryKey: ["directory-groups", dq],
-    queryFn: () => call(api.GET("/directory/groups", { params: { query: { q: dq } } })),
-    enabled: dq.length > 0,
-    retry: false,
-  })
-  const has = (id: string) => groups.some((g) => g.id.toLowerCase() === id.toLowerCase())
+  const found = useQuery({ queryKey: [id, dq], queryFn: () => search(dq), enabled: dq.length > 0, retry: false })
+  const has = (x: string) => chosen.some((c) => c.id.toLowerCase() === x.toLowerCase())
   return (
     <div className="space-y-2">
-      <Label htmlFor="p-groups">Applies to the members of</Label>
+      <Label htmlFor={id}>{label}</Label>
       <div className="flex flex-wrap gap-1.5">
-        {groups.length === 0 && <span className="text-muted-foreground">No group yet. Search for one below.</span>}
-        {groups.map((g) => (
-          <Tag key={g.id}>
-            {g.name}
-            <button type="button" onClick={() => onChange(groups.filter((x) => x.id !== g.id))} aria-label={`Remove ${g.name}`}>
+        {chosen.length === 0 && <span className="text-muted-foreground">{empty}</span>}
+        {chosen.map((c) => (
+          <Tag key={c.id}>
+            {c.name}
+            {c.gone && <span className="font-normal">· removed</span>}
+            <button type="button" onClick={() => onChange(chosen.filter((x) => x.id !== c.id))} aria-label={`Remove ${c.name}`}>
               <X className="size-3" />
             </button>
           </Tag>
@@ -111,33 +212,82 @@ function GroupPicker({ groups, onChange }: { groups: Policy["groups"]; onChange:
       </div>
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input id="p-groups" className="pl-8" placeholder="Search directory groups" value={q} onChange={(e) => setQ(e.target.value)} />
+        <Input id={id} className="pl-8" placeholder={placeholder} value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       {found.error && <ErrorNote error={found.error} />}
       {found.data && (
         <ul className="max-h-48 divide-y overflow-y-auto rounded-md border">
-          {found.data.length === 0 && <li className="px-3 py-2 text-muted-foreground">No groups found.</li>}
-          {found.data.map((g) => (
-            <li key={g.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
+          {found.data.length === 0 && <li className="px-3 py-2 text-muted-foreground">{nothing}</li>}
+          {found.data.map((f) => (
+            <li key={f.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
               <span className="min-w-0">
-                {g.display_name}
-                {g.description && <span className="block truncate text-xs text-muted-foreground">{g.description}</span>}
+                {f.name}
+                {f.description && <span className="block truncate text-xs text-muted-foreground">{f.description}</span>}
               </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={has(g.id)}
-                onClick={() => onChange([...groups, { id: g.id, name: g.display_name }])}
-              >
-                {has(g.id) ? "Added" : "Add"}
+              <Button type="button" size="sm" variant="ghost" disabled={has(f.id)} onClick={() => onChange([...chosen, { id: f.id, name: f.name }])}>
+                {has(f.id) ? "Added" : "Add"}
               </Button>
             </li>
           ))}
         </ul>
       )}
-      <p className="text-xs text-muted-foreground">Nested groups count. Members are read at every directory sync.</p>
+      <p className="text-xs text-muted-foreground">{hint}</p>
     </div>
+  )
+}
+
+/** Picks the directory groups a policy applies to. */
+function GroupPicker({ groups, hasDirectory, onChange }: { groups: Policy["groups"]; hasDirectory: boolean; onChange: (g: Policy["groups"]) => void }) {
+  if (!hasDirectory && groups.length === 0)
+    return (
+      <div className="space-y-2">
+        <p className="font-medium">Users</p>
+        <p className="text-muted-foreground">
+          Every user. To choose groups of users, set up{" "}
+          <Link to="/directory" className="text-foreground underline underline-offset-2">
+            directory sync
+          </Link>
+          .
+        </p>
+      </div>
+    )
+  return (
+    <Picker
+      id="p-groups"
+      label="Users"
+      placeholder="Search directory groups"
+      empty="Every user"
+      nothing="No groups found."
+      hint="Members of these groups. Nested groups count. Members are read at every directory sync."
+      chosen={groups}
+      search={async (q) =>
+        (await call(api.GET("/directory/groups", { params: { query: { q } } }))).map((g) => ({ id: g.id, name: g.display_name, description: g.description }))
+      }
+      onChange={(next) => onChange(next.map(({ id, name }) => groups.find((g) => g.id === id) ?? { id, name }))}
+    />
+  )
+}
+
+/** Picks the machines a policy applies on. */
+function MachinePicker({ machines, onChange }: { machines: Policy["machines"]; onChange: (m: Policy["machines"]) => void }) {
+  return (
+    <Picker
+      id="p-machines"
+      label="Machines"
+      placeholder="Search machines"
+      empty="Every machine"
+      nothing="No machines found."
+      hint="For example your terminal servers."
+      chosen={machines.map((m) => ({ id: m.id, name: m.hostname, gone: m.removed }))}
+      search={async (q) =>
+        (await call(api.GET("/machines", { params: { query: { q, page_size: 50 } } }))).items.map((m) => ({
+          id: m.id,
+          name: m.hostname,
+          description: m.ip_address,
+        }))
+      }
+      onChange={(next) => onChange(next.map(({ id, name }) => machines.find((m) => m.id === id) ?? { id, hostname: name }))}
+    />
   )
 }
 
@@ -187,12 +337,12 @@ function NobodyWarning({ settings }: { settings: Settings }) {
       <TriangleAlert className="mt-0.5 size-4 shrink-0 text-locked" />
       <div className="space-y-1">
         <p className="font-semibold">
-          {groupsAsk ? "Accounts outside your group policies sign in without a second factor" : "No account is asked for a second factor"}
+          {groupsAsk ? "Sign-ins that no policy above matches need no second factor" : "No account is asked for a second factor"}
         </p>
         <p className="text-muted-foreground">
           {groupsAsk
-            ? `The default policy asks nobody. That covers users in none of the groups above, ${othersOnDefault(settings)}. A user left out of a group is not asked either.`
-            : "Sign-in works with the password alone on every protected machine. Change the default policy, or add a policy with Everyone for the groups that should be asked."}
+            ? `The default policy asks nobody. That covers everyone the policies above leave out, ${othersOnDefault(settings)}.`
+            : "Sign-in works with the password alone on every protected machine. Change the default policy, or add a policy with Everyone for the groups or machines that should ask."}
         </p>
       </div>
     </div>
@@ -226,7 +376,7 @@ function PolicyEditor({
     else {
       const rules = rulesOf(settings)
       if (editing.kind === "new" && editing.enforcement) rules.enforcement = editing.enforcement
-      setDraft({ id: "", name: editing.kind === "default" ? "Default" : "", groups: [], ...rules })
+      setDraft({ id: "", name: editing.kind === "default" ? "Default" : "", groups: [], machines: [], ...rules })
     }
   }, [editing]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -235,7 +385,7 @@ function PolicyEditor({
   const set = (patch: Partial<Policy>) => setDraft({ ...draft, ...patch })
   const toggleMethod = (m: MethodType, on: boolean) =>
     set({ allowed_methods: on ? [...draft.allowed_methods, m] : draft.allowed_methods.filter((x) => x !== m) })
-  const incomplete = !isDefault && (!draft.name.trim() || draft.groups.length === 0)
+  const incomplete = !isDefault && (!draft.name.trim() || draft.groups.length + draft.machines.length === 0)
   const save = () => {
     if (isDefault) onSave({ ...settings, ...rulesOf(draft) })
     else if (editing.kind === "new") onSave({ ...settings, policies: [...settings.policies, draft] })
@@ -249,8 +399,8 @@ function PolicyEditor({
           <SheetTitle>{isDefault ? "Default policy" : editing.kind === "new" ? "New policy" : draft.name}</SheetTitle>
           <SheetDescription>
             {isDefault
-              ? "Applies to every account that no other policy matches, including accounts DoubleCheck does not know yet."
-              : "Applies to the members of the groups below. If a user matches several policies, the first one in the list applies."}
+              ? "Applies to every sign-in that no other policy matches, including accounts DoubleCheck does not know yet."
+              : "Choose users, machines, or both: then it applies to those users on those machines. If several policies match, the first one in the list applies."}
           </SheetDescription>
         </SheetHeader>
 
@@ -266,9 +416,12 @@ function PolicyEditor({
             <>
               <div className="space-y-1.5">
                 <Label htmlFor="p-name">Name</Label>
-                <Input id="p-name" value={draft.name} maxLength={128} onChange={(e) => set({ name: e.target.value })} placeholder="Administrators" autoFocus />
+                <Input id="p-name" value={draft.name} maxLength={128} onChange={(e) => set({ name: e.target.value })} placeholder="Terminal servers" autoFocus />
               </div>
-              <GroupPicker groups={draft.groups} onChange={(groups) => set({ groups })} />
+              <Block title="Applies to">
+                <GroupPicker groups={draft.groups} hasDirectory={hasDirectory} onChange={(groups) => set({ groups })} />
+                <MachinePicker machines={draft.machines} onChange={(machines) => set({ machines })} />
+              </Block>
             </>
           )}
 
@@ -302,29 +455,21 @@ function PolicyEditor({
             ))}
           </Block>
 
-          <Block title="Unlocking">
-            <Choice
-              value={draft.unlock.mode}
-              options={unlock}
-              onChange={(mode) => set({ unlock: { ...draft.unlock, mode } })}
-              extra={{
-                after_minutes: (
-                  <NumberField
-                    id="p-unlock-min"
-                    label="Ask again after"
-                    suffix="minutes"
-                    value={draft.unlock.minutes}
-                    min={1}
-                    max={1440}
-                    onChange={(minutes) => set({ unlock: { ...draft.unlock, minutes } })}
-                  />
-                ),
-              }}
-            />
-          </Block>
-
-          <Block title="Remote Desktop">
-            <Choice value={draft.remote_desktop} options={remoteDesktop} onChange={(v) => set({ remote_desktop: v })} />
+          <Block title="When to ask for the code">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <AskFields id="p-pc" title="At the computer" rule={draft.at_computer} onChange={(at_computer) => set({ at_computer })} />
+              <AskFields id="p-rdp" title="Remote Desktop" rule={draft.over_rdp} onChange={(over_rdp) => set({ over_rdp })} />
+            </div>
+            <AskSummary rules={draft} />
+            {!draft.at_computer.sign_in && (
+              <div role="note" className="flex gap-3 rounded-md bg-locked-soft px-3 py-2.5 text-xs">
+                <TriangleAlert className="mt-0.5 size-4 shrink-0 text-locked" />
+                <p>
+                  "At the computer" includes a virtual machine's console (Proxmox, Hyper-V, VMware) and remote control programs such as
+                  TeamViewer. Whoever gets there needs only a Windows password. Machines with client 2.7.0 or older keep asking.
+                </p>
+              </div>
+            )}
           </Block>
 
           <Block title="Offline sign-in">
@@ -401,10 +546,9 @@ export function PoliciesPage() {
   return (
     <Page
       title="Policies"
-      description="A policy decides whether, how and how often the second factor is asked. Policies apply to directory groups; if a user matches several, the first one in the list applies. Everyone else follows the default policy."
+      description="A policy decides whether, where and how often the second factor is asked. Policies apply to groups of users, to machines, or to both; if several match, the first one in the list applies. Everything else follows the default policy."
       actions={
-        canWrite &&
-        hasDirectory && (
+        canWrite && (
           <Button onClick={() => setEditing({ kind: "new" })}>
             <Plus className="size-4" /> Add policy
           </Button>
@@ -425,6 +569,14 @@ export function PoliciesPage() {
                     <span className="font-normal">· {plural(g.member_count ?? 0, "user")}</span>
                   </Tag>
                 ))}
+                {p.groups.length > 0 && p.machines.length > 0 && <span className="text-muted-foreground">on</span>}
+                {p.machines.slice(0, 5).map((m) => (
+                  <Tag key={m.id}>
+                    {m.hostname}
+                    {m.removed && <span className="font-normal">· removed</span>}
+                  </Tag>
+                ))}
+                {p.machines.length > 5 && <span className="text-muted-foreground">and {plural(p.machines.length - 5, "more machine")}</span>}
               </div>
               <p className="mt-1 text-muted-foreground">{summary(p)}</p>
             </div>
@@ -488,11 +640,11 @@ export function PoliciesPage() {
 
       {directory.data && !hasDirectory && (
         <p className="mt-4 max-w-prose text-muted-foreground">
-          To give a group of users its own policy, set up{" "}
+          To give a group of users its own policy, not only machines, set up{" "}
           <Link to="/directory" className="text-foreground underline underline-offset-2">
             directory sync
           </Link>{" "}
-          first: policies apply to groups of Active Directory or Entra ID.
+          first: users are chosen by their groups in Active Directory or Entra ID.
         </p>
       )}
       <p className="mt-4 max-w-prose text-muted-foreground">

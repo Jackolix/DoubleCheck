@@ -1,7 +1,8 @@
 # ADR 0002: Account identity and the scope of policies
 
 - **Status:** Accepted and implemented. LAPS support, policies and moving
-  second factors to another user were added on 2026-10-02.
+  second factors to another user were added on 2026-10-02, policies for machines
+  and separate rules for the computer and Remote Desktop on 2026-12-20.
 - **Date:** 2026-09-26
 
 ## Context
@@ -38,7 +39,7 @@ consistently:
 
 ### Scope
 
-**DoubleCheck decides whether, how and how often a second factor is asked at
+**DoubleCheck decides whether, where and how often a second factor is asked at
 Windows sign-in. It never decides whether someone may sign in at all.**
 
 Access policy stays with the tools that already own it:
@@ -145,25 +146,37 @@ A policy has a handful of settings:
 1. Who needs a second factor: everyone, enrolled users only, or nobody
 2. Allowed second factors
 3. Offline sign-in allowed, only with a TPM, and for how many days
-4. Ask again when unlocking: always, after *N* minutes, or never
-5. Remote Desktop: same as at the machine, or always ask
+4. At the computer: ask at sign-in or not, and at unlocking always, after *N*
+   minutes, or never
+5. Over Remote Desktop: the same two choices
 
 The tenant's settings of the same names are the **default policy**. Directory
-groups (Active Directory or Entra ID) can have their own policy; the list is
-ordered and the first matching one wins. Machine groups may follow. There is no
-rule builder.
+groups (Active Directory or Entra ID) and machines can have their own policy; a
+policy that names both applies to those users on those machines. The list is
+ordered and the first matching one wins. There is no rule builder.
+
+Until 2026-12-20 there was one unlock rule and a switch "Remote Desktop always
+asks", and signing in always asked. That could not express a terminal server
+that asks remote users only, and it was hard to see what a combination did. Now
+both places have the same two questions, and the console says the result in a
+sentence. Stored settings are converted when they are read.
 
 - Policies are stored with the tenant's settings (no extra query per sign-in
   for tenants without policies). Directory sync stores the members of the
   groups that policies name (`user_groups`); a sign-in of a known user reads
   that user's groups and picks the policy.
 - Accounts that directory sync does not manage (unknown accounts, local
-  accounts, users added by hand) follow the default policy.
-- The unlock and Remote Desktop rules are applied by the Windows client, which
-  gets them with the user status. An unlock skips the second factor only for
+  accounts, users added by hand) are in no group: policies that name only
+  machines apply to them, otherwise the default policy does.
+- A policy names single machines. A machine that was removed stays in it, so
+  that the policy does not turn into one for every machine.
+- Where somebody signs in is the client's finding, sent as `place`. Without it
+  (an older client, or Windows' answers disagree) the second factor is needed if
+  either place asks for it.
+- The unlock rules are applied by the Windows client, which gets them with the
+  user status. Where signing in asks, an unlock skips the second factor only for
   the account's own session and only if that session began with a second
-  factor on that machine; a sign-in always asks. The client keeps the last
-  rule it received for while the server cannot be reached.
+  factor on that machine. The client keeps the last rules it received for while the server cannot be reached.
 - Enrollment, lockout and the local account settings stay tenant-wide.
 
 ### Moving second factors

@@ -76,6 +76,20 @@ func (q *Q) ListMachines(ctx context.Context, tenantID string, f MachineFilter) 
 	return ms, total, err
 }
 
+// MachineHostnames returns the names of a tenant's machines by ID.
+func (q *Q) MachineHostnames(ctx context.Context, tenantID string) (map[string]string, error) {
+	var rows []struct {
+		ID       string `db:"id"`
+		Hostname string `db:"hostname"`
+	}
+	err := q.sel(ctx, &rows, `SELECT id, hostname FROM machines WHERE tenant_id = ?`, tenantID)
+	names := make(map[string]string, len(rows))
+	for _, r := range rows {
+		names[r.ID] = r.Hostname
+	}
+	return names, err
+}
+
 func (q *Q) UpdateMachine(ctx context.Context, m *Machine) error {
 	return q.execOne(ctx, `UPDATE machines SET hostname = ?, os_version = ?, client_version = ?, ip_address = ?,
 			enabled = ?, notes = ?, tpm_available = ?, last_seen_at = ?, updated_at = ?

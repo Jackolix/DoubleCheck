@@ -25,18 +25,20 @@ CLSID `{5fd3d285-0dd9-4362-8855-e0abaacd4af6}`.
 | `YubiKeyOATH.cpp`, `YubiKeyOTP.cpp` | PC/SC access to YubiKey OATH and OTP slots |
 | `ConfigService.cpp` | Settings in `HKLM\SOFTWARE\DoubleCheck\2FA` |
 | `AccountIdentity.h` | Which account is signing in, and whether LAPS manages it (shared with RegisterUI) |
-| `SecondFactorSession.cpp` | When an unlock may skip the second factor; the account's policy and primary second factor as of the server's last answer |
+| `SignInPlace.h` | Whether a session is at the computer or over Remote Desktop (shared with RegisterUI) |
+| `SecondFactorSession.cpp` | When a sign-in or an unlock may skip the second factor; the account's policy and primary second factor as of the server's last answer |
 
 Sign-in steps, on each submit (`Connect`, then `GetSerialization`):
 
 1. Check the password with Windows (see [Password check](#password-check)).
    Refused → show Windows' message and ask for the password again. Nothing
    below happens without the right password.
-2. `POST /client/users/status`: second factor needed? locked? needs enrollment?
+2. `POST /client/users/status`, with the [place](#at-the-computer-or-over-remote-desktop):
+   second factor needed here? locked? needs enrollment?
    primary factor? seamless YubiKey? offline allowed? unlock rule? technician's code?
 3. Locked, or enrollment required but not allowed → refuse with a message.
-4. No second factor needed (exempt, not enforced, password-only local or LAPS
-   account), or an unlock that the policy lets through (see
+4. No second factor needed (exempt, not enforced, not asked at this place,
+   password-only local or LAPS account), or an unlock that the policy lets through (see
    [Unlocking](#unlocking)) → step 9.
 5. No factor yet → let the sign-in continue; RegisterUI enrolls before the desktop.
 6. YubiKey OATH primary → read the code from the key and verify without
@@ -251,22 +253,46 @@ or the built-in Administrator (RID 500) if no name is set. With
 The server decides what that account needs (**Settings → Local accounts**).
 RegisterUI never shows enrollment for it.
 
+### At the computer or over Remote Desktop
+
+A policy has one rule for the computer and one for Remote Desktop.
+`SignInPlace.h` (shared with RegisterUI) decides at every submit where the
+session is shown:
+
+| `WTSClientProtocolType` | `SM_REMOTESESSION` | Session on the machine's screen | Place |
+|---|---|---|---|
+| 0 | 0 | yes | at the computer |
+| not 0 | any | any | Remote Desktop |
+| anything else, or Windows does not say | | | unclear |
+
+`SM_REMOTESESSION` alone is not enough: it can be 0 in a Remote Desktop session
+with a virtual GPU. The client sends the place with `/client/users/status`, and
+the answer is about that place. When the place is unclear it sends none, and the
+second factor is needed if either place asks for it.
+
+Programs that show the machine's own screen (a hypervisor's console, VNC,
+TeamViewer) count as the computer. Windows does not tell them apart.
+
 ### Unlocking
 
-The user status carries the account's policy: `unlock_mode` (`always`,
-`after_minutes`, `never`), `unlock_minutes` and `remote_desktop_mode` (`same`,
-`always`). `SecondFactorSession.cpp` lets an unlock continue after the password
-when all of this holds:
+The user status carries the account's rule for each place: `computer_sign_in`,
+`computer_unlock_mode` (`always`, `after_minutes`, `never`) and
+`computer_unlock_minutes`, and the same with `rdp_`. Servers up to 2.7.0 send
+`unlock_mode`, `unlock_minutes` and `remote_desktop_mode` instead, which the
+client turns into these rules. `SecondFactorSession.cpp` lets an unlock continue
+after the password when all of this holds:
 
-- the mode is `never`, or `after_minutes` and the account's last second factor
-  on this machine is at most that old;
+- the rule of the place does not ask at sign-in, or its mode is `never`, or
+  `after_minutes` and the account's last second factor on this machine is at
+  most that old (if the place is unclear, for both rules);
 - LogonUI runs in a session of the account itself (found by its SID and the name of
   the session's user among the logons that LSA knows; `WTSQueryUserToken` needs
   a privilege that LogonUI does not have), and its last second factor is not
   older than five minutes before that session's logon: the session began with a
-  second factor, or had one since;
-- the mode for Remote Desktop is `same`, or LogonUI does not run in a remote
-  session.
+  second factor, or had one since.
+
+A place that does not ask at all needs none of this: the server then answers
+that no second factor is needed.
 
 Otherwise it asks as at a sign-in. The usage scenario does not decide: since
 Windows 10 the lock screen usually has `CPUS_LOGON`, like a sign-in. After a
@@ -274,9 +300,11 @@ start of Windows, LogonUI's session has no user yet, and on the lock screen it
 has a different one than another account that signs in there: both are asked.
 
 The time of each accepted second factor (online, seamless YubiKey or offline)
-and the policy from the server's last answer are kept per SID under
+and the rules from the server's last answer are kept per SID under
 `HKLM\SOFTWARE\DoubleCheck\2FA\Sessions`. While the server cannot be reached,
-the kept policy decides. The same key keeps the type and touch policy of the
+the kept rules decide, also about signing in. For accounts that have none on
+this machine, `ServerAsksAtComputer` and `ServerAsksOverRdp` do: whether the
+server asks any account at that place on this machine. The same key keeps the type and touch policy of the
 account's primary second factor, for step 8 of the sign-in.
 
 ### RegisterUI
@@ -352,6 +380,7 @@ opposite, and the MSI removes `Disabled` when it installs. See
 | `MachineGuid` | Client | Random ID of this installation |
 | `MachineClientSecret` | Client | Machine credential `dcm_...`; replaced when the server does not know it any more and there is an `EnrollmentToken` |
 | `TwoFAEnabled`, `TwoFARequireForRdp` | MSI | Local switches; the filter follows them too |
+| `ServerAsksAtComputer`, `ServerAsksOverRdp` | Client | 0: the server asks nobody for a second factor at this place on this machine, as of its last answer. Used only while it cannot be reached |
 | `HideOtherProviders` | MSI (`HIDE_OTHER_PROVIDERS`) | 1: the filter hides the other sign-in options; 0: exemption |
 | `AllowedProviders` | Administrator (REG_MULTI_SZ) | Provider CLSIDs that stay available; replaces the default list (FIDO2) |
 | `SafeModeBreakGlass` | MSI (`SAFE_MODE_BREAK_GLASS`) | 1: the filter does nothing in Safe Mode |
@@ -366,9 +395,10 @@ time step.
 one, by whom and when, and whether the server knows).
 
 `HKLM\SOFTWARE\DoubleCheck\2FA\Sessions\<SID>`: `LastSecondFactor` (time of the
-account's last accepted second factor on this machine) and `UnlockMode`,
-`UnlockMinutes`, `RemoteDesktopMode` (its policy as of the server's last
-answer, see [Unlocking](#unlocking)), and `PrimaryMethod`, `TouchPolicy` (its
+account's last accepted second factor on this machine), `ComputerSignIn`,
+`ComputerUnlockMode`, `ComputerUnlockMinutes` and the same three with
+`RemoteDesktop` (its rules as of the server's last answer, see
+[Unlocking](#unlocking)), and `PrimaryMethod`, `TouchPolicy` (its
 primary second factor as of the server's last answer, for example
 `yubikey_totp` and `ALWAYS`). `SetupRequiredAt` is there after a sign-in that
 must not get a desktop before the user has set up a second factor, see
@@ -492,16 +522,25 @@ them:
   who may sign in through Remote Desktop but not locally gets in.
 - Selecting another tile and coming back starts with the password again.
 
-Check the unlock rule with a policy that asks *after a while* or *never*:
+Check the places with a policy for the machine that does not ask at the
+computer, but over Remote Desktop:
+
+- At the machine's screen the password is enough, also for a user without a
+  second factor: no code prompt and no setup window.
+- Over Remote Desktop the code is asked, or the setup window opens.
+- Without network both stay the same, also for a user who never signed in there.
+- With the opposite policy, the places swap.
+
+Check the unlock rule with a policy that asks *after a set time* or not at all:
 
 - Signing in asks for the second factor; locking and unlocking right away
-  needs the password only. With *after 1 minute*, unlocking two minutes later
+  needs the password only. After *1 minute*, unlocking two minutes later
   asks again.
 - A wrong password at the unlock is refused as before.
 - On the lock screen, *Other user* with another account asks that account for
   its second factor.
-- With Remote Desktop *always ask*, unlocking inside a Remote Desktop session
-  asks every time.
+- With *Always ask* for Remote Desktop only, unlocking inside a Remote Desktop
+  session asks every time.
 - Without network, the unlock follows the rule the machine last received.
 - A YubiKey with touch is not asked for a touch at an unlock that skips the
   second factor.

@@ -113,56 +113,75 @@ func toAuditEvents(es []store.AuditEvent) []api.AuditEvent {
 }
 
 // toSettings converts settings for the console. members holds the number of
-// users per directory group (see app.GroupKey) as of the last sync.
-func toSettings(s app.Settings, members map[string]int) api.Settings {
-	def := toPolicy(s.DefaultPolicy(), nil)
+// users per directory group (see app.GroupKey) as of the last sync, hostnames
+// the names of the registered machines by ID.
+func toSettings(s app.Settings, members map[string]int, hostnames map[string]string) api.Settings {
+	def := toPolicy(s.DefaultPolicy(), nil, nil)
 	out := api.Settings{Enforcement: def.Enforcement, AllowedMethods: def.AllowedMethods, OfflineLogin: def.OfflineLogin,
-		Unlock: def.Unlock, RemoteDesktop: def.RemoteDesktop, Policies: []api.Policy{},
+		AtComputer: def.AtComputer, OverRdp: def.OverRdp, Policies: []api.Policy{},
 		LocalAccounts: api.LocalAccountPolicy(s.LocalAccounts), LapsAccounts: api.LapsAccountPolicy(s.LAPSAccounts),
 		SelfEnrollment: s.SelfEnrollment, SelfServiceMethods: s.SelfServiceMethods, AutoCreateUsers: s.AutoCreateUsers,
 		EnrollmentLimit:  api.EnrollmentLimit{Enabled: s.EnrollmentLimit.Enabled, Days: s.EnrollmentLimit.Days},
 		LockoutThreshold: s.LockoutThreshold,
 		LockoutMinutes:   s.LockoutMinutes, ClientHeartbeatMinutes: s.ClientHeartbeatMinutes, AutoUpdateClients: s.AutoUpdateClients}
 	for _, p := range s.Policies {
-		out.Policies = append(out.Policies, toPolicy(p, members))
+		out.Policies = append(out.Policies, toPolicy(p, members, hostnames))
 	}
 	return out
 }
 
-func toPolicy(p app.Policy, members map[string]int) api.Policy {
-	out := api.Policy{Id: p.ID, Name: p.Name, Groups: []api.PolicyGroup{}, Enforcement: api.Enforcement(p.Enforcement),
+func toPolicy(p app.Policy, members map[string]int, hostnames map[string]string) api.Policy {
+	out := api.Policy{Id: p.ID, Name: p.Name, Groups: []api.PolicyGroup{}, Machines: []api.PolicyMachine{}, Enforcement: api.Enforcement(p.Enforcement),
 		AllowedMethods: []api.MethodType{},
 		OfflineLogin:   api.OfflineLogin{Enabled: p.Offline.Enabled, RequireTpm: p.Offline.RequireTPM, MaxDays: p.Offline.MaxDays},
-		Unlock:         api.Unlock{Mode: api.UnlockMode(p.Unlock.Mode), Minutes: p.Unlock.Minutes},
-		RemoteDesktop:  api.RemoteDesktopMode(p.RemoteDesktop)}
+		AtComputer:     toAskRule(p.AtComputer), OverRdp: toAskRule(p.OverRDP)}
 	for _, m := range p.AllowedMethods {
 		out.AllowedMethods = append(out.AllowedMethods, api.MethodType(m))
 	}
 	for _, g := range p.Groups {
 		out.Groups = append(out.Groups, api.PolicyGroup{Id: g.ID, Name: g.Name, MemberCount: ptr(members[app.GroupKey(g.ID)])})
 	}
+	for _, m := range p.Machines {
+		pm := api.PolicyMachine{Id: m.ID, Hostname: m.Hostname}
+		if name, ok := hostnames[m.ID]; ok {
+			pm.Hostname = name
+		} else if hostnames != nil {
+			pm.Removed = ptr(true)
+		}
+		out.Machines = append(out.Machines, pm)
+	}
 	return out
+}
+
+func toAskRule(r app.AskRule) api.AskRule {
+	return api.AskRule{SignIn: r.SignIn, Unlock: api.Unlock{Mode: api.UnlockMode(r.Unlock.Mode), Minutes: r.Unlock.Minutes}}
+}
+
+func fromAskRule(r api.AskRule) app.AskRule {
+	return app.AskRule{SignIn: r.SignIn, Unlock: app.UnlockSettings{Mode: string(r.Unlock.Mode), Minutes: r.Unlock.Minutes}}
 }
 
 func fromPolicy(in api.Policy) app.Policy {
 	p := app.Policy{ID: in.Id, Name: in.Name, Enforcement: string(in.Enforcement),
-		Offline:       app.OfflineSettings{Enabled: in.OfflineLogin.Enabled, RequireTPM: in.OfflineLogin.RequireTpm, MaxDays: in.OfflineLogin.MaxDays},
-		Unlock:        app.UnlockSettings{Mode: string(in.Unlock.Mode), Minutes: in.Unlock.Minutes},
-		RemoteDesktop: string(in.RemoteDesktop)}
+		Offline:    app.OfflineSettings{Enabled: in.OfflineLogin.Enabled, RequireTPM: in.OfflineLogin.RequireTpm, MaxDays: in.OfflineLogin.MaxDays},
+		AtComputer: fromAskRule(in.AtComputer), OverRDP: fromAskRule(in.OverRdp)}
 	for _, m := range in.AllowedMethods {
 		p.AllowedMethods = append(p.AllowedMethods, string(m))
 	}
 	for _, g := range in.Groups {
 		p.Groups = append(p.Groups, app.PolicyGroup{ID: g.Id, Name: g.Name})
 	}
+	for _, m := range in.Machines {
+		p.Machines = append(p.Machines, app.PolicyMachine{ID: m.Id, Hostname: m.Hostname})
+	}
 	return p
 }
 
 func fromSettings(in api.Settings) app.Settings {
 	def := fromPolicy(api.Policy{Enforcement: in.Enforcement, AllowedMethods: in.AllowedMethods, OfflineLogin: in.OfflineLogin,
-		Unlock: in.Unlock, RemoteDesktop: in.RemoteDesktop})
-	s := app.Settings{Enforcement: def.Enforcement, AllowedMethods: def.AllowedMethods, Offline: def.Offline, Unlock: def.Unlock,
-		RemoteDesktop: def.RemoteDesktop, LocalAccounts: string(in.LocalAccounts), LAPSAccounts: string(in.LapsAccounts),
+		AtComputer: in.AtComputer, OverRdp: in.OverRdp})
+	s := app.Settings{Enforcement: def.Enforcement, AllowedMethods: def.AllowedMethods, Offline: def.Offline,
+		AtComputer: def.AtComputer, OverRDP: def.OverRDP, LocalAccounts: string(in.LocalAccounts), LAPSAccounts: string(in.LapsAccounts),
 		SelfEnrollment: in.SelfEnrollment, SelfServiceMethods: in.SelfServiceMethods, AutoCreateUsers: in.AutoCreateUsers,
 		EnrollmentLimit:  app.EnrollmentLimit{Enabled: in.EnrollmentLimit.Enabled, Days: in.EnrollmentLimit.Days},
 		LockoutThreshold: in.LockoutThreshold,
@@ -240,7 +259,8 @@ func toDirectoryUsers(us []directory.User) []struct {
 func clientConfig(c app.ClientConfig) api.ClientConfig {
 	return api.ClientConfig{TwofaEnforcement: api.Enforcement(c.Enforcement), OfflineEnabled: c.OfflineEnabled,
 		OfflineRequireTpm: c.OfflineRequireTPM, OfflineMaxDays: c.OfflineMaxDays, MaxOtpAttempts: c.LockoutThreshold,
-		LockoutDurationMinutes: c.LockoutMinutes, HeartbeatMinutes: c.ClientHeartbeatMinutes}
+		LockoutDurationMinutes: c.LockoutMinutes, HeartbeatMinutes: c.ClientHeartbeatMinutes,
+		ComputerSignIn: c.ComputerSignIn, RdpSignIn: c.RDPSignIn}
 }
 
 func pageArgs(page, size *int) (offset, limit, p, s int) {

@@ -72,6 +72,16 @@ func (h *Handler) GetUser(ctx context.Context, req api.GetUserRequestObject) (ap
 		FailedAttempts: u.FailedAttempts, LockedUntil: u.LockedUntil, LastLoginAt: u.LastLoginAt, CreatedAt: u.CreatedAt,
 		UpdatedAt: u.UpdatedAt, Methods: []api.Method{}, OfflineGrants: []api.OfflineGrant{}}
 	out.Policy.Id, out.Policy.Name = d.Policy.ID, d.Policy.Name
+	out.MachinePolicies = []struct {
+		Id   string `json:"id"`
+		Name string `json:"name"`
+	}{}
+	for _, p := range d.MachinePolicies {
+		out.MachinePolicies = append(out.MachinePolicies, struct {
+			Id   string `json:"id"`
+			Name string `json:"name"`
+		}{p.ID, p.Name})
+	}
 	for i := range d.Methods {
 		out.Methods = append(out.Methods, toMethod(&d.Methods[i]))
 	}
@@ -305,7 +315,7 @@ func (h *Handler) GetSettings(ctx context.Context, _ api.GetSettingsRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	return api.GetSettings200JSONResponse(toSettings(s, h.groupMembers(ctx))), nil
+	return api.GetSettings200JSONResponse(toSettings(s, h.groupMembers(ctx), h.hostnames(ctx))), nil
 }
 
 // groupMembers returns the number of synced users per policy group.
@@ -317,6 +327,16 @@ func (h *Handler) groupMembers(ctx context.Context) map[string]int {
 	return members
 }
 
+// hostnames returns the names of the registered machines by ID.
+func (h *Handler) hostnames(ctx context.Context) map[string]string {
+	names, err := h.app.Store.MachineHostnames(ctx, actor(ctx).TenantID)
+	if err != nil {
+		h.log.Error("list machine names", "err", err)
+		return nil
+	}
+	return names
+}
+
 func (h *Handler) UpdateSettings(ctx context.Context, req api.UpdateSettingsRequestObject) (api.UpdateSettingsResponseObject, error) {
 	a := actor(ctx)
 	if !a.CanWrite() {
@@ -326,7 +346,7 @@ func (h *Handler) UpdateSettings(ctx context.Context, req api.UpdateSettingsRequ
 	if err != nil {
 		return nil, err
 	}
-	return api.UpdateSettings200JSONResponse(toSettings(s, h.groupMembers(ctx))), nil
+	return api.UpdateSettings200JSONResponse(toSettings(s, h.groupMembers(ctx), h.hostnames(ctx))), nil
 }
 
 // ------------------------------------------------------------- directory

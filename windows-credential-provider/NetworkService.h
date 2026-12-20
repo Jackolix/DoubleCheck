@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "AccountIdentity.h"
+#include "SecondFactorSession.h"
 
 #pragma comment(lib, "winhttp.lib")
 
@@ -171,10 +172,8 @@ struct UserStatusResponse {
     // LAPS-managed account: ask who is signing in, and for a code of their second factor
     bool technician_required = false;
 
-    // The account's policy for unlocking and Remote Desktop (see SecondFactorSession.h)
-    std::wstring unlock_mode = L"always";        // "always", "after_minutes" or "never"
-    int unlock_minutes = 0;
-    std::wstring remote_desktop_mode = L"same";  // "same" or "always"
+    // When the account's policy asks, at the computer and over Remote Desktop
+    SecondFactorSession::Policy policy;
 };
 
 // Machine registration request
@@ -206,6 +205,9 @@ struct MachineRegistrationResponse {
         int offline_cache_hours = 72;
         int max_otp_attempts = 3;
         int lockout_duration_minutes = 30;
+        // Whether any account is asked for a second factor here
+        bool computer_sign_in = true;
+        bool rdp_sign_in = true;
     } server_config;
 };
 
