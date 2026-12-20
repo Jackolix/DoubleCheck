@@ -4,9 +4,19 @@
 [![Latest release](https://img.shields.io/github/v/release/Jackolix/DoubleCheck)](https://github.com/Jackolix/DoubleCheck/releases/latest)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
-**Self-hosted second-factor sign-in for Windows.** After the Windows password,
-users confirm their sign-in with a code from an authenticator app or a YubiKey:
-at the console, over Remote Desktop, and on laptops that are offline.
+**A second factor for every Windows PC in your company.** After the password,
+Windows asks for a code from an app or for a YubiKey: at the PC, over Remote
+Desktop and offline. You manage all PCs and users centrally, on your own server.
+
+[Website](https://doublecheck.page/) · [Get started](#quick-start-docker) · [Wiki](https://doublecheck.page/wiki/)
+
+<img src="docs/images/signin-code.png" width="720" alt="Windows sign-in screen of Alex Miller with six boxes for the code from the authenticator app">
+
+## Manage all PCs and users in one place
+
+Roll the client out with Intune or Group Policy. Every PC connects to your
+server, and the web console shows who is enrolled, locked out or still without
+a second factor.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-overview-dark.png">
@@ -32,9 +42,9 @@ at the console, over Remote Desktop, and on laptops that are offline.
 |---|---|
 | <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-users-dark.png">  <img src="docs/images/console-users-light.png" alt="List of users with their status: enrolled, locked or not enrolled"></picture> | <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-user-dark.png">  <img src="docs/images/console-user-light.png" alt="Page of one user with an authenticator app and a laptop that is allowed to sign in offline"></picture> |
 
-| The code after the Windows password | Enrollment before the desktop starts |
+| Users choose an app or a YubiKey | They scan the QR code and type the first code |
 |---|---|
-| <img src="docs/images/signin-code.png" alt="Windows sign-in screen of Alex Miller with six boxes for the code from the authenticator app"> | <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/enroll-choose-dark.png">  <img src="docs/images/enroll-choose-light.png" alt="Enrollment screen that offers an authenticator app or a YubiKey"></picture> |
+| <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/enroll-choose-dark.png">  <img src="docs/images/enroll-choose-light.png" alt="Enrollment screen that offers an authenticator app or a YubiKey"></picture> | <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/enroll-authenticator-dark.png">  <img src="docs/images/enroll-authenticator-light.png" alt="Setting up an authenticator app: a QR code to scan and six boxes for the code"></picture> |
 
 <sub>Screenshots show made-up names and data.</sub>
 
@@ -54,17 +64,19 @@ docker logs doublecheck   # prints the one-time setup token
 ```
 
 Open `http://localhost:8080`, enter the setup token and create the first
-administrator. Then:
+administrator. Before you roll out to users,
+[add HTTPS](docs/reference/configuration.md#tls). Then:
 
 1. Under **Enrollment tokens**, create a token.
-2. Install the client on a Windows machine with that token:
+2. Install the [client](https://github.com/Jackolix/DoubleCheck/releases/latest) on the first Windows 11 PC with that token:
    ```powershell
    msiexec /i DoubleCheck.msi /qn SERVER_ENDPOINT="https://2fa.example.com/api/v1" ENROLLMENT_TOKEN="dce_..."
    ```
-3. Sign in to that machine. DoubleCheck asks you to enroll an authenticator
+3. Sign in on that PC. DoubleCheck asks you to enroll an authenticator
    app or YubiKey, and asks for a code at every later sign-in.
 
-For Windows Server, see [Getting started](docs/getting-started.md). The
+To install the client on all PCs, see [Windows client](docs/deployment/windows-client.md).
+For the server on Windows Server, see [Getting started](docs/getting-started.md). The
 [multi-tenant cloud setup](docs/deployment/cloud.md) is not tested enough yet for
 production.
 
