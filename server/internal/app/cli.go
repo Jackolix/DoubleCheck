@@ -65,7 +65,7 @@ func (a *App) CLIResetAdmin(ctx context.Context, t *store.Tenant, email, passwor
 		if err := checkPassword(password); err != nil {
 			return err
 		}
-		if admin.PasswordHash, err = hashPassword(password); err != nil {
+		if admin.PasswordHash, err = a.hashPassword(password); err != nil {
 			return err
 		}
 	}

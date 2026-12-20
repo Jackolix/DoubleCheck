@@ -112,15 +112,18 @@ python3 scripts/third-party-notices.py
 ## Branches
 
 - **`develop`:** all work goes here first, including Dependabot's pull requests.
-  CI tests every push and publishes the image
-  `ghcr.io/jackolix/doublecheck:develop`. The client MSI is an artifact of the
-  CI run. Use both only on test servers and test machines.
+  CI tests the components that changed since the last commit that passed
+  (`scripts/changed-components.sh`). The release workflow publishes the image
+  `ghcr.io/jackolix/doublecheck:develop` when the server, the web console or the
+  API changed. The client MSI is an artifact of the last CI run that built the
+  client. Use both only on test servers and test machines. To test everything,
+  run `gh workflow run ci.yml --ref develop`.
 - **`main`:** what was tested on `develop`. Releases are tagged here.
 
-Move `develop` to `main` when its CI passed and the changes were tried out. A
-change to the client, the installer or the updater also needs a test on a real
-Windows machine: install, sign in, upgrade from the latest release. `main` gets
-exactly the commits that were tested:
+Move `develop` to `main` when CI and the image build passed and the changes were
+tried out. A change to the client, the installer or the updater also needs a
+test on a real Windows machine: install, sign in, upgrade from the latest
+release. `main` gets exactly the commits that were tested:
 
 ```bash
 git fetch origin

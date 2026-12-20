@@ -38,13 +38,16 @@ type App struct {
 	ReleaseURL string
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
+	// PasswordCost is the bcrypt cost of new password hashes; tests lower it,
+	// because the race detector makes bcrypt many times slower.
+	PasswordCost int
 
 	directory DirectoryConnector
 }
 
 // New creates an App.
 func New(st *store.Store, keys *secrets.Keyring, cfg *config.Config, log *slog.Logger) *App {
-	return &App{Store: st, Keys: keys, Cfg: cfg, Log: log, Now: store.Now,
+	return &App{Store: st, Keys: keys, Cfg: cfg, Log: log, Now: store.Now, PasswordCost: bcryptCost,
 		ReleaseURL: latestReleaseURL, directory: defaultConnector{}}
 }
 

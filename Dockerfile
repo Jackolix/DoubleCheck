@@ -2,9 +2,12 @@
 #
 #   docker build -t doublecheck .
 #   docker run -p 8080:8080 -v doublecheck-data:/data doublecheck
+#
+# The build stages run on the platform of the builder, and Go compiles for the
+# target platform; emulating arm64 is many times slower.
 
 # ---- web console ---------------------------------------------------------
-FROM node:24-alpine AS web
+FROM --platform=$BUILDPLATFORM node:24-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -14,14 +17,15 @@ COPY web/ ./
 RUN npm run build
 
 # ---- server --------------------------------------------------------------
-FROM golang:1.27-alpine AS server
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS server
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
 COPY --from=web /src/server/internal/web/dist ./internal/web/dist
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath \
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X github.com/Jackolix/DoubleCheck/server/internal/app.Version=${VERSION}" \
       -o /out/doublecheck ./cmd/doublecheck \
  && mkdir -p /out/data

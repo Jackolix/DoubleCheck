@@ -25,6 +25,7 @@ import (
 	"github.com/Jackolix/DoubleCheck/server/internal/secrets"
 	"github.com/Jackolix/DoubleCheck/server/internal/store"
 	"github.com/Jackolix/DoubleCheck/server/internal/web"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // databases returns the database URLs to run the API tests against: SQLite
@@ -124,6 +125,7 @@ func newServer(t *testing.T, dbURL string, mode config.Mode) *testServer {
 	a := app.New(st, keys, cfg, log)
 	clk := &clock{t: time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)}
 	a.Now = clk.Now
+	a.PasswordCost = bcrypt.MinCost
 	token, err := a.Bootstrap(ctx)
 	if err != nil {
 		t.Fatal(err)

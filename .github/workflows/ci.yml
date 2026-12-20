@@ -1,9 +1,14 @@
 name: CI
 
+# Tests the components that changed since the last commit that passed CI
+# (scripts/changed-components.sh). So a failure is tested again until it is
+# fixed, and a commit that passed on develop is not tested again on main.
+# Run the workflow by hand to test everything.
 on:
   push:
     branches: [main, develop]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -13,7 +18,43 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Changed components
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      server: ${{ steps.changes.outputs.server }}
+      web: ${{ steps.changes.outputs.web }}
+      client: ${{ steps.changes.outputs.client }}
+      image: ${{ steps.changes.outputs.image }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=""
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              base=$(git rev-parse HEAD^1)  # HEAD merges the pull request into its base
+              ;;
+            push)
+              passed=$(gh run list --workflow ci.yml --event push --status success --limit 50 --json headSha --jq '.[].headSha')
+              for sha in $passed; do
+                if git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then base=$sha; break; fi
+              done
+              ;;
+          esac
+          scripts/changed-components.sh "$base" >> "$GITHUB_OUTPUT"  # no pipe: it would hide a failure
+
   server:
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
     name: Server (Go, SQLite + PostgreSQL)
     runs-on: ubuntu-latest
     services:
@@ -48,6 +89,8 @@ jobs:
           GOOS=windows go build -o /dev/null ./cmd/doublecheck
 
   web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     name: Web console
     runs-on: ubuntu-latest
     defaults:
@@ -65,6 +108,8 @@ jobs:
         run: npm run build
 
   client:
+    needs: changes
+    if: needs.changes.outputs.client == 'true'
     name: Windows client and MSI
     runs-on: windows-latest
     steps:
@@ -118,7 +163,10 @@ jobs:
         shell: powershell
         run: .\installer\recovery\test-recovery.ps1
 
+  # Pushes build the image in release.yml
   image:
+    needs: changes
+    if: github.event_name != 'push' && needs.changes.outputs.image == 'true'
     name: Container image builds
     runs-on: ubuntu-latest
     steps:
@@ -129,4 +177,3 @@ jobs:
           context: .
           push: false
           cache-from: type=gha
-          cache-to: type=gha,mode=max

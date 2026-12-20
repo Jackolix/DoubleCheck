@@ -97,7 +97,7 @@ func (a *App) UpdateAdmin(ctx context.Context, actor Actor, id string, u AdminUp
 		if err := checkPassword(*u.Password); err != nil {
 			return nil, err
 		}
-		if admin.PasswordHash, err = hashPassword(*u.Password); err != nil {
+		if admin.PasswordHash, err = a.hashPassword(*u.Password); err != nil {
 			return nil, err
 		}
 		resetSessions = true

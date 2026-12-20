@@ -37,8 +37,8 @@ func checkPassword(pw string) error {
 	return nil
 }
 
-func hashPassword(pw string) (string, error) {
-	h, err := bcrypt.GenerateFromPassword([]byte(pw), bcryptCost)
+func (a *App) hashPassword(pw string) (string, error) {
+	h, err := bcrypt.GenerateFromPassword([]byte(pw), a.PasswordCost)
 	return string(h), err
 }
 
@@ -136,7 +136,7 @@ func (a *App) insertAdmin(ctx context.Context, q *store.Q, tenantID, email, name
 	if err := checkPassword(password); err != nil {
 		return nil, err
 	}
-	hash, err := hashPassword(password)
+	hash, err := a.hashPassword(password)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +373,7 @@ func (a *App) ChangePassword(ctx context.Context, s *AdminSession, current, next
 	if err := checkPassword(next); err != nil {
 		return err
 	}
-	hash, err := hashPassword(next)
+	hash, err := a.hashPassword(next)
 	if err != nil {
 		return err
 	}
