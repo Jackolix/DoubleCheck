@@ -131,6 +131,8 @@ struct Link {
 
 struct Prompt {
     HWND window = nullptr;
+    HWND parent = nullptr; // LogonUI's
+    int field = 0;         // of the tile: the window begins where this one does
     HWND edit = nullptr;
     HWND status = nullptr;
     HWND name = nullptr;   // of the edit control, for screen readers
@@ -992,6 +994,58 @@ std::wstring TypedCode(const Prompt& p)
     return code;
 }
 
+// Where the window belongs: LogonUI centers the tile on the screen. Sets the
+// DPI too. False if there is no screen.
+bool FindPlace(Prompt& p, RECT& place)
+{
+    MONITORINFO monitor = { sizeof(monitor) };
+    if (!GetMonitorInfoW(MonitorFromWindow(p.parent, MONITOR_DEFAULTTOPRIMARY), &monitor))
+    {
+        return false;
+    }
+    if (const UINT dpi = GetDpiForWindow(p.parent))
+    {
+        p.dpi = dpi;
+    }
+    const RECT& area = monitor.rcMonitor;
+    const int width = p.Px(kWidth), height = p.Px(kHeight);
+    place.left = (area.left + area.right - width) / 2;
+    const int top = (area.top + area.bottom) / 2 + p.Px(42 + p.field * kFieldStep - kPad);
+    place.top = (std::min)(top, static_cast<int>(area.bottom) - height);
+    place.right = place.left + width;
+    place.bottom = place.top + height;
+    return true;
+}
+
+// Moves the window when the screen has changed. Remote Desktop does that a
+// moment after the window has opened, when it takes over the session of the
+// computer's own screen: that one's size is the first one.
+void FollowScreen(Prompt& p)
+{
+    const UINT dpi = p.dpi;
+    RECT place = {}, now = {};
+    if (!FindPlace(p, place) || !GetWindowRect(p.window, &now) || (EqualRect(&place, &now) && p.dpi == dpi))
+    {
+        return;
+    }
+    SetWindowPos(p.window, nullptr, place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (p.dpi != dpi)
+    {
+        for (const HWND text : { p.name, p.status })
+        {
+            SetWindowPos(text, nullptr, 0, p.Px(kStatusTop), p.Px(kWidth), p.Px(22), SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        for (const Link& link : p.links)
+        {
+            SetWindowPos(link.window, nullptr, 0, 0, p.Px(kLinkWidth), p.Px(kLinkHeight), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        wchar_t status[512] = {};
+        GetWindowTextW(p.status, status, ARRAYSIZE(status));
+        PlaceLinks(p, status);
+    }
+    Render(p);
+}
+
 void CheckCode(Prompt& p, CodePrompt::Check check, std::wstring code);
 void KeyNews(Prompt& p);
 
@@ -1017,9 +1071,15 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         }
         break;
 
+    case WM_DISPLAYCHANGE:
+    case WM_DPICHANGED:
+        FollowScreen(*p);
+        return 0;
+
     case WM_TIMER:
         if (wParam == kCaretTimer)
         {
+            FollowScreen(*p); // whatever LogonUI's window hears of, and when
             if (p->mode != Mode::Key)
             {
                 p->caretOn = !p->caretOn;
@@ -1044,6 +1104,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         else if (wParam == kShowTimer)
         {
             KillTimer(hwnd, kShowTimer);
+            FollowScreen(*p);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
             SetFocus(p->edit);
@@ -1150,23 +1211,16 @@ bool CreatePrompt(Prompt& p, HWND parent, int field)
         return false;
     }
 
-    MONITORINFO monitor = { sizeof(monitor) };
-    if (!GetMonitorInfoW(MonitorFromWindow(parent, MONITOR_DEFAULTTOPRIMARY), &monitor))
+    p.parent = parent;
+    p.field = field;
+    RECT place = {};
+    if (!FindPlace(p, place))
     {
         return false;
     }
-    if (const UINT dpi = GetDpiForWindow(parent))
-    {
-        p.dpi = dpi;
-    }
     p.colors = CurrentColors();
-
-    // LogonUI centers the tile on the screen
-    const RECT& area = monitor.rcMonitor;
-    const int width = p.Px(kWidth), height = p.Px(kHeight);
-    const int top = (area.top + area.bottom) / 2 + p.Px(42 + field * kFieldStep - kPad);
     p.window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT, kClassName, kTitle, WS_POPUP,
-                               (area.left + area.right - width) / 2, (std::min)(top, static_cast<int>(area.bottom) - height), width, height,
+                               place.left, place.top, place.right - place.left, place.bottom - place.top,
                                parent, nullptr, g_hinst, nullptr);
     if (!p.window)
     {

@@ -565,7 +565,9 @@ Check the code window:
 - With LogonUI ended in the middle (`Stop-Process -Name LogonUI` from a
   session as SYSTEM), the next sign-in uses the code field, the one after a
   restart the window again. With `CodeWindow` = 0 it is always the field.
-- Over Remote Desktop, the window sits below the user name.
+- Over Remote Desktop, the window sits below the user name. Also when the user is
+  still signed in at the machine's own screen, with another resolution: the
+  screen changes its size after the window has opened.
 
 Check the places with a policy for the machine that does not ask at the
 computer, but over Remote Desktop:
