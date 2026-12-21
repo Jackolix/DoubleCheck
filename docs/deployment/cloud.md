@@ -77,7 +77,10 @@ with one account. What they see depends on that account:
   administrator accounts and decide which tenants each may open, and see
   when a [new server version](../guides/administration.md#new-server-versions)
   is available. They may also open every tenant, as its owner. The first
-  administrator, created with the setup token, is one.
+  administrator, created with the setup token, is the **main platform
+  administrator**: it cannot be demoted, disabled or removed, and only it
+  changes its own name and password. If its password is lost, reset it on
+  the server with [`doublecheck admin reset`](../reference/cli.md#admin-reset).
 - **Other administrators** open the tenants they were given, with a role in
   each (owner, administrator or viewer). With one tenant, it opens at sign-in;
   with several, they choose one and switch with its name at the top of the

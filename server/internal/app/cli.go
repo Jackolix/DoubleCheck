@@ -66,6 +66,16 @@ func (a *App) CLICreateAdmin(ctx context.Context, t *store.Tenant, email, name, 
 	return admin, nil
 }
 
+// ResolveAccountTenant is ResolveTenant for commands that find an existing
+// account: in multi mode every account is on the platform, so a tenant need
+// not be named.
+func (a *App) ResolveAccountTenant(ctx context.Context, slug string, platform bool) (*store.Tenant, error) {
+	if a.Mode() == config.ModeMulti && slug == "" {
+		platform = true
+	}
+	return a.ResolveTenant(ctx, slug, platform)
+}
+
 // CLIResetAdmin sets a new password, optionally turns off the admin's
 // two-factor sign-in and re-enables the account.
 func (a *App) CLIResetAdmin(ctx context.Context, t *store.Tenant, email, password string, disableMFA bool) error {

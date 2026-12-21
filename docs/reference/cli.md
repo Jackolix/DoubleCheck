@@ -36,7 +36,9 @@ doublecheck admin reset --email it@example.com --disable-mfa
 ```
 
 Also re-enables a disabled account and signs the administrator out everywhere.
-Use it when nobody can sign in to the console anymore.
+Use it when nobody can sign in to the console anymore, for example when the
+only platform administrator forgot their password. In multi mode every
+account is on the platform, so no `--tenant` or `--platform` is needed.
 
 ## tenant create
 

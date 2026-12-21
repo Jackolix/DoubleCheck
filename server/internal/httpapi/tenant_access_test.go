@@ -155,9 +155,9 @@ func tenantAccess(t *testing.T, s *testServer) {
 		t.Fatalf("after access was taken: %v", m)
 	}
 
-	// Platform admins: one must remain, nobody demotes themself.
+	// Platform admins: nobody demotes themself, and the first is the main one.
 	ops := platform.must(200, "GET", "/api/v1/auth/me", nil).m(t)["admin"].(map[string]any)["id"].(string)
-	platform.must(400, "PATCH", "/api/v1/platform/admins/"+ops, map[string]any{"platform_admin": false})
+	platform.must(403, "PATCH", "/api/v1/platform/admins/"+ops, map[string]any{"platform_admin": false})
 	platform.must(200, "PATCH", "/api/v1/platform/admins/"+dana["id"].(string), map[string]any{"platform_admin": true})
 	if m := d.must(200, "GET", "/api/v1/auth/me", nil).m(t); len(m["tenants"].([]any)) != 4 {
 		t.Fatalf("new platform admin's tenants: %v", m)

@@ -33,6 +33,8 @@ type AdminInfo struct {
 	Shared bool
 	// Tenants are the tenants the account may manage (platform list only).
 	Tenants []store.AdminTenant
+	// Primary: the main platform administrator (platform list only).
+	Primary bool
 }
 
 // ListAdmins lists the administrators of the actor's tenant. In multi mode
@@ -368,14 +370,49 @@ func (a *App) ListAccounts(ctx context.Context) ([]AdminInfo, error) {
 		byAdmin[t.AdminID] = append(byAdmin[t.AdminID], t)
 	}
 	out := make([]AdminInfo, len(as))
+	primary := -1
 	for i := range as {
 		ts := byAdmin[as[i].ID]
 		if ts == nil {
 			ts = []store.AdminTenant{}
 		}
 		out[i] = AdminInfo{Admin: as[i], Role: as[i].Role, Tenants: ts}
+		if as[i].Role == store.RolePlatformAdmin && (primary < 0 || olderThan(&as[i], &as[primary])) {
+			primary = i
+		}
+	}
+	if primary >= 0 {
+		out[primary].Primary = true
 	}
 	return out, nil
+}
+
+// The main platform administrator is the oldest platform administrator:
+// the one created with the setup token or the bootstrap settings. It is
+// always there, as the console cannot demote, disable or remove it, so it
+// stays the oldest. Only itself, or doublecheck admin reset on the server,
+// changes its name or password.
+func olderThan(a, b *store.Admin) bool {
+	if !a.CreatedAt.Equal(b.CreatedAt) {
+		return a.CreatedAt.Before(b.CreatedAt)
+	}
+	return a.ID < b.ID
+}
+
+func checkPrimary(actor Actor, info *AdminInfo, u AccountUpdate) error {
+	if !info.Primary {
+		return nil
+	}
+	switch {
+	case u.Platform != nil && !*u.Platform:
+		return Forbidden("the main platform administrator stays a platform administrator")
+	case u.Disabled != nil && *u.Disabled:
+		return Forbidden("the main platform administrator cannot be disabled")
+	case actor.ID != info.ID && (u.Name != nil || u.Password != nil):
+		return Forbidden("only the main platform administrator changes their own name and password; " +
+			"on the server, doublecheck admin reset sets a new password")
+	}
+	return nil
 }
 
 func (a *App) account(ctx context.Context, id string) (*AdminInfo, error) {
@@ -462,6 +499,9 @@ func (a *App) UpdateAccount(ctx context.Context, actor Actor, id string, u Accou
 	if err != nil {
 		return nil, err
 	}
+	if err := checkPrimary(actor, info, u); err != nil {
+		return nil, err
+	}
 	admin := &info.Admin
 	if u.Platform != nil && *u.Platform != (admin.Role == store.RolePlatformAdmin) {
 		if admin.ID == actor.ID {
@@ -529,6 +569,9 @@ func (a *App) DeleteAccount(ctx context.Context, actor Actor, id string) error {
 	info, err := a.account(ctx, id)
 	if err != nil {
 		return err
+	}
+	if info.Primary {
+		return Forbidden("the main platform administrator cannot be removed")
 	}
 	if info.Role == store.RolePlatformAdmin && !info.Disabled {
 		if err := a.keepAnOwner(ctx, info.TenantID); err != nil {

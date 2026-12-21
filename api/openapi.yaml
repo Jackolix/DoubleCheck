@@ -2371,6 +2371,13 @@ components:
             Multi mode, in a tenant's list: the account also manages other
             tenants, so only a platform administrator can change its name,
             password or status.
+        primary:
+          type: boolean
+          description: |
+            Multi mode, in the platform's list: the main platform
+            administrator, the first one created. It cannot be demoted,
+            disabled or removed, and only it (or doublecheck admin reset on
+            the server) changes its name and password.
         tenants:
           type: array
           description: "Multi mode, in the platform's list of accounts: the tenants it may open."

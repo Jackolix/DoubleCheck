@@ -574,6 +574,10 @@ export function AccountsPage() {
                         <TableCell>
                           {a.disabled ? (
                             <Tag>Disabled</Tag>
+                          ) : a.primary ? (
+                            <span title="The first platform administrator. Nobody can demote, disable or remove it, and only its owner changes its password.">
+                              Main platform administrator, all tenants
+                            </span>
                           ) : a.role === "platform_admin" ? (
                             <span>Platform administrator, all tenants</span>
                           ) : a.tenants?.length ? (
@@ -591,7 +595,8 @@ export function AccountsPage() {
                         <TableCell>{a.mfa_enabled ? <Tag tone="ok">On</Tag> : <Tag tone="locked">Off</Tag>}</TableCell>
                         <TableCell className="text-muted-foreground">{relative(a.last_login_at)}</TableCell>
                         <TableCell>
-                          {!self && (
+                          {/* The main platform administrator is changed by itself only. */}
+                          {!self && !a.primary && (
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
                                 <Button variant="ghost" size="icon" className="size-8" aria-label={`Actions for ${a.name}`}>

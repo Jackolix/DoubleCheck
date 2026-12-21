@@ -65,7 +65,9 @@ copy a known TOTP seed onto another user's row.
   of, or disable, accounts that manage no other tenant, and can only add new
   accounts: emails are not verified, so only a platform administrator can give
   an existing account access to another tenant. Platform administrators see
-  every tenant's data.
+  every tenant's data. Nobody changes their own role, and the main platform
+  administrator (the first) cannot be demoted, disabled, removed or given a
+  new password by others, so the service always has one.
 
 ## Outgoing connections
 

@@ -39,6 +39,9 @@ func toAdminInfo(a *app.AdminInfo) api.Admin {
 	if a.Shared {
 		out.Shared = ptr(true)
 	}
+	if a.Primary {
+		out.Primary = ptr(true)
+	}
 	if a.Tenants != nil {
 		ts := make([]api.TenantAccess, len(a.Tenants))
 		for i, t := range a.Tenants {

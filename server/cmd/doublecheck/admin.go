@@ -47,7 +47,7 @@ func adminCommand(args []string) error {
 			return errors.New("--email and --password and/or --disable-mfa are required")
 		}
 		return withApp(func(ctx context.Context, a *app.App) error {
-			t, err := a.ResolveTenant(ctx, *tenant, *platform)
+			t, err := a.ResolveAccountTenant(ctx, *tenant, *platform)
 			if err != nil {
 				return err
 			}
