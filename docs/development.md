@@ -32,7 +32,7 @@ docker run -d --name dc-pg -e POSTGRES_PASSWORD=dev -p 5432:5432 postgres:17-alp
 export DOUBLECHECK_MODE=multi
 export DOUBLECHECK_DATABASE_URL="postgres://postgres:dev@localhost:5432/postgres?sslmode=disable"
 export DOUBLECHECK_MASTER_KEY=$(go run ./cmd/doublecheck keygen)
-export DOUBLECHECK_BASE_DOMAIN=localhost      # tenants at http://<slug>.localhost:8080
+export DOUBLECHECK_BASE_DOMAIN=localhost      # optional: tenants also at http://<slug>.localhost:8080
 go run ./cmd/doublecheck serve
 ```
 

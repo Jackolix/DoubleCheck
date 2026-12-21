@@ -17,6 +17,8 @@ import { LoginPage, SetupPage } from "@/pages/auth"
 
 const AccountPage = lazy(() => import("@/pages/account").then((m) => ({ default: m.AccountPage })))
 const ActivityPage = lazy(() => import("@/pages/activity").then((m) => ({ default: m.ActivityPage })))
+const ChooseTenantPage = lazy(() => import("@/pages/choose").then((m) => ({ default: m.ChooseTenantPage })))
+const AccountsPage = lazy(() => import("@/pages/platform").then((m) => ({ default: m.AccountsPage })))
 const AdminsPage = lazy(() => import("@/pages/admins").then((m) => ({ default: m.AdminsPage })))
 const DirectoryPage = lazy(() => import("@/pages/directory").then((m) => ({ default: m.DirectoryPage })))
 const MachineDetailPage = lazy(() => import("@/pages/machines").then((m) => ({ default: m.MachineDetailPage })))
@@ -70,15 +72,27 @@ createRoot(document.getElementById("root")!).render(
                 path="/platform"
                 element={
                   <RequireAuth platform>
-                    <AppShell platform />
+                    <AppShell kind="platform" />
                   </RequireAuth>
                 }
               >
                 <Route index element={<TenantsPage />} />
-                <Route path="admins" element={<AdminsPage platform />} />
+                <Route path="admins" element={<AccountsPage />} />
                 <Route path="settings" element={<PlatformSettingsPage />} />
                 <Route path="account" element={<AccountPage />} />
                 <Route path="*" element={<Navigate to="/platform" replace />} />
+              </Route>
+              <Route
+                path="/choose"
+                element={
+                  <RequireAuth account>
+                    <AppShell kind="chooser" />
+                  </RequireAuth>
+                }
+              >
+                <Route index element={<ChooseTenantPage />} />
+                <Route path="account" element={<AccountPage />} />
+                <Route path="*" element={<Navigate to="/choose" replace />} />
               </Route>
               <Route
                 element={

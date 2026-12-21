@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,8 +35,12 @@ func (a *App) Bootstrap(ctx context.Context) (setupToken string, err error) {
 			return "", err
 		}
 	case config.ModeMulti:
-		if _, err := a.ensureTenant(ctx, store.TenantPlatform, platformTenantSlug, "Platform"); err != nil {
+		pt, err := a.ensureTenant(ctx, store.TenantPlatform, platformTenantSlug, "Platform")
+		if err != nil {
 			return "", err
+		}
+		if err := a.moveTenantAdmins(ctx, pt); err != nil {
+			return "", fmt.Errorf("move administrators to the platform: %w", err)
 		}
 	}
 
@@ -138,47 +143,114 @@ func (a *App) TenantFromHost(ctx context.Context, host string) *store.Tenant {
 
 // ----------------------------------------------------------- platform API
 
-// CreateTenantInput describes a new customer tenant and its first owner.
+// CreateTenantInput describes a new customer tenant and, optionally, its
+// first owner. Without a slug one is made from the name.
 type CreateTenantInput struct {
 	Slug, Name                           string
 	OwnerEmail, OwnerName, OwnerPassword string
 }
 
-// CreateTenant creates a customer tenant with an owner (multi mode).
+// slugFrom makes a short name from an organization name.
+func slugFrom(name string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(name) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			dash = false
+		case b.Len() > 0 && !dash:
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	s := strings.Trim(b.String(), "-")
+	if len(s) > 32 {
+		s = strings.Trim(s[:32], "-")
+	}
+	if s == "" || slices.Contains(reservedSlugs, s) {
+		s = "tenant" + strings.TrimPrefix("-"+s, "-")
+	}
+	return s
+}
+
+// CreateTenant creates a customer tenant (multi mode). With an owner email,
+// that account becomes its owner: a new one with the name and password given,
+// or, when no password is given, the account that has the email already.
+// Platform administrators can open it either way.
 func (a *App) CreateTenant(ctx context.Context, actor Actor, in CreateTenantInput) (*store.TenantStats, error) {
 	if a.Mode() != config.ModeMulti {
 		return nil, Forbidden("tenants can only be created in multi-tenant mode")
 	}
-	in.Slug = strings.ToLower(strings.TrimSpace(in.Slug))
-	if !slugRE.MatchString(in.Slug) || slices.Contains(reservedSlugs, in.Slug) {
-		return nil, Invalid("slug %q is not allowed (lowercase letters, digits and dashes)", in.Slug)
-	}
-	if strings.TrimSpace(in.Name) == "" {
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
 		return nil, Invalid("name is required")
 	}
-	if err := checkPassword(in.OwnerPassword); err != nil {
-		return nil, err
+	in.Slug = strings.ToLower(strings.TrimSpace(in.Slug))
+	explicit := in.Slug != ""
+	if !explicit {
+		in.Slug = slugFrom(in.Name)
 	}
-	t, err := a.newTenant(store.TenantCustomer, in.Slug, strings.TrimSpace(in.Name))
+	if !slugRE.MatchString(in.Slug) || slices.Contains(reservedSlugs, in.Slug) {
+		return nil, Invalid("short name %q is not allowed (lowercase letters, digits and dashes)", in.Slug)
+	}
+	home, err := a.PlatformTenant(ctx)
 	if err != nil {
 		return nil, err
 	}
-	err = a.Store.Tx(ctx, func(q *store.Q) error {
-		if err := q.CreateTenant(ctx, t); err != nil {
-			if errors.Is(err, store.ErrConflict) {
-				return Conflict("a tenant with slug %q already exists", in.Slug)
-			}
-			return err
+	in.OwnerEmail = strings.TrimSpace(in.OwnerEmail)
+	for n := 1; ; n++ {
+		slug := in.Slug
+		if n > 1 {
+			slug = fmt.Sprintf("%s-%d", in.Slug, n)
 		}
-		_, err := a.insertAdmin(ctx, q, t.ID, in.OwnerEmail, in.OwnerName, store.RoleOwner, in.OwnerPassword)
-		return err
-	})
-	if err != nil {
-		return nil, err
+		t, err := a.newTenant(store.TenantCustomer, slug, in.Name)
+		if err != nil {
+			return nil, err
+		}
+		err = a.Store.Tx(ctx, func(q *store.Q) error {
+			if err := q.CreateTenant(ctx, t); err != nil {
+				return err
+			}
+			if in.OwnerEmail == "" {
+				return nil
+			}
+			owner, err := q.GetAdminByEmail(ctx, home.ID, store.NormalizeName(in.OwnerEmail))
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+				if in.OwnerPassword == "" {
+					return Invalid("no administrator has the email %s; give a name and password to create one", in.OwnerEmail)
+				}
+				owner, err = a.insertAdmin(ctx, q, home.ID, in.OwnerEmail, in.OwnerName, store.RoleMember, in.OwnerPassword)
+			case err == nil && in.OwnerPassword != "":
+				// Emails are not verified: someone else may have made this
+				// account. Giving it the tenant must be a deliberate choice.
+				return Conflict("an administrator with the email %s exists already; to make that account the owner, leave the name and password empty", in.OwnerEmail)
+			}
+			if err != nil {
+				return err
+			}
+			if owner.Role == store.RolePlatformAdmin {
+				return nil
+			}
+			return q.SetAdminTenant(ctx, owner.ID, t.ID, store.RoleOwner, a.now())
+		})
+		if errors.Is(err, store.ErrConflict) {
+			if _, e := a.Store.GetTenantBySlug(ctx, slug); e != nil {
+				return nil, Conflict("an administrator with this email already exists")
+			}
+			if explicit || n >= 50 {
+				return nil, Conflict("a tenant with short name %q already exists", slug)
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		a.audit(ctx, actor, Event{Type: "tenant.created", Outcome: OutcomeInfo, Message: "Created tenant " + t.Name,
+			Details: map[string]any{"tenant_id": t.ID, "slug": t.Slug, "owner": in.OwnerEmail}})
+		return a.Store.GetTenantStats(ctx, t.ID)
 	}
-	a.audit(ctx, actor, Event{Type: "tenant.created", Outcome: OutcomeInfo, Message: "Created tenant " + t.Slug,
-		Details: map[string]any{"tenant_id": t.ID, "owner": in.OwnerEmail}})
-	return a.Store.GetTenantStats(ctx, t.ID)
 }
 
 // ListTenants lists customer tenants.
@@ -187,10 +259,23 @@ func (a *App) ListTenants(ctx context.Context) ([]store.TenantStats, error) {
 }
 
 // UpdateTenant renames or enables/disables a tenant.
-func (a *App) UpdateTenant(ctx context.Context, actor Actor, id string, name *string, enabled *bool) (*store.TenantStats, error) {
+// A new short name moves the tenant's subdomain: the old one stops working.
+// Machines are not affected, they find their tenant by their credential.
+func (a *App) UpdateTenant(ctx context.Context, actor Actor, id string, name, slug *string, enabled *bool) (*store.TenantStats, error) {
 	t, err := a.Store.GetTenant(ctx, id)
 	if err != nil || t.Kind == store.TenantPlatform {
 		return nil, NotFound("tenant")
+	}
+	oldSlug := t.Slug
+	if slug != nil {
+		s := strings.ToLower(strings.TrimSpace(*slug))
+		if t.Kind != store.TenantCustomer && s != t.Slug {
+			return nil, Invalid("only a customer tenant's short name can change")
+		}
+		if !slugRE.MatchString(s) || slices.Contains(reservedSlugs, s) {
+			return nil, Invalid("short name %q is not allowed (lowercase letters, digits and dashes)", s)
+		}
+		t.Slug = s
 	}
 	if name != nil {
 		if strings.TrimSpace(*name) == "" {
@@ -202,11 +287,17 @@ func (a *App) UpdateTenant(ctx context.Context, actor Actor, id string, name *st
 		t.Enabled = *enabled
 	}
 	t.UpdatedAt = a.now()
-	if err := a.Store.UpdateTenant(ctx, t); err != nil {
+	if err := a.Store.UpdateTenant(ctx, t); errors.Is(err, store.ErrConflict) {
+		return nil, Conflict("a tenant with short name %q already exists", t.Slug)
+	} else if err != nil {
 		return nil, err
 	}
-	a.audit(ctx, actor, Event{Type: "tenant.updated", Outcome: OutcomeInfo, Message: "Updated tenant " + t.Slug,
-		Details: map[string]any{"tenant_id": t.ID, "enabled": t.Enabled}})
+	msg := "Updated tenant " + t.Slug
+	if t.Slug != oldSlug {
+		msg = "Changed the short name of tenant " + oldSlug + " to " + t.Slug
+	}
+	a.audit(ctx, actor, Event{Type: "tenant.updated", Outcome: OutcomeInfo, Message: msg,
+		Details: map[string]any{"tenant_id": t.ID, "enabled": t.Enabled, "slug": t.Slug}})
 	return a.Store.GetTenantStats(ctx, id)
 }
 

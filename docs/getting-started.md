@@ -41,6 +41,9 @@ Open `http://<server>:8080`. The console asks for the setup token, your name,
 email and a password (at least 12 characters). The setup token stops working
 once the first administrator exists.
 
+The console's overview then lists the steps below and checks off each one it
+sees done, until the first user has a second factor.
+
 ## 3. Set up HTTPS
 
 The client refuses to talk to a server over plain HTTP, so do this before you

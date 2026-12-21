@@ -37,7 +37,29 @@ const (
 	RoleAdmin         = "admin"
 	RoleViewer        = "viewer"
 	RolePlatformAdmin = "platform_admin"
+	// RoleMember is an account in multi mode that is not a platform
+	// administrator: it manages the tenants admin_tenants gives it, each
+	// with its own role there.
+	RoleMember = "member"
 )
+
+// AdminTenant is an administrator's access to a customer tenant (multi mode).
+type AdminTenant struct {
+	AdminID  string `db:"admin_id"`
+	TenantID string `db:"tenant_id"`
+	Role     string `db:"role"`
+	Slug     string `db:"slug"`
+	Name     string `db:"name"`
+	Enabled  bool   `db:"enabled"`
+}
+
+// TenantAdmin is an administrator with access to one tenant: their role there,
+// and on how many other tenants they have access.
+type TenantAdmin struct {
+	Admin
+	TenantRole   string `db:"tenant_role"`
+	OtherTenants int    `db:"other_tenants"`
+}
 
 type Admin struct {
 	ID           string  `db:"id"`
@@ -60,16 +82,18 @@ type Admin struct {
 }
 
 type Session struct {
-	ID         string    `db:"id"`
-	TokenHash  string    `db:"token_hash"`
-	AdminID    string    `db:"admin_id"`
-	TenantID   string    `db:"tenant_id"`
-	MFAPending bool      `db:"mfa_pending"`
-	IP         string    `db:"ip"`
-	UserAgent  string    `db:"user_agent"`
-	CreatedAt  time.Time `db:"created_at"`
-	LastSeenAt time.Time `db:"last_seen_at"`
-	ExpiresAt  time.Time `db:"expires_at"`
+	ID        string `db:"id"`
+	TokenHash string `db:"token_hash"`
+	AdminID   string `db:"admin_id"`
+	TenantID  string `db:"tenant_id"`
+	// ActiveTenantID is the tenant the console shows (multi mode); nil: none.
+	ActiveTenantID *string   `db:"active_tenant_id"`
+	MFAPending     bool      `db:"mfa_pending"`
+	IP             string    `db:"ip"`
+	UserAgent      string    `db:"user_agent"`
+	CreatedAt      time.Time `db:"created_at"`
+	LastSeenAt     time.Time `db:"last_seen_at"`
+	ExpiresAt      time.Time `db:"expires_at"`
 }
 
 // User sources.

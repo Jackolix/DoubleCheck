@@ -14,7 +14,7 @@ and work directly on its database, so run them on the server (or with
 | `migrate` | Applies database migrations and exits |
 | `admin create` | Creates an administrator |
 | `admin reset` | Sets a new password and/or turns off an administrator's two-factor sign-in |
-| `tenant create` | Creates a tenant with its first owner (multi mode) |
+| `tenant create` | Creates a tenant, optionally with its first owner (multi mode) |
 | `keygen` | Prints a new random master key |
 | `healthcheck` | Exits 0 when the local server answers `/healthz` (used by the container) |
 | `service install\|uninstall\|start\|stop` | Manages the Windows service |
@@ -24,7 +24,7 @@ and work directly on its database, so run them on the server (or with
 
 ```bash
 doublecheck admin create --email it@example.com --password "at least 12 chars" [--name "IT Admin"] [--role owner|admin|viewer]
-doublecheck admin create --tenant acme --email it@acme.example --password "..."     # multi mode
+doublecheck admin create --tenant acme --email it@acme.example --password "..."     # multi mode, access to acme
 doublecheck admin create --platform --email ops@example.com --password "..."        # multi mode, platform admin
 ```
 
@@ -41,11 +41,19 @@ Use it when nobody can sign in to the console anymore.
 ## tenant create
 
 ```bash
-doublecheck tenant create --slug acme --name "Acme Inc" --owner-email it@acme.example --owner-password "..." [--owner-name "..."]
+doublecheck tenant create --name "Acme Inc" [--slug acme] [--owner-email it@acme.example --owner-password "..." [--owner-name "..."]]
 ```
 
-The slug becomes the subdomain (`acme.<base domain>`): lowercase letters,
-digits and dashes, up to 40 characters.
+The short name (`--slug`) is made from the name if missing: lowercase
+letters, digits and dashes, up to 40 characters. With a base domain it is also
+the tenant's subdomain (`acme.<base domain>`); it can be changed later on the
+Tenants page. To make an existing account the owner, give only its
+`--owner-email`: with a password as well, the command fails rather than take
+over someone else's account.
+
+In multi mode, `admin create --tenant` gives an account access to that tenant
+(creating it if needed), and `admin reset` finds the account whichever
+`--tenant` is given.
 
 ## service (Windows)
 

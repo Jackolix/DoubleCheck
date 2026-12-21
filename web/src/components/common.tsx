@@ -1,8 +1,9 @@
-import { Check, ChevronLeft, ChevronRight, Copy, Loader2 } from "lucide-react"
+import { Check, ChevronLeft, ChevronRight, Copy, Loader2, Search } from "lucide-react"
 import { useState, type ReactNode } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 
 /** Page frame: title, optional description and actions, then content. */
@@ -185,4 +186,33 @@ export function Facts({ items }: { items: [ReactNode, ReactNode][] }) {
       ))}
     </dl>
   )
+}
+
+/** A search field with its icon, as above the lists of users and machines. */
+export function SearchField({
+  value,
+  onChange,
+  placeholder,
+  label,
+  className,
+}: {
+  value: string
+  onChange: (v: string) => void
+  placeholder: string
+  label: string
+  className?: string
+}) {
+  return (
+    <div className={cn("relative w-full max-w-xs", className)}>
+      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input type="search" className="pl-8" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} />
+    </div>
+  )
+}
+
+/** Whether every word of a search is in one of the texts, ignoring case. */
+export function matches(query: string, ...texts: (string | null | undefined)[]) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const hay = texts.filter(Boolean).join(" ").toLowerCase()
+  return words.every((w) => hay.includes(w))
 }

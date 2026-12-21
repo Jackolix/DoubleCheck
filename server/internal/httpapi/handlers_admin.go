@@ -378,7 +378,7 @@ func (h *Handler) GetServerUpdate(ctx context.Context, _ api.GetServerUpdateRequ
 }
 
 func (h *Handler) UpdatePlatformServerUpdate(ctx context.Context, req api.UpdatePlatformServerUpdateRequestObject) (api.UpdatePlatformServerUpdateResponseObject, error) {
-	u, err := h.app.SetServerUpdateCheck(ctx, actor(ctx), req.Body.CheckEnabled)
+	u, err := h.app.SetServerUpdateCheck(ctx, platformActor(ctx), req.Body.CheckEnabled)
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +480,7 @@ func (h *Handler) ListAdmins(ctx context.Context, _ api.ListAdminsRequestObject)
 	if err != nil {
 		return nil, err
 	}
-	return api.ListAdmins200JSONResponse(toAdmins(as)), nil
+	return api.ListAdmins200JSONResponse(toAdminInfos(as)), nil
 }
 
 func (h *Handler) CreateAdmin(ctx context.Context, req api.CreateAdminRequestObject) (api.CreateAdminResponseObject, error) {
@@ -489,7 +489,7 @@ func (h *Handler) CreateAdmin(ctx context.Context, req api.CreateAdminRequestObj
 	if err != nil {
 		return nil, err
 	}
-	return api.CreateAdmin201JSONResponse(toAdmin(a)), nil
+	return api.CreateAdmin201JSONResponse(toAdminInfo(a)), nil
 }
 
 func (h *Handler) UpdateAdmin(ctx context.Context, req api.UpdateAdminRequestObject) (api.UpdateAdminResponseObject, error) {
@@ -502,7 +502,7 @@ func (h *Handler) UpdateAdmin(ctx context.Context, req api.UpdateAdminRequestObj
 	if err != nil {
 		return nil, err
 	}
-	return api.UpdateAdmin200JSONResponse(toAdmin(a)), nil
+	return api.UpdateAdmin200JSONResponse(toAdminInfo(a)), nil
 }
 
 func (h *Handler) DeleteAdmin(ctx context.Context, req api.DeleteAdminRequestObject) (api.DeleteAdminResponseObject, error) {
@@ -513,6 +513,12 @@ func (h *Handler) DeleteAdmin(ctx context.Context, req api.DeleteAdminRequestObj
 }
 
 // -------------------------------------------------------------- platform
+
+// platformActor records platform operations in the platform's log, whichever
+// tenant the console shows.
+func platformActor(ctx context.Context) app.Actor {
+	return adminFrom(ctx).PlatformActor(info(ctx).IP)
+}
 
 func (h *Handler) ListTenants(ctx context.Context, _ api.ListTenantsRequestObject) (api.ListTenantsResponseObject, error) {
 	ts, err := h.app.ListTenants(ctx)
@@ -528,8 +534,8 @@ func (h *Handler) ListTenants(ctx context.Context, _ api.ListTenantsRequestObjec
 
 func (h *Handler) CreateTenant(ctx context.Context, req api.CreateTenantRequestObject) (api.CreateTenantResponseObject, error) {
 	b := req.Body
-	t, err := h.app.CreateTenant(ctx, actor(ctx), app.CreateTenantInput{Slug: b.Slug, Name: b.Name,
-		OwnerEmail: string(b.OwnerEmail), OwnerName: b.OwnerName, OwnerPassword: b.OwnerPassword})
+	t, err := h.app.CreateTenant(ctx, platformActor(ctx), app.CreateTenantInput{Slug: deref(b.Slug), Name: b.Name,
+		OwnerEmail: string(deref(b.OwnerEmail)), OwnerName: deref(b.OwnerName), OwnerPassword: deref(b.OwnerPassword)})
 	if err != nil {
 		return nil, err
 	}
@@ -537,7 +543,7 @@ func (h *Handler) CreateTenant(ctx context.Context, req api.CreateTenantRequestO
 }
 
 func (h *Handler) UpdateTenant(ctx context.Context, req api.UpdateTenantRequestObject) (api.UpdateTenantResponseObject, error) {
-	t, err := h.app.UpdateTenant(ctx, actor(ctx), req.TenantId.String(), req.Body.Name, req.Body.Enabled)
+	t, err := h.app.UpdateTenant(ctx, platformActor(ctx), req.TenantId.String(), req.Body.Name, req.Body.Slug, req.Body.Enabled)
 	if err != nil {
 		return nil, err
 	}
@@ -545,31 +551,45 @@ func (h *Handler) UpdateTenant(ctx context.Context, req api.UpdateTenantRequestO
 }
 
 func (h *Handler) DeleteTenant(ctx context.Context, req api.DeleteTenantRequestObject) (api.DeleteTenantResponseObject, error) {
-	if err := h.app.DeleteTenant(ctx, actor(ctx), req.TenantId.String()); err != nil {
+	if err := h.app.DeleteTenant(ctx, platformActor(ctx), req.TenantId.String()); err != nil {
 		return nil, err
 	}
 	return api.DeleteTenant204Response{}, nil
 }
 
 func (h *Handler) ListPlatformAdmins(ctx context.Context, _ api.ListPlatformAdminsRequestObject) (api.ListPlatformAdminsResponseObject, error) {
-	as, err := h.app.ListAdmins(ctx, actor(ctx))
+	as, err := h.app.ListAccounts(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return api.ListPlatformAdmins200JSONResponse(toAdmins(as)), nil
+	return api.ListPlatformAdmins200JSONResponse(toAdminInfos(as)), nil
 }
 
 func (h *Handler) CreatePlatformAdmin(ctx context.Context, req api.CreatePlatformAdminRequestObject) (api.CreatePlatformAdminResponseObject, error) {
 	b := req.Body
-	a, err := h.app.CreateAdmin(ctx, actor(ctx), string(b.Email), b.Name, store.RolePlatformAdmin, b.Password)
+	in := app.AccountInput{Email: string(b.Email), Name: b.Name, Password: b.Password, Platform: deref(b.PlatformAdmin)}
+	if gs := toGrants(b.Tenants); gs != nil {
+		in.Tenants = *gs
+	}
+	a, err := h.app.CreateAccount(ctx, platformActor(ctx), in)
 	if err != nil {
 		return nil, err
 	}
-	return api.CreatePlatformAdmin201JSONResponse(toAdmin(a)), nil
+	return api.CreatePlatformAdmin201JSONResponse(toAdminInfo(a)), nil
+}
+
+func (h *Handler) UpdatePlatformAdmin(ctx context.Context, req api.UpdatePlatformAdminRequestObject) (api.UpdatePlatformAdminResponseObject, error) {
+	b := req.Body
+	a, err := h.app.UpdateAccount(ctx, platformActor(ctx), req.AdminId.String(), app.AccountUpdate{Name: b.Name,
+		Disabled: b.Disabled, Password: b.Password, Platform: b.PlatformAdmin, Tenants: toGrants(b.Tenants)})
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdatePlatformAdmin200JSONResponse(toAdminInfo(a)), nil
 }
 
 func (h *Handler) DeletePlatformAdmin(ctx context.Context, req api.DeletePlatformAdminRequestObject) (api.DeletePlatformAdminResponseObject, error) {
-	if err := h.app.DeleteAdmin(ctx, actor(ctx), req.AdminId.String()); err != nil {
+	if err := h.app.DeleteAccount(ctx, platformActor(ctx), req.AdminId.String()); err != nil {
 		return nil, err
 	}
 	return api.DeletePlatformAdmin204Response{}, nil

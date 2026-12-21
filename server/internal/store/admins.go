@@ -102,10 +102,11 @@ func (q *Q) DeleteAdmin(ctx context.Context, tenantID, id string) error {
 // ---------------------------------------------------------------- sessions
 
 func (q *Q) CreateSession(ctx context.Context, s *Session) error {
-	_, err := q.exec(ctx, `INSERT INTO sessions (id, token_hash, admin_id, tenant_id, mfa_pending, ip, user_agent,
-			created_at, last_seen_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		s.ID, s.TokenHash, s.AdminID, s.TenantID, s.MFAPending, s.IP, s.UserAgent, s.CreatedAt, s.LastSeenAt, s.ExpiresAt)
+	_, err := q.exec(ctx, `INSERT INTO sessions (id, token_hash, admin_id, tenant_id, active_tenant_id, mfa_pending, ip,
+			user_agent, created_at, last_seen_at, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		s.ID, s.TokenHash, s.AdminID, s.TenantID, s.ActiveTenantID, s.MFAPending, s.IP, s.UserAgent, s.CreatedAt,
+		s.LastSeenAt, s.ExpiresAt)
 	return err
 }
 
@@ -119,6 +120,11 @@ func (q *Q) TouchSession(ctx context.Context, id string, lastSeen, expires time.
 	return err
 }
 
+// SetSessionTenant changes the tenant a session's console shows (nil: none).
+func (q *Q) SetSessionTenant(ctx context.Context, id string, tenantID *string) error {
+	return q.execOne(ctx, `UPDATE sessions SET active_tenant_id = ? WHERE id = ?`, tenantID, id)
+}
+
 func (q *Q) CompleteSessionMFA(ctx context.Context, id string) error {
 	return q.execOne(ctx, `UPDATE sessions SET mfa_pending = ? WHERE id = ?`, false, id)
 }
@@ -130,10 +136,101 @@ func (q *Q) DeleteSession(ctx context.Context, id string) error {
 
 // DeleteAdminSessions signs an admin out everywhere, except keepID (may be "").
 func (q *Q) DeleteAdminSessions(ctx context.Context, adminID, keepID string) error {
+	if keepID == "" { // PostgreSQL's UUID column cannot be compared with ""
+		_, err := q.exec(ctx, `DELETE FROM sessions WHERE admin_id = ?`, adminID)
+		return err
+	}
 	_, err := q.exec(ctx, `DELETE FROM sessions WHERE admin_id = ? AND id <> ?`, adminID, keepID)
 	return err
 }
 
 func (q *Q) DeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error) {
 	return q.exec(ctx, `DELETE FROM sessions WHERE expires_at < ?`, now)
+}
+
+// ------------------------------------------------------- tenant access
+
+const adminTenantCols = `ta.admin_id, ta.tenant_id, ta.role, t.slug, t.name, t.enabled`
+
+// ListAdminTenants lists the customer tenants an administrator may manage.
+func (q *Q) ListAdminTenants(ctx context.Context, adminID string) ([]AdminTenant, error) {
+	var out []AdminTenant
+	err := q.sel(ctx, &out, `SELECT `+adminTenantCols+` FROM admin_tenants ta JOIN tenants t ON t.id = ta.tenant_id
+		WHERE ta.admin_id = ? ORDER BY t.name`, adminID)
+	return out, err
+}
+
+// ListAllAdminTenants lists the tenant access of every administrator.
+func (q *Q) ListAllAdminTenants(ctx context.Context) ([]AdminTenant, error) {
+	var out []AdminTenant
+	err := q.sel(ctx, &out, `SELECT `+adminTenantCols+` FROM admin_tenants ta JOIN tenants t ON t.id = ta.tenant_id
+		ORDER BY t.name`)
+	return out, err
+}
+
+// GetAdminTenantRole returns an administrator's role in a tenant.
+func (q *Q) GetAdminTenantRole(ctx context.Context, adminID, tenantID string) (string, error) {
+	var role string
+	return role, q.get(ctx, &role, `SELECT role FROM admin_tenants WHERE admin_id = ? AND tenant_id = ?`, adminID, tenantID)
+}
+
+// SetAdminTenant gives an administrator a role in a tenant, or changes it.
+func (q *Q) SetAdminTenant(ctx context.Context, adminID, tenantID, role string, now time.Time) error {
+	_, err := q.exec(ctx, `INSERT INTO admin_tenants (admin_id, tenant_id, role, created_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT (admin_id, tenant_id) DO UPDATE SET role = excluded.role`, adminID, tenantID, role, now)
+	return err
+}
+
+// DeleteAdminTenant takes an administrator's access to a tenant away.
+func (q *Q) DeleteAdminTenant(ctx context.Context, adminID, tenantID string) error {
+	return q.execOne(ctx, `DELETE FROM admin_tenants WHERE admin_id = ? AND tenant_id = ?`, adminID, tenantID)
+}
+
+// DeleteAdminTenants takes all of an administrator's tenant access away.
+func (q *Q) DeleteAdminTenants(ctx context.Context, adminID string) error {
+	_, err := q.exec(ctx, `DELETE FROM admin_tenants WHERE admin_id = ?`, adminID)
+	return err
+}
+
+// ListTenantAdmins lists the administrators with access to a tenant.
+func (q *Q) ListTenantAdmins(ctx context.Context, tenantID string) ([]TenantAdmin, error) {
+	var out []TenantAdmin
+	err := q.sel(ctx, &out, `SELECT a.*, ta.role AS tenant_role,
+			(SELECT COUNT(*) FROM admin_tenants o WHERE o.admin_id = a.id AND o.tenant_id <> ta.tenant_id) AS other_tenants
+		FROM admin_tenants ta JOIN admins a ON a.id = ta.admin_id
+		WHERE ta.tenant_id = ? ORDER BY a.name, a.email`, tenantID)
+	return out, err
+}
+
+// GetTenantAdmin returns one administrator with access to a tenant.
+func (q *Q) GetTenantAdmin(ctx context.Context, tenantID, adminID string) (*TenantAdmin, error) {
+	var a TenantAdmin
+	return &a, q.get(ctx, &a, `SELECT a.*, ta.role AS tenant_role,
+			(SELECT COUNT(*) FROM admin_tenants o WHERE o.admin_id = a.id AND o.tenant_id <> ta.tenant_id) AS other_tenants
+		FROM admin_tenants ta JOIN admins a ON a.id = ta.admin_id
+		WHERE ta.tenant_id = ? AND ta.admin_id = ?`, tenantID, adminID)
+}
+
+// CountTenantOwners counts the enabled owners of a tenant (multi mode).
+func (q *Q) CountTenantOwners(ctx context.Context, tenantID string) (int, error) {
+	var n int
+	return n, q.get(ctx, &n, `SELECT COUNT(*) FROM admin_tenants ta JOIN admins a ON a.id = ta.admin_id
+		WHERE ta.tenant_id = ? AND ta.role = ? AND a.disabled = ?`, tenantID, RoleOwner, false)
+}
+
+// ListAdminsOfTenantKind lists the administrators kept in tenants of a kind;
+// multi mode moves those of customer tenants to the platform tenant.
+func (q *Q) ListAdminsOfTenantKind(ctx context.Context, kind string) ([]Admin, error) {
+	var out []Admin
+	err := q.sel(ctx, &out, `SELECT a.* FROM admins a JOIN tenants t ON t.id = a.tenant_id WHERE t.kind = ?
+		ORDER BY a.created_at`, kind)
+	return out, err
+}
+
+// MoveAdmin moves an administrator to another tenant with a new role and
+// re-encrypted authenticator secret. It fails with ErrNotFound when the
+// administrator is no longer in fromTenantID.
+func (q *Q) MoveAdmin(ctx context.Context, id, fromTenantID, toTenantID, role string, mfaSecret *string, now time.Time) error {
+	return q.execOne(ctx, `UPDATE admins SET tenant_id = ?, role = ?, mfa_secret = ?, updated_at = ?
+		WHERE id = ? AND tenant_id = ?`, toTenantID, role, mfaSecret, now, id, fromTenantID)
 }

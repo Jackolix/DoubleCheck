@@ -124,8 +124,7 @@ paths:
       tags: [auth]
       operationId: logout
       security:
-        - adminSession: []
-        - platformSession: []
+        - accountSession: []
       responses:
         "204": { description: Logged out }
 
@@ -134,8 +133,7 @@ paths:
       tags: [auth]
       operationId: getMe
       security:
-        - adminSession: []
-        - platformSession: []
+        - accountSession: []
       responses:
         "200":
           description: OK
@@ -144,13 +142,38 @@ paths:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /auth/tenant:
+    put:
+      tags: [auth]
+      operationId: openTenant
+      summary: Choose the tenant the console shows (multi mode)
+      description: |
+        Platform administrators may open every customer tenant, other
+        administrators the tenants they were given. Without `tenant_id` no
+        tenant is open: platform administrators see the platform pages,
+        others choose a tenant.
+      security:
+        - accountSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpenTenantRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /auth/password:
     post:
       tags: [auth]
       operationId: changePassword
       security:
-        - adminSession: []
-        - platformSession: []
+        - accountSession: []
       requestBody:
         required: true
         content:
@@ -167,8 +190,7 @@ paths:
       operationId: beginAdminMfaSetup
       summary: Generate a TOTP secret for the signed-in admin
       security:
-        - adminSession: []
-        - platformSession: []
+        - accountSession: []
       responses:
         "200":
           description: OK
@@ -182,8 +204,7 @@ paths:
       tags: [auth]
       operationId: enableAdminMfa
       security:
-        - adminSession: []
-        - platformSession: []
+        - accountSession: []
       requestBody:
         required: true
         content:
@@ -198,8 +219,7 @@ paths:
       tags: [auth]
       operationId: disableAdminMfa
       security:
-        - adminSession: []
-        - platformSession: []
+        - accountSession: []
       requestBody:
         required: true
         content:
@@ -1058,6 +1078,24 @@ paths:
         in: path
         required: true
         schema: { type: string, format: uuid }
+    patch:
+      tags: [platform]
+      operationId: updatePlatformAdmin
+      security:
+        - platformSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdatePlatformAdminRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Admin" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: [platform]
       operationId: deletePlatformAdmin
@@ -1345,12 +1383,17 @@ components:
       type: apiKey
       in: cookie
       name: dc_session
-      description: Session of a tenant administrator.
+      description: Session of an administrator with a tenant open (always in single mode).
     platformSession:
       type: apiKey
       in: cookie
       name: dc_session
-      description: Session of a platform administrator (multi-tenant mode).
+      description: Session of a platform administrator (multi-tenant mode), whichever tenant is open.
+    accountSession:
+      type: apiKey
+      in: cookie
+      name: dc_session
+      description: Session of any signed-in administrator, also one without a tenant open.
     machineToken:
       type: http
       scheme: bearer
@@ -1437,6 +1480,10 @@ components:
           nullable: true
           allOf:
             - $ref: "#/components/schemas/TenantRef"
+        base_domain:
+          type: string
+          nullable: true
+          description: Multi mode with a base domain set, tenants can also be opened at `<slug>.<base_domain>`.
         features:
           type: object
           required: [directory_sync_ldap]
@@ -1473,7 +1520,11 @@ components:
         password: { type: string }
         tenant:
           type: string
-          description: Tenant slug; only needed in multi mode when the host does not identify the tenant. Omit to sign in as platform admin.
+          description: |
+            Multi mode: the short name of a tenant to open after signing in,
+            if the administrator may open it. All administrators sign in with
+            the same form; without it, the tenant of the host name (if any)
+            or the administrator's only tenant opens.
 
     LoginResponse:
       type: object
@@ -1505,11 +1556,56 @@ components:
 
     Me:
       type: object
-      required: [admin, tenant, mode]
+      required: [admin, tenant, role, tenants, mode]
       properties:
         admin: { $ref: "#/components/schemas/Admin" }
-        tenant: { $ref: "#/components/schemas/Tenant" }
+        tenant:
+          description: |
+            The tenant the console shows. In multi mode the platform tenant
+            while no customer tenant is open.
+          allOf:
+            - $ref: "#/components/schemas/Tenant"
+        role:
+          description: |
+            The administrator's role in `tenant`. Platform administrators are
+            owners of every customer tenant.
+          allOf:
+            - $ref: "#/components/schemas/AdminRole"
+        tenants:
+          type: array
+          description: The customer tenants the administrator may open (multi mode; empty in single mode).
+          items: { $ref: "#/components/schemas/TenantAccess" }
         mode: { $ref: "#/components/schemas/DeploymentMode" }
+
+    TenantAccess:
+      type: object
+      required: [tenant_id, slug, name, role, enabled]
+      properties:
+        tenant_id: { type: string }
+        slug: { type: string }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/TenantRole" }
+        enabled: { type: boolean }
+
+    TenantGrant:
+      type: object
+      required: [tenant_id, role]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        role: { $ref: "#/components/schemas/TenantRole" }
+
+    TenantRole:
+      type: string
+      enum: [owner, admin, viewer]
+
+    OpenTenantRequest:
+      type: object
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The tenant to open; null or missing closes the open tenant.
 
     Tenant:
       type: object
@@ -2250,10 +2346,12 @@ components:
     # --------------------------------------------------------------- admins
     AdminRole:
       type: string
-      enum: [owner, admin, viewer, platform_admin]
+      enum: [owner, admin, viewer, platform_admin, member]
       description: |
         `owner`: everything, including managing admins. `admin`: everything except
-        managing admins. `viewer`: read-only. `platform_admin`: manages tenants (multi mode).
+        managing admins. `viewer`: read-only. Multi mode, for an account:
+        `platform_admin` manages tenants and accounts and may open every tenant;
+        `member` may open the tenants it was given, with a role in each.
 
     Admin:
       type: object
@@ -2267,9 +2365,23 @@ components:
         disabled: { type: boolean }
         last_login_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
+        shared:
+          type: boolean
+          description: |
+            Multi mode, in a tenant's list: the account also manages other
+            tenants, so only a platform administrator can change its name,
+            password or status.
+        tenants:
+          type: array
+          description: "Multi mode, in the platform's list of accounts: the tenants it may open."
+          items: { $ref: "#/components/schemas/TenantAccess" }
 
     CreateAdminRequest:
       type: object
+      description: |
+        Multi mode: creates an account with access to this tenant. If the
+        email has an account already, only a platform administrator may add
+        it (it keeps its name and password); others get 409.
       required: [email, name, role, password]
       properties:
         email: { type: string, format: email }
@@ -2302,29 +2414,59 @@ components:
 
     CreateTenantRequest:
       type: object
-      required: [slug, name, owner_email, owner_name, owner_password]
+      required: [name]
       properties:
+        name: { type: string, minLength: 1 }
         slug:
           type: string
           pattern: "^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$"
-        name: { type: string, minLength: 1 }
-        owner_email: { type: string, format: email }
-        owner_name: { type: string, minLength: 1 }
-        owner_password: { type: string, minLength: 12 }
+          description: Short name, also its subdomain when the server has a base domain. Made from the name if missing.
+        owner_email:
+          type: string
+          format: email
+          description: Optional first owner. With owner_name and owner_password a new account is created (409 if the email has one); without them the existing account with this email becomes owner.
+        owner_name: { type: string }
+        owner_password: { type: string }
 
     UpdateTenantRequest:
       type: object
       properties:
         name: { type: string, minLength: 1 }
+        slug:
+          type: string
+          description: |
+            New short name, which is also the tenant's subdomain under
+            DOUBLECHECK_BASE_DOMAIN. The old subdomain stops working;
+            installed clients are not affected.
         enabled: { type: boolean }
 
     CreatePlatformAdminRequest:
       type: object
+      description: An administrator account (multi mode).
       required: [email, name, password]
       properties:
         email: { type: string, format: email }
         name: { type: string, minLength: 1 }
         password: { type: string, minLength: 12 }
+        platform_admin:
+          type: boolean
+          description: Manages tenants and accounts, and may open every tenant.
+        tenants:
+          type: array
+          description: The tenants the account may open, with its role in each.
+          items: { $ref: "#/components/schemas/TenantGrant" }
+
+    UpdatePlatformAdminRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        disabled: { type: boolean }
+        password: { type: string, minLength: 12 }
+        platform_admin: { type: boolean }
+        tenants:
+          type: array
+          description: Replaces the tenants the account may open.
+          items: { $ref: "#/components/schemas/TenantGrant" }
 
     # --------------------------------------------------------------- client
     ClientResult:

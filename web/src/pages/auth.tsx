@@ -9,7 +9,7 @@ import { Logo } from "@/components/double-check"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { FullPageSpinner, useMe, useMeta } from "@/lib/session"
+import { FullPageSpinner, homeFor, useMe, useMeta } from "@/lib/session"
 
 function AuthFrame({ children, aside }: { children: ReactNode; aside: ReactNode }) {
   return (
@@ -69,19 +69,16 @@ export function LoginPage() {
   const [params] = useSearchParams()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
-  const [tenant, setTenant] = useState("")
   const [code, setCode] = useState("")
   const [step, setStep] = useState<"password" | "code">("password")
 
   const done = (m: Me) => {
     qc.setQueryData(["me"], m)
     const next = params.get("next")
-    navigate(next?.startsWith("/") && !next.startsWith("//") ? next : m.admin.role === "platform_admin" ? "/platform" : "/", {
-      replace: true,
-    })
+    navigate(next?.startsWith("/") && !next.startsWith("//") ? next : homeFor(m), { replace: true })
   }
   const login = useMutation({
-    mutationFn: () => call(api.POST("/auth/login", { body: { email, password, tenant: tenant || undefined } })),
+    mutationFn: () => call(api.POST("/auth/login", { body: { email, password } })),
     onSuccess: (r) => (r.status === "mfa_required" ? setStep("code") : r.me && done(r.me)),
   })
   const mfa = useMutation({
@@ -91,9 +88,8 @@ export function LoginPage() {
 
   if (meta.isPending || me.isPending) return <FullPageSpinner />
   if (meta.data?.setup_required) return <Navigate to="/setup" replace />
-  if (me.data) return <Navigate to={me.data.admin.role === "platform_admin" ? "/platform" : "/"} replace />
+  if (me.data) return <Navigate to={homeFor(me.data)} replace />
 
-  const multi = meta.data?.mode === "multi"
   const hostTenant = meta.data?.tenant
   const org = hostTenant?.name
 
@@ -120,11 +116,6 @@ export function LoginPage() {
       <form className="space-y-4" onSubmit={submit}>
         {step === "password" ? (
           <>
-            {multi && !hostTenant && (
-              <Field id="tenant" label="Organization" hint="The short name of your organization. Leave empty to sign in as a platform administrator.">
-                <Input id="tenant" value={tenant} onChange={(e) => setTenant(e.target.value.toLowerCase())} autoComplete="organization" />
-              </Field>
-            )}
             <Field id="email" label="Email">
               <Input id="email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" autoFocus />
             </Field>
@@ -190,7 +181,7 @@ export function SetupPage() {
     onSuccess: (me) => {
       qc.setQueryData(["me"], me)
       qc.invalidateQueries({ queryKey: ["meta"] })
-      navigate(me.admin.role === "platform_admin" ? "/platform" : "/", { replace: true })
+      navigate(homeFor(me), { replace: true })
     },
   })
 
@@ -203,7 +194,7 @@ export function SetupPage() {
       aside={
         <p className="text-lg leading-relaxed text-white">
           {multi
-            ? "Create the first platform administrator. Platform administrators create tenants; each tenant manages its own users and machines."
+            ? "Create the first platform administrator. Platform administrators create tenants and decide which administrators manage each of them."
             : "Create the first administrator. Afterwards you add machines with an enrollment token and users enroll a second factor at their next sign-in."}
         </p>
       }

@@ -6,6 +6,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { api, call } from "@/api/client"
 import { ActivityList } from "@/components/activity"
 import { Empty, ErrorNote, LoadingRows, Page, Section } from "@/components/common"
+import { GettingStarted } from "@/components/getting-started"
 import { ServerUpdateNotice } from "@/components/server-update"
 import { Button } from "@/components/ui/button"
 import { plural } from "@/lib/format"
@@ -90,24 +91,9 @@ export function OverviewPage() {
     <Page title="Overview">
       {/* In multi mode the platform administrators update the server. */}
       <ServerUpdateNotice enabled={mode === "single"} />
-      {s.users_total === 0 && s.machines_total === 0 ? (
-        <Empty
-          title="Nothing is protected yet"
-          action={
-            <div className="flex gap-2">
-              <Button asChild>
-                <Link to="/enrollment-tokens">Create an enrollment token</Link>
-              </Button>
-              <Button asChild variant="outline">
-                <Link to="/directory">Sync users from a directory</Link>
-              </Button>
-            </div>
-          }
-        >
-          Install the DoubleCheck client on a Windows machine with an enrollment token. Users are added when they sign in
-          there for the first time, or by directory sync.
-        </Empty>
-      ) : (
+      {/* Until the first user has a second factor, the next steps come first. */}
+      {s.users_enrolled === 0 && <GettingStarted stats={s} />}
+      {s.users_total === 0 && s.machines_total === 0 ? null : (
         <>
           <Coverage total={s.users_total - s.users_exempt - s.users_disabled} enrolled={s.users_enrolled} exempt={s.users_exempt} />
           <div className="mb-10 grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">

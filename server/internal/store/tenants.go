@@ -53,8 +53,8 @@ func (q *Q) ListTenantIDs(ctx context.Context) ([]string, error) {
 }
 
 func (q *Q) UpdateTenant(ctx context.Context, t *Tenant) error {
-	return q.execOne(ctx, `UPDATE tenants SET name = ?, enabled = ?, settings = ?, updated_at = ? WHERE id = ?`,
-		t.Name, t.Enabled, t.Settings, t.UpdatedAt, t.ID)
+	return q.execOne(ctx, `UPDATE tenants SET slug = ?, name = ?, enabled = ?, settings = ?, updated_at = ? WHERE id = ?`,
+		t.Slug, t.Name, t.Enabled, t.Settings, t.UpdatedAt, t.ID)
 }
 
 // SetTenantSettings stores a tenant's settings only, so that saving them cannot

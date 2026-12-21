@@ -53,8 +53,10 @@ for the reasoning.
 Every row belongs to a tenant, and every store function takes a tenant ID. A
 request gets its tenant from:
 
-- **Console:** the administrator's session (chosen at sign-in by subdomain or
-  organization name).
+- **Console:** the tenant the administrator's session has open. In multi mode
+  accounts belong to the platform and may open the tenants they were given
+  (platform administrators: all of them); the session remembers which one is
+  open, and the server checks the access again on every request.
 - **Windows client:** the machine credential `dcm_<machine id>_<secret>`,
   issued at registration. The enrollment token used for registration decides
   the tenant.

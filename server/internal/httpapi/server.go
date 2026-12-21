@@ -356,14 +356,20 @@ func (h *Handler) authenticate(f api.StrictHandlerFunc, operationID string) api.
 					h.app.ReportMachineClock(ctx, ms, t)
 				}
 				return f(context.WithValue(ctx, machineKey, ms), w, r, request)
-			case "adminSession", "platformSession":
+			case "adminSession", "platformSession", "accountSession":
 				s, err := h.app.Authenticate(ctx, ri.Cookie)
 				if err != nil {
 					lastErr = err
 					continue
 				}
-				if s.IsPlatform() != (scheme == "platformSession") {
+				// adminSession: a tenant is open (always in single mode);
+				// platformSession: a platform administrator, whichever
+				// tenant is open; accountSession: anyone signed in.
+				if (scheme == "adminSession" && !s.InTenant()) || (scheme == "platformSession" && !s.IsPlatform()) {
 					lastErr = app.Forbidden("this action is not available to your account")
+					if scheme == "adminSession" {
+						lastErr = app.Forbidden("open a tenant first")
+					}
 					continue
 				}
 				// Cookies are sent automatically by browsers, so require a

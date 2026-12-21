@@ -56,6 +56,7 @@ func malformedIDs(t *testing.T, s *testServer) {
 		{owner, "DELETE", "/admins/{adminId}", nil},
 		{platform, "PATCH", "/platform/tenants/{tenantId}", map[string]any{"name": "X"}},
 		{platform, "DELETE", "/platform/tenants/{tenantId}", nil},
+		{platform, "PATCH", "/platform/admins/{adminId}", map[string]any{"name": "X"}},
 		{platform, "DELETE", "/platform/admins/{adminId}", nil},
 	}
 	param := regexp.MustCompile(`\{\w+\}`)

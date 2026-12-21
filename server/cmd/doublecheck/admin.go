@@ -64,12 +64,12 @@ func adminCommand(args []string) error {
 
 func tenantCommand(args []string) error {
 	if len(args) == 0 || args[0] != "create" {
-		return errors.New("usage: doublecheck tenant create --slug acme --name \"Acme Inc\" --owner-email ... --owner-password ...")
+		return errors.New("usage: doublecheck tenant create --name \"Acme Inc\" [--slug acme] [--owner-email ... --owner-password ...]")
 	}
 	fs := flag.NewFlagSet("tenant create", flag.ExitOnError)
-	slug := fs.String("slug", "", "tenant slug (used in the subdomain)")
+	slug := fs.String("slug", "", "short name, also the subdomain if a base domain is set (default: made from the name)")
 	name := fs.String("name", "", "display name")
-	ownerEmail := fs.String("owner-email", "", "email of the first owner")
+	ownerEmail := fs.String("owner-email", "", "email of the first owner (optional; for an existing account give no password)")
 	ownerName := fs.String("owner-name", "Owner", "name of the first owner")
 	ownerPassword := fs.String("owner-password", "", "password of the first owner")
 	_ = fs.Parse(args[1:])

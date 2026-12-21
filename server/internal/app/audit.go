@@ -28,7 +28,8 @@ type Actor struct {
 	Type     string
 	ID       string
 	Name     string
-	Role     string // admin role
+	Role     string // admin role in TenantID
+	Platform bool   // a platform administrator (multi mode)
 	IP       string
 }
 

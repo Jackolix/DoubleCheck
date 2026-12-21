@@ -70,7 +70,7 @@ func (a *App) lastReleaseCheck(ctx context.Context) (c releaseCheck, err error) 
 // GetServerUpdate tells the administrators who can update the server whether
 // there is a newer release. In multi mode these are the platform admins.
 func (a *App) GetServerUpdate(ctx context.Context, actor Actor) (ServerUpdate, error) {
-	if a.Mode() == config.ModeMulti && actor.Role != store.RolePlatformAdmin {
+	if a.Mode() == config.ModeMulti && !actor.Platform {
 		return ServerUpdate{}, Forbidden("only platform administrators can update the server")
 	}
 	s, err := a.serverSettings(ctx)

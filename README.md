@@ -54,7 +54,7 @@ a second factor.
 |---|---|---|---|
 | Install | `doublecheck.exe service install` | `docker compose up -d` | N replicas behind a load balancer |
 | Database | SQLite (built in) or PostgreSQL | SQLite volume or PostgreSQL | PostgreSQL |
-| Tenants | one | one | many, at `<tenant>.your-domain` |
+| Tenants | one | one | many, behind one sign-in |
 
 ## Quick start (Docker)
 

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 
@@ -32,12 +33,39 @@ func toAdmin(a *store.Admin) api.Admin {
 		Disabled: a.Disabled, LastLoginAt: a.LastLoginAt, CreatedAt: a.CreatedAt}
 }
 
-func toAdmins(as []store.Admin) []api.Admin {
-	out := make([]api.Admin, len(as))
-	for i := range as {
-		out[i] = toAdmin(&as[i])
+func toAdminInfo(a *app.AdminInfo) api.Admin {
+	out := toAdmin(&a.Admin)
+	out.Role = api.AdminRole(a.Role)
+	if a.Shared {
+		out.Shared = ptr(true)
+	}
+	if a.Tenants != nil {
+		ts := make([]api.TenantAccess, len(a.Tenants))
+		for i, t := range a.Tenants {
+			ts[i] = api.TenantAccess{TenantId: t.TenantID, Slug: t.Slug, Name: t.Name, Role: api.TenantRole(t.Role), Enabled: t.Enabled}
+		}
+		out.Tenants = &ts
 	}
 	return out
+}
+
+func toAdminInfos(as []app.AdminInfo) []api.Admin {
+	out := make([]api.Admin, len(as))
+	for i := range as {
+		out[i] = toAdminInfo(&as[i])
+	}
+	return out
+}
+
+func toGrants(gs *[]api.TenantGrant) *[]app.TenantGrant {
+	if gs == nil {
+		return nil
+	}
+	out := make([]app.TenantGrant, len(*gs))
+	for i, g := range *gs {
+		out[i] = app.TenantGrant{TenantID: g.TenantId.String(), Role: string(g.Role)}
+	}
+	return &out
 }
 
 func toTenant(t *store.Tenant) api.Tenant {
@@ -49,8 +77,17 @@ func toTenantSummary(t *store.TenantStats) api.TenantSummary {
 		UserCount: t.UserCount, MachineCount: t.MachineCount, CreatedAt: t.CreatedAt}
 }
 
-func (h *Handler) toMe(s *app.AdminSession) api.Me {
-	return api.Me{Admin: toAdmin(s.Admin), Tenant: toTenant(s.Tenant), Mode: api.DeploymentMode(h.app.Mode())}
+func (h *Handler) toMe(ctx context.Context, s *app.AdminSession) (api.Me, error) {
+	choices, err := h.app.TenantChoices(ctx, s)
+	if err != nil {
+		return api.Me{}, err
+	}
+	ts := make([]api.TenantAccess, len(choices))
+	for i, t := range choices {
+		ts[i] = api.TenantAccess{TenantId: t.ID, Slug: t.Slug, Name: t.Name, Role: api.TenantRole(t.Role), Enabled: t.Enabled}
+	}
+	return api.Me{Admin: toAdmin(s.Admin), Tenant: toTenant(s.Tenant), Role: api.AdminRole(s.Role), Tenants: ts,
+		Mode: api.DeploymentMode(h.app.Mode())}, nil
 }
 
 func toUser(u *store.UserWithCounts) api.User {

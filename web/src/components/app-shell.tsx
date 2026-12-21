@@ -2,6 +2,8 @@ import { useMutation } from "@tanstack/react-query"
 import {
   Activity,
   Building2,
+  Check,
+  ChevronsUpDown,
   FolderSync,
   KeyRound,
   LayoutDashboard,
@@ -17,11 +19,12 @@ import {
   UserCog,
   Users,
 } from "lucide-react"
-import { useState, type ComponentType } from "react"
+import { useRef, useState, type ComponentType, type KeyboardEvent } from "react"
 import { NavLink, Outlet, useNavigate } from "react-router"
 
 import { api, call } from "@/api/client"
 import { ClockWarning } from "@/components/clock-warning"
+import { matches } from "@/components/common"
 import { Logo } from "@/components/double-check"
 import { Button } from "@/components/ui/button"
 import {
@@ -34,8 +37,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
-import { useMe, useSignedOut } from "@/lib/session"
+import { useMe, useOpenTenant, useSignedOut } from "@/lib/session"
 import { useTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 
@@ -60,9 +64,13 @@ const tenantNav: NavItem[] = [
 
 const platformNav: NavItem[] = [
   { to: "/platform", label: "Tenants", icon: Building2, end: true },
-  { to: "/platform/admins", label: "Platform admins", icon: ShieldCheck },
+  { to: "/platform/admins", label: "Administrators", icon: ShieldCheck },
   { to: "/platform/settings", label: "Settings", icon: Settings },
 ]
+
+const chooserNav: NavItem[] = [{ to: "/choose", label: "Tenants", icon: Building2, end: true }]
+
+export type ShellKind = "tenant" | "platform" | "chooser"
 
 function Nav({ items, onNavigate }: { items: NavItem[]; onNavigate?: () => void }) {
   return (
@@ -103,7 +111,14 @@ function AccountMenu() {
     },
   })
   if (!me) return null
-  const account = me.admin.role === "platform_admin" ? "/platform/account" : "/account"
+  const account =
+    me.tenant.kind !== "platform" ? "/account" : me.admin.role === "platform_admin" ? "/platform/account" : "/choose/account"
+  const roleLabel =
+    me.mode === "multi" && me.tenant.kind !== "platform"
+      ? `${me.role} of ${me.tenant.name}`
+      : me.admin.role === "member"
+        ? "administrator"
+        : me.role.replace("_", " ")
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -119,7 +134,7 @@ function AccountMenu() {
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className="w-60">
         <DropdownMenuLabel className="font-normal text-muted-foreground">
-          Signed in as {me.admin.role.replace("_", " ")}
+          Signed in as {roleLabel}
         </DropdownMenuLabel>
         <DropdownMenuItem onSelect={() => navigate(account)}>
           <UserCog className="size-4" /> Account and sign-in
@@ -146,22 +161,130 @@ function AccountMenu() {
   )
 }
 
-function SidebarBody({ items, onNavigate }: { items: NavItem[]; onNavigate?: () => void }) {
+/** The name under the logo; in multi mode it opens another tenant, with a
+ * search for services with many tenants. */
+function TenantSwitcher() {
   const { data: me } = useMe()
+  const open = useOpenTenant()
+  const [show, setShow] = useState(false)
+  const [q, setQ] = useState("")
+  const search = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  if (!me) return null
+  const isPlatform = me.admin.role === "platform_admin"
+  const current = me.tenant.kind === "platform" ? (isPlatform ? "Platform" : "No tenant open") : me.tenant.name
+  const header = (
+    <>
+      <Logo />
+      <div className="min-w-0 flex-1 text-left">
+        <div className="text-base leading-tight font-semibold">DoubleCheck</div>
+        {(me.mode === "multi" || me.tenant.name !== "DoubleCheck") && (
+          <div className="truncate text-xs text-sidebar-muted">{current}</div>
+        )}
+      </div>
+    </>
+  )
+  if (me.mode !== "multi" || (!isPlatform && me.tenants.length <= 1 && me.tenant.kind !== "platform")) {
+    return <div className="flex items-center gap-2.5 px-6 pt-6 pb-5 text-white">{header}</div>
+  }
+  const choices = me.tenants.filter((t) => matches(q, t.name, t.slug))
+  const choose = (id: string | null) => {
+    setShow(false)
+    open.mutate(id)
+  }
+  // Up and down move between the search and the entries, as in a menu.
+  const move = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
+    e.preventDefault()
+    const items = [search.current, ...(list.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])].filter(
+      (x): x is HTMLElement => !!x,
+    )
+    const i = items.indexOf(document.activeElement as HTMLElement)
+    items[Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]?.focus()
+  }
+  const item = "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50"
+  return (
+    <div className="px-3 pt-4 pb-3">
+      <Popover
+        open={show}
+        onOpenChange={(o) => {
+          setShow(o)
+          setQ("")
+        }}
+      >
+        <PopoverTrigger asChild>
+          <button
+            className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-white hover:bg-sidebar-accent focus-visible:outline-brass"
+            aria-label={`Open another tenant (now: ${current})`}
+          >
+            {header}
+            <ChevronsUpDown className="size-4 shrink-0 text-sidebar-muted" />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          className="w-64 p-1"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault()
+            search.current?.focus()
+          }}
+          onKeyDown={move}
+        >
+          {me.tenants.length > 1 && (
+            <input
+              ref={search}
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && q.trim() && choices.length > 0) {
+                  e.preventDefault()
+                  choose(choices[0].tenant_id)
+                }
+              }}
+              placeholder="Search tenants"
+              aria-label="Search tenants"
+              className="mb-1 h-8 w-full rounded-sm border bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          )}
+          <ul ref={list} className="max-h-[60svh] overflow-y-auto" aria-label="Tenants">
+            {isPlatform && (
+              <li className="mb-1 border-b pb-1">
+                <button className={item} onClick={() => choose(null)}>
+                  <ShieldCheck className="size-4" /> Platform
+                  {me.tenant.kind === "platform" && <Check className="ml-auto size-4" />}
+                </button>
+              </li>
+            )}
+            {choices.length === 0 && (
+              <li className="px-2 py-1.5 text-sm text-muted-foreground">{q ? "No tenant matches" : "No tenants yet"}</li>
+            )}
+            {choices.map((t) => (
+              <li key={t.tenant_id}>
+                <button
+                  className={item}
+                  disabled={!t.enabled && !isPlatform}
+                  aria-current={me.tenant.id === t.tenant_id ? "true" : undefined}
+                  onClick={() => choose(t.tenant_id)}
+                >
+                  <Building2 className="size-4 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{t.name}</span>
+                  {!t.enabled && <span className="text-xs text-muted-foreground">suspended</span>}
+                  {me.tenant.id === t.tenant_id && <Check className="size-4" />}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </PopoverContent>
+      </Popover>
+    </div>
+  )
+}
+
+function SidebarBody({ items, onNavigate }: { items: NavItem[]; onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col bg-sidebar">
-      <div className="flex items-center gap-2.5 px-6 pt-6 pb-5 text-white">
-        <Logo />
-        <div className="min-w-0">
-          <div className="text-base leading-tight font-semibold">DoubleCheck</div>
-          {me && me.mode === "multi" && (
-            <div className="truncate text-xs text-sidebar-muted">{me.tenant.kind === "platform" ? "Platform" : me.tenant.name}</div>
-          )}
-          {me && me.mode === "single" && me.tenant.name !== "DoubleCheck" && (
-            <div className="truncate text-xs text-sidebar-muted">{me.tenant.name}</div>
-          )}
-        </div>
-      </div>
+      <TenantSwitcher />
       <Nav items={items} onNavigate={onNavigate} />
       <div className="mt-auto border-t border-sidebar-border p-3">
         <AccountMenu />
@@ -170,8 +293,8 @@ function SidebarBody({ items, onNavigate }: { items: NavItem[]; onNavigate?: () 
   )
 }
 
-export function AppShell({ platform }: { platform?: boolean }) {
-  const items = platform ? platformNav : tenantNav
+export function AppShell({ kind = "tenant" }: { kind?: ShellKind }) {
+  const items = kind === "platform" ? platformNav : kind === "chooser" ? chooserNav : tenantNav
   const [open, setOpen] = useState(false)
   return (
     <div className="min-h-svh lg:grid lg:grid-cols-[15.5rem_1fr]">

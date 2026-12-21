@@ -59,7 +59,13 @@ copy a known TOTP seed onto another user's row.
 - Content Security Policy without inline scripts, `frame-ancestors 'none'`.
 - Every request is validated against the OpenAPI schema before it reaches a handler.
 - Failed sign-ins take the same time whether the account exists or not.
-- Roles: owner, administrator, viewer (read-only); platform admins cannot read tenant data.
+- Roles: owner, administrator, viewer (read-only), per tenant. In multi mode
+  platform administrators may open every tenant as its owner; other accounts
+  only the tenants they were given. A tenant owner can only reset the password
+  of, or disable, accounts that manage no other tenant, and can only add new
+  accounts: emails are not verified, so only a platform administrator can give
+  an existing account access to another tenant. Platform administrators see
+  every tenant's data.
 
 ## Outgoing connections
 

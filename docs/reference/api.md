@@ -10,8 +10,11 @@ Base URL: `https://<server>/api/v1`
 
 | Scheme | Used by | How |
 |---|---|---|
-| `adminSession` | Tenant administrators (console) | Cookie `dc_session`; write requests also send `X-Requested-With: doublecheck` |
-| `platformSession` | Platform administrators (multi mode) | Same cookie |
+| `adminSession` | Administrators with a tenant open (console) | Cookie `dc_session`; write requests also send `X-Requested-With: doublecheck` |
+| `platformSession` | Platform administrators (multi mode), whichever tenant is open | Same cookie |
+| `accountSession` | Any signed-in administrator, also with no tenant open | Same cookie |
+
+In multi mode `PUT /auth/tenant` opens another tenant for the session.
 | `machineToken` | Windows client | `Authorization: Bearer dcm_<machine id>_<secret>` |
 
 ## Errors

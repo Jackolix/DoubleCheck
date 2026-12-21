@@ -35,7 +35,8 @@ func (a *App) ResolveTenant(ctx context.Context, slug string, platform bool) (*s
 }
 
 func cliActor(t *store.Tenant) Actor {
-	return Actor{TenantID: t.ID, Type: ActorSystem, Name: "command line"}
+	// Whoever runs it has the server itself, so it acts as a platform administrator.
+	return Actor{TenantID: t.ID, Type: ActorSystem, Name: "command line", Platform: true}
 }
 
 // CLICreateAdmin creates an administrator.
@@ -44,6 +45,17 @@ func (a *App) CLICreateAdmin(ctx context.Context, t *store.Tenant, email, name, 
 		role = store.RolePlatformAdmin
 	} else if !validTenantRole(role) {
 		return nil, Invalid("role must be owner, admin or viewer")
+	}
+	if t.Kind == store.TenantCustomer {
+		// Multi mode: an account on the platform with access to the tenant.
+		info, err := a.CreateAdmin(ctx, cliActor(t), email, name, role, password)
+		if err != nil {
+			return nil, err
+		}
+		_ = a.Store.DeleteState(ctx, setupTokenKey)
+		admin := info.Admin
+		admin.Role = info.Role
+		return &admin, nil
 	}
 	admin, err := a.insertAdmin(ctx, a.Store.Q, t.ID, email, name, role, password)
 	if err != nil {
@@ -57,7 +69,14 @@ func (a *App) CLICreateAdmin(ctx context.Context, t *store.Tenant, email, name, 
 // CLIResetAdmin sets a new password, optionally turns off the admin's
 // two-factor sign-in and re-enables the account.
 func (a *App) CLIResetAdmin(ctx context.Context, t *store.Tenant, email, password string, disableMFA bool) error {
-	admin, err := a.Store.GetAdminByEmail(ctx, t.ID, store.NormalizeName(email))
+	home := t
+	if t.Kind == store.TenantCustomer { // multi mode: accounts are on the platform
+		var err error
+		if home, err = a.PlatformTenant(ctx); err != nil {
+			return err
+		}
+	}
+	admin, err := a.Store.GetAdminByEmail(ctx, home.ID, store.NormalizeName(email))
 	if err != nil {
 		return errors.New("no administrator " + email + " in tenant " + t.Slug)
 	}

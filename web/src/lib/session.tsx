@@ -1,9 +1,10 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2 } from "lucide-react"
 import type { ReactNode } from "react"
-import { Navigate, useLocation } from "react-router"
+import { Navigate, useLocation, useNavigate } from "react-router"
+import { toast } from "sonner"
 
-import { ApiError, api, call, type Me, type Meta } from "@/api/client"
+import { ApiError, api, call, errorMessage, type Me, type Meta } from "@/api/client"
 
 export function useMeta() {
   return useQuery({
@@ -29,17 +30,41 @@ export function useMe() {
   })
 }
 
-/** Role helpers for the signed-in admin. */
+/** Role helpers for the signed-in admin, in the tenant the console shows. */
 export function useRole() {
   const { data: me } = useMe()
-  const role = me?.admin.role
+  const role = me?.role
   return {
     role,
     canWrite: role === "owner" || role === "admin" || role === "platform_admin",
     isOwner: role === "owner",
-    isPlatform: role === "platform_admin",
+    /** A platform administrator (multi mode), whichever tenant is open. */
+    isPlatform: me?.admin.role === "platform_admin",
     mode: me?.mode,
   }
+}
+
+/** Where a signed-in admin starts: the open tenant, the platform pages, or
+ * the choice of a tenant. */
+export function homeFor(me: Me) {
+  if (me.tenant.kind !== "platform") return "/"
+  return me.admin.role === "platform_admin" ? "/platform" : "/choose"
+}
+
+/** Opens a tenant (or none) and starts over there, with no data of the
+ * tenant shown before left in the cache. */
+export function useOpenTenant() {
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  return useMutation({
+    mutationFn: (tenantId: string | null) => call<Me>(api.PUT("/auth/tenant", { body: { tenant_id: tenantId } })),
+    onSuccess: (me) => {
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" && q.queryKey[0] !== "meta" })
+      qc.setQueryData(["me"], me)
+      navigate(homeFor(me))
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
 }
 
 export function useSignedOut() {
@@ -58,8 +83,10 @@ export function FullPageSpinner() {
   )
 }
 
-/** Renders children only for a signed-in admin of the right kind. */
-export function RequireAuth({ platform, children }: { platform?: boolean; children: ReactNode }) {
+/** Renders children only for a signed-in admin who may see them: the
+ * platform pages for platform administrators, tenant pages while a tenant is
+ * open, and the choice of a tenant for anyone ("account"). */
+export function RequireAuth({ platform, account, children }: { platform?: boolean; account?: boolean; children: ReactNode }) {
   const meta = useMeta()
   const me = useMe()
   const location = useLocation()
@@ -70,7 +97,8 @@ export function RequireAuth({ platform, children }: { platform?: boolean; childr
     return <Navigate to={`/login${next !== "/" ? `?next=${encodeURIComponent(next)}` : ""}`} replace />
   }
   const isPlatform = me.data.admin.role === "platform_admin"
-  if (platform && !isPlatform) return <Navigate to="/" replace />
-  if (!platform && isPlatform) return <Navigate to="/platform" replace />
+  const inTenant = me.data.tenant.kind !== "platform"
+  if (platform && !isPlatform) return <Navigate to={homeFor(me.data)} replace />
+  if (!platform && !account && !inTenant) return <Navigate to={homeFor(me.data)} replace />
   return <>{children}</>
 }

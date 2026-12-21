@@ -51,12 +51,31 @@ func validEmail(email string) bool {
 type AdminSession struct {
 	Session *store.Session
 	Admin   *store.Admin
-	Tenant  *store.Tenant
+	// Tenant is the tenant the console shows: the default tenant in single
+	// mode; in multi mode the active customer tenant, or the platform tenant
+	// while none is open.
+	Tenant *store.Tenant
+	// Role is the administrator's role in Tenant: their tenant role, owner
+	// for a platform administrator in a customer tenant, else Admin.Role.
+	Role string
 }
+
+// InTenant reports whether the session shows a tenant's users and machines
+// (always in single mode), rather than the platform pages or none.
+func (s *AdminSession) InTenant() bool { return s.Tenant.Kind != store.TenantPlatform }
 
 // Actor returns the audit actor of the session.
 func (s *AdminSession) Actor(ip string) Actor {
-	return Actor{TenantID: s.Tenant.ID, Type: ActorAdmin, ID: s.Admin.ID, Name: s.Admin.Email, Role: s.Admin.Role, IP: ip}
+	return Actor{TenantID: s.Tenant.ID, Type: ActorAdmin, ID: s.Admin.ID, Name: s.Admin.Email, Role: s.Role,
+		Platform: s.IsPlatform(), IP: ip}
+}
+
+// PlatformActor is the session's actor for platform operations, which are
+// recorded in the platform tenant's log whichever tenant is open.
+func (s *AdminSession) PlatformActor(ip string) Actor {
+	a := s.Actor(ip)
+	a.TenantID, a.Role = s.Admin.TenantID, s.Admin.Role
+	return a
 }
 
 // IsPlatform reports whether this is a platform admin session.
@@ -92,11 +111,11 @@ func (a *App) RunSetup(ctx context.Context, in SetupInput, ip, userAgent string)
 	if err != nil {
 		return "", nil, err
 	}
-	token, sess, err := a.newSession(ctx, admin, false, ip, userAgent)
+	token, sess, err := a.newSession(ctx, admin, nil, false, ip, userAgent)
 	if err != nil {
 		return "", nil, err
 	}
-	s = &AdminSession{Session: sess, Admin: admin, Tenant: tenant}
+	s = &AdminSession{Session: sess, Admin: admin, Tenant: tenant, Role: admin.Role}
 	a.audit(ctx, s.Actor(ip), Event{Type: "setup.completed", Outcome: OutcomeInfo, Message: "Initial setup completed"})
 	return token, s, nil
 }
@@ -154,10 +173,12 @@ func (a *App) insertAdmin(ctx context.Context, q *store.Q, tenantID, email, name
 
 // ----------------------------------------------------------------- login
 
-// LoginInput is a console sign-in.
+// LoginInput is a console sign-in. In multi mode every administrator signs in
+// with the same form; TenantSlug or HostTenant (the tenant's own subdomain, if
+// the deployment has a base domain) only choose the tenant to open first.
 type LoginInput struct {
 	Email, Password string
-	TenantSlug      string        // multi mode: explicit tenant
+	TenantSlug      string        // multi mode: tenant to open first
 	HostTenant      *store.Tenant // multi mode: tenant resolved from the host name
 	IP, UserAgent   string
 }
@@ -165,7 +186,7 @@ type LoginInput struct {
 // Login checks credentials and creates a session. mfaRequired means the
 // session must be completed with LoginMFA before it can be used.
 func (a *App) Login(ctx context.Context, in LoginInput) (token string, s *AdminSession, mfaRequired bool, err error) {
-	tenant, err := a.loginTenant(ctx, in)
+	tenant, err := a.homeTenant(ctx)
 	fail := Unauthorized("wrong email or password")
 	if err != nil {
 		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(in.Password))
@@ -185,11 +206,17 @@ func (a *App) Login(ctx context.Context, in LoginInput) (token string, s *AdminS
 		a.audit(ctx, actor, Event{Type: "admin.login", Outcome: OutcomeFailure, Message: "Account or tenant disabled"})
 		return "", nil, false, Unauthorized("this account is disabled")
 	}
-	token, sess, err := a.newSession(ctx, admin, admin.MFAEnabled, in.IP, in.UserAgent)
+	active, err := a.firstTenant(ctx, admin, in)
 	if err != nil {
 		return "", nil, false, err
 	}
-	s = &AdminSession{Session: sess, Admin: admin, Tenant: tenant}
+	token, sess, err := a.newSession(ctx, admin, active, admin.MFAEnabled, in.IP, in.UserAgent)
+	if err != nil {
+		return "", nil, false, err
+	}
+	if s, err = a.resolveSession(ctx, sess, admin); err != nil {
+		return "", nil, false, err
+	}
 	if admin.MFAEnabled {
 		return token, s, true, nil
 	}
@@ -197,21 +224,44 @@ func (a *App) Login(ctx context.Context, in LoginInput) (token string, s *AdminS
 	return token, s, false, nil
 }
 
-func (a *App) loginTenant(ctx context.Context, in LoginInput) (*store.Tenant, error) {
+// homeTenant is the tenant that holds the administrator accounts: the default
+// tenant in single mode, the platform tenant in multi mode.
+func (a *App) homeTenant(ctx context.Context) (*store.Tenant, error) {
 	if a.Mode() == config.ModeSingle {
 		return a.DefaultTenant(ctx)
 	}
-	if slug := strings.ToLower(strings.TrimSpace(in.TenantSlug)); slug != "" {
-		t, err := a.Store.GetTenantBySlug(ctx, slug)
-		if err != nil || t.Kind == store.TenantPlatform {
-			return nil, store.ErrNotFound
-		}
-		return t, nil
-	}
-	if in.HostTenant != nil {
-		return in.HostTenant, nil
-	}
 	return a.PlatformTenant(ctx)
+}
+
+// firstTenant chooses the tenant a new session opens in multi mode: the one
+// the sign-in named, if the administrator may open it, else their only
+// tenant. Platform administrators and those with several tenants choose.
+func (a *App) firstTenant(ctx context.Context, admin *store.Admin, in LoginInput) (*string, error) {
+	if a.Mode() != config.ModeMulti {
+		return nil, nil
+	}
+	want := in.HostTenant
+	if slug := strings.ToLower(strings.TrimSpace(in.TenantSlug)); slug != "" {
+		if t, err := a.Store.GetTenantBySlug(ctx, slug); err == nil {
+			want = t
+		}
+	}
+	if want != nil && want.Kind == store.TenantCustomer {
+		if _, err := a.tenantRole(ctx, admin, want); err == nil {
+			return &want.ID, nil
+		}
+	}
+	if admin.Role == store.RolePlatformAdmin {
+		return nil, nil
+	}
+	ts, err := a.Store.ListAdminTenants(ctx, admin.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(ts) == 1 && ts[0].Enabled {
+		return &ts[0].TenantID, nil
+	}
+	return nil, nil
 }
 
 func (a *App) finishLogin(ctx context.Context, s *AdminSession, ip string) {
@@ -306,11 +356,11 @@ const (
 
 var errAdminMFALocked = Unauthorized("too many wrong codes; try again in 15 minutes")
 
-func (a *App) newSession(ctx context.Context, admin *store.Admin, mfaPending bool, ip, ua string) (string, *store.Session, error) {
+func (a *App) newSession(ctx context.Context, admin *store.Admin, activeTenantID *string, mfaPending bool, ip, ua string) (string, *store.Session, error) {
 	token := randomToken(32)
 	now := a.now()
 	s := &store.Session{ID: newID(), TokenHash: hashToken(token), AdminID: admin.ID, TenantID: admin.TenantID,
-		MFAPending: mfaPending, IP: ip, UserAgent: truncate(ua, 512), CreatedAt: now, LastSeenAt: now,
+		ActiveTenantID: activeTenantID, MFAPending: mfaPending, IP: ip, UserAgent: truncate(ua, 512), CreatedAt: now, LastSeenAt: now,
 		ExpiresAt: now.Add(sessionIdle)}
 	if mfaPending {
 		s.ExpiresAt = now.Add(sessionMFA)
@@ -352,11 +402,11 @@ func (a *App) sessionFromToken(ctx context.Context, token string, allowPending b
 	if err != nil || admin.Disabled {
 		return nil, unauth
 	}
-	tenant, err := a.Store.GetTenant(ctx, sess.TenantID)
-	if err != nil || !tenant.Enabled {
+	s, err := a.resolveSession(ctx, sess, admin)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, unauth
 	}
-	return &AdminSession{Session: sess, Admin: admin, Tenant: tenant}, nil
+	return s, err
 }
 
 // Logout ends a session.
@@ -397,7 +447,9 @@ func (a *App) BeginAdminMFA(ctx context.Context, s *AdminSession) (*TOTPSetup, e
 		return nil, Conflict("two-factor sign-in is already enabled")
 	}
 	secret := otp.GenerateSecret(20)
-	c, err := a.tenantCipher(s.Tenant)
+	// Encrypted with the key of the tenant that holds the account, whichever
+	// tenant the console shows.
+	c, err := a.tenantCipherByID(ctx, s.Admin.TenantID)
 	if err != nil {
 		return nil, err
 	}

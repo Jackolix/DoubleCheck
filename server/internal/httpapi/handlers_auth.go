@@ -52,6 +52,9 @@ func (h *Handler) GetMeta(ctx context.Context, _ api.GetMetaRequestObject) (api.
 	}
 	m := api.Meta{Mode: api.DeploymentMode(h.app.Mode()), Version: app.Version, SetupRequired: required}
 	m.Features.DirectorySyncLdap = h.app.Mode() == config.ModeSingle
+	if h.app.Mode() == config.ModeMulti && h.app.Cfg.BaseDomain != "" {
+		m.BaseDomain = ptr(h.app.Cfg.BaseDomain)
+	}
 	if t := h.app.TenantFromHost(ctx, info(ctx).Host); t != nil {
 		m.Tenant = &api.TenantRef{Id: t.ID, Slug: t.Slug, Name: t.Name}
 	}
@@ -66,7 +69,11 @@ func (h *Handler) RunSetup(ctx context.Context, req api.RunSetupRequestObject) (
 	if err != nil {
 		return nil, err
 	}
-	return withCookie{status: http.StatusCreated, body: h.toMe(s), cookie: h.sessionCookie(token)}, nil
+	me, err := h.toMe(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	return withCookie{status: http.StatusCreated, body: me, cookie: h.sessionCookie(token)}, nil
 }
 
 func (h *Handler) Login(ctx context.Context, req api.LoginRequestObject) (api.LoginResponseObject, error) {
@@ -80,7 +87,11 @@ func (h *Handler) Login(ctx context.Context, req api.LoginRequestObject) (api.Lo
 	if mfa {
 		resp.Status = api.MfaRequired
 	} else {
-		resp.Me = ptr(h.toMe(s))
+		me, err := h.toMe(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		resp.Me = &me
 	}
 	return withCookie{status: http.StatusOK, body: resp, cookie: h.sessionCookie(token)}, nil
 }
@@ -91,7 +102,11 @@ func (h *Handler) LoginMfa(ctx context.Context, req api.LoginMfaRequestObject) (
 	if err != nil {
 		return nil, err
 	}
-	return withCookie{status: http.StatusOK, body: h.toMe(s)}, nil
+	me, err := h.toMe(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	return withCookie{status: http.StatusOK, body: me}, nil
 }
 
 func (h *Handler) Logout(ctx context.Context, _ api.LogoutRequestObject) (api.LogoutResponseObject, error) {
@@ -102,7 +117,27 @@ func (h *Handler) Logout(ctx context.Context, _ api.LogoutRequestObject) (api.Lo
 }
 
 func (h *Handler) GetMe(ctx context.Context, _ api.GetMeRequestObject) (api.GetMeResponseObject, error) {
-	return api.GetMe200JSONResponse(h.toMe(adminFrom(ctx))), nil
+	me, err := h.toMe(ctx, adminFrom(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return api.GetMe200JSONResponse(me), nil
+}
+
+func (h *Handler) OpenTenant(ctx context.Context, req api.OpenTenantRequestObject) (api.OpenTenantResponseObject, error) {
+	id := ""
+	if req.Body.TenantId != nil {
+		id = req.Body.TenantId.String()
+	}
+	s, err := h.app.OpenTenant(ctx, adminFrom(ctx), id, info(ctx).IP)
+	if err != nil {
+		return nil, err
+	}
+	me, err := h.toMe(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	return api.OpenTenant200JSONResponse(me), nil
 }
 
 func (h *Handler) ChangePassword(ctx context.Context, req api.ChangePasswordRequestObject) (api.ChangePasswordResponseObject, error) {

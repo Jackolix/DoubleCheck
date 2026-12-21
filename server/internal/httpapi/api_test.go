@@ -281,17 +281,26 @@ func multiTenantIsolation(t *testing.T, s *testServer) {
 	platform.must(400, "POST", "/api/v1/platform/tenants", map[string]any{"slug": "platform", "name": "reserved",
 		"owner_email": "x@x.com", "owner_name": "X", "owner_password": testPassword})
 
-	// Owners sign in by tenant slug or by subdomain.
+	// Everyone signs in at the same place; their only tenant opens. The
+	// tenant's own subdomain works too.
 	acme := s.browser()
-	acme.must(200, "POST", "/api/v1/auth/login", map[string]any{"email": "owner@acme.com", "password": testPassword, "tenant": "acme"})
+	if m := acme.must(200, "POST", "/api/v1/auth/login", map[string]any{"email": "owner@acme.com", "password": testPassword}).m(t); m["me"].(map[string]any)["tenant"].(map[string]any)["slug"] != "acme" {
+		t.Fatalf("only tenant not opened: %v", m)
+	}
 	globex := s.browser()
 	globex.host = "globex.dc.test"
 	if m := globex.must(200, "GET", "/api/v1/meta", nil).m(t); m["tenant"].(map[string]any)["slug"] != "globex" {
 		t.Fatalf("tenant from host: %v", m)
 	}
 	globex.must(200, "POST", "/api/v1/auth/login", map[string]any{"email": "owner@globex.com", "password": testPassword})
-	// An owner of one tenant cannot sign in to another.
-	s.browser().must(401, "POST", "/api/v1/auth/login", map[string]any{"email": "owner@acme.com", "password": testPassword, "tenant": "globex"})
+	// An owner of one tenant cannot open another, by name or by its ID.
+	other := s.browser()
+	m := other.must(200, "POST", "/api/v1/auth/login", map[string]any{"email": "owner@acme.com", "password": testPassword, "tenant": "globex"}).m(t)
+	if m["me"].(map[string]any)["tenant"].(map[string]any)["slug"] != "acme" {
+		t.Fatalf("opened a tenant without access: %v", m)
+	}
+	globexID := globex.must(200, "GET", "/api/v1/auth/me", nil).m(t)["tenant"].(map[string]any)["id"].(string)
+	other.must(404, "PUT", "/api/v1/auth/tenant", map[string]any{"tenant_id": globexID})
 
 	acmePC := registerMachine(t, s, acme, "ACME-PC")
 	globexPC := registerMachine(t, s, globex, "GLOBEX-PC")
@@ -336,7 +345,10 @@ func multiTenantIsolation(t *testing.T, s *testServer) {
 			platform.must(200, "PATCH", "/api/v1/platform/tenants/"+tn["id"].(string), map[string]any{"enabled": false})
 		}
 	}
-	acme.must(401, "GET", "/api/v1/users", nil)
+	acme.must(403, "GET", "/api/v1/users", nil) // the suspended tenant was closed
+	if m := acme.must(200, "GET", "/api/v1/auth/me", nil).m(t); m["tenant"].(map[string]any)["kind"] != "platform" {
+		t.Fatalf("suspended tenant still open: %v", m)
+	}
 	acmePC.must(401, "POST", "/api/v1/client/config", nil)
 	globex.must(200, "GET", "/api/v1/users", nil)
 }
