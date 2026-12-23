@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +155,31 @@ func singleTenantFlow(t *testing.T, s *testServer) {
 	audit := owner.must(200, "GET", "/api/v1/audit-events?type=auth.&outcome=failure", nil).m(t)
 	if audit["total"].(float64) < 4 {
 		t.Fatalf("expected failed logins in the audit log: %v", audit["total"])
+	}
+	// Searching the log finds names of users, machines and administrators, in
+	// any case and combined with the other filters; wildcards are literal.
+	search := func(q, more string) []any {
+		return owner.must(200, "GET", "/api/v1/audit-events?page_size=200&q="+url.QueryEscape(q)+more, nil).m(t)["items"].([]any)
+	}
+	for q, field := range map[string]string{`corp\ALICE`: "user_name", "pc-1": "machine_name"} {
+		found := search(q, "&type=auth.&outcome=failure")
+		if len(found) != int(audit["total"].(float64)) {
+			t.Fatalf("search for %q: %d events, want %v", q, len(found), audit["total"])
+		}
+		for _, e := range found {
+			if name, _ := e.(map[string]any)[field].(string); !strings.EqualFold(name, q) {
+				t.Fatalf("search for %q found %v", q, e)
+			}
+		}
+	}
+	byAdmin := owner.must(200, "GET", "/api/v1/audit-events?type=user.unlocked", nil).m(t)["items"].([]any)
+	if len(byAdmin) != 1 || len(search(byAdmin[0].(map[string]any)["actor_name"].(string), "&type=user.unlocked")) != 1 {
+		t.Fatalf("search by administrator: %v", byAdmin)
+	}
+	for _, q := range []string{"nobody", "%", "pc_1"} {
+		if found := search(q, ""); len(found) != 0 {
+			t.Fatalf("search for %q found %v", q, found)
+		}
 	}
 	stats := owner.must(200, "GET", "/api/v1/stats", nil).m(t)
 	if stats["users_total"] != float64(1) || stats["users_enrolled"] != float64(1) || len(stats["auth_daily"].([]any)) != 14 {

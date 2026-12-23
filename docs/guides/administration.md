@@ -64,4 +64,8 @@ PC and IP address), enrollments, offline grants, directory syncs, and
 every change made in the console. Sign-ins show as two checks: the first stands
 for the Windows password, the second for the DoubleCheck code.
 
+Search for a user, a machine or an administrator by name, or part of it, and
+narrow the list by kind of activity and result. The search looks at the names
+as the entries show them (`CORP\jdoe`), not at display names.
+
 Entries are kept for 365 days by default (`DOUBLECHECK_AUDIT_RETENTION_DAYS`).

@@ -1,9 +1,12 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import { Search } from "lucide-react"
+import { useEffect, useState } from "react"
 import { useSearchParams } from "react-router"
 
 import { api, call } from "@/api/client"
 import { ActivityList } from "@/components/activity"
 import { Empty, ErrorNote, LoadingRows, Page, Pager } from "@/components/common"
+import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 const kinds = [
@@ -40,13 +43,29 @@ export function ActivityPage() {
     setParams(p)
   }
 
+  const [text, setText] = useState(params.get("q") || "")
+  const [q, setQ] = useState(text.trim())
+  useEffect(() => {
+    const t = setTimeout(() => setQ(text.trim()), 250)
+    return () => clearTimeout(t)
+  }, [text])
+  useEffect(() => {
+    if (q === (params.get("q") || "")) return
+    const p = new URLSearchParams(params)
+    if (q) p.set("q", q)
+    else p.delete("q")
+    p.delete("page")
+    setParams(p, { replace: true })
+  }, [q]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const events = useQuery({
-    queryKey: ["audit", { type, outcome, page }],
+    queryKey: ["audit", { q, type, outcome, page }],
     queryFn: () =>
       call(
         api.GET("/audit-events", {
           params: {
             query: {
+              q: q || undefined,
               type: type === "all" ? undefined : type,
               outcome: outcome === "all" ? undefined : outcome,
               page,
@@ -64,7 +83,11 @@ export function ActivityPage() {
       title="Activity"
       description="Every second-factor check at a Windows sign-in, every enrollment and every change made in this console."
     >
-      <div className="mb-4 flex flex-wrap gap-3">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div className="relative w-full max-w-xs">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input className="pl-8" placeholder="Search user, machine or administrator" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search activity" />
+        </div>
         <Select value={type} onValueChange={(v) => set("type", v)}>
           <SelectTrigger className="w-52 bg-card" aria-label="Kind of activity">
             <SelectValue />
@@ -95,7 +118,7 @@ export function ActivityPage() {
       ) : events.error ? (
         <ErrorNote error={events.error} />
       ) : events.data.items.length === 0 ? (
-        <Empty title="No activity matches">Try another filter.</Empty>
+        <Empty title="No activity matches">{q ? "Try another name or filter." : "Try another filter."}</Empty>
       ) : (
         <>
           <ActivityList events={events.data.items} />

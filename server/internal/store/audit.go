@@ -17,6 +17,7 @@ func (q *Q) InsertAuditEvent(ctx context.Context, e *AuditEvent) error {
 
 // AuditFilter selects audit events.
 type AuditFilter struct {
+	Query      string // part of the user, machine or actor name
 	TypePrefix string
 	Outcome    string
 	UserID     string
@@ -30,6 +31,11 @@ type AuditFilter struct {
 func (q *Q) ListAuditEvents(ctx context.Context, tenantID string, f AuditFilter) ([]AuditEvent, int, error) {
 	where := []string{"tenant_id = ?"}
 	args := []any{tenantID}
+	if strings.TrimSpace(f.Query) != "" {
+		where = append(where, `(lower(user_name) LIKE ? ESCAPE '\' OR lower(machine_name) LIKE ? ESCAPE '\' OR lower(actor_name) LIKE ? ESCAPE '\')`)
+		p := likePattern(f.Query)
+		args = append(args, p, p, p)
+	}
 	if f.TypePrefix != "" {
 		where = append(where, `type LIKE ? ESCAPE '\'`)
 		r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)

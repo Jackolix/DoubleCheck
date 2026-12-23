@@ -689,6 +689,7 @@ paths:
         - adminSession: []
       parameters:
         - { name: type, in: query, schema: { type: string }, description: "Event type prefix, e.g. `auth.` or `user.created`" }
+        - { name: q, in: query, schema: { type: string }, description: "Part of the name of the user, the machine or the administrator" }
         - { name: outcome, in: query, schema: { $ref: "#/components/schemas/AuditOutcome" } }
         - { name: user_id, in: query, schema: { type: string } }
         - { name: machine_id, in: query, schema: { type: string } }

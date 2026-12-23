@@ -297,7 +297,7 @@ func (h *Handler) DeleteEnrollmentToken(ctx context.Context, req api.DeleteEnrol
 func (h *Handler) ListAuditEvents(ctx context.Context, req api.ListAuditEventsRequestObject) (api.ListAuditEventsResponseObject, error) {
 	p := req.Params
 	offset, limit, page, size := pageArgs(p.Page, p.PageSize)
-	f := store.AuditFilter{TypePrefix: deref(p.Type), UserID: deref(p.UserId), MachineID: deref(p.MachineId),
+	f := store.AuditFilter{Query: deref(p.Q), TypePrefix: deref(p.Type), UserID: deref(p.UserId), MachineID: deref(p.MachineId),
 		Since: p.Since, Until: p.Until, Offset: offset, Limit: limit}
 	if p.Outcome != nil {
 		f.Outcome = string(*p.Outcome)
