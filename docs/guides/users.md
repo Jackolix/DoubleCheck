@@ -7,7 +7,8 @@ A user is a Windows account. Users appear in three ways:
   accounts DoubleCheck does not know yet* must be on (the default). Local
   accounts do not depend on it.
 - **Directory sync** from Active Directory or Entra ID.
-- **By hand** under **Users → Add user** (domain and Entra ID accounts).
+- **By hand** under **Users → Add user** (domain and Entra ID accounts). The
+  domain is required: `CORP`, or for Entra ID the part after the `@`.
 
 ![List of users in the console with their status: enrolled, locked or not enrolled](../images/console-users-light.png)
 

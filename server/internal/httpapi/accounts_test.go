@@ -24,6 +24,18 @@ func localAccounts(t *testing.T, s *testServer) {
 	// A break-glass domain account, exempt from the second factor.
 	owner.must(201, "POST", "/api/v1/users", map[string]any{"username": "admin", "domain": "CORP", "mfa_exempt": true})
 
+	// Local accounts cannot be added by hand: neither without a domain nor with
+	// the name of a machine as the domain.
+	for _, body := range []map[string]any{
+		{"username": "kiosk"},
+		{"username": "kiosk", "domain": ""},
+		{"username": "kiosk", "domain": "  "},
+		{"username": "kiosk", "domain": "."},
+		{"username": "kiosk", "domain": "pc01"},
+	} {
+		owner.must(400, "POST", "/api/v1/users", body)
+	}
+
 	const sid1, sid2 = "S-1-5-21-1111-2222-3333-500", "S-1-5-21-4444-5555-6666-500"
 	// The client claims the domain's name for a local account on purpose: the
 	// server names local accounts after the machine and ignores it.

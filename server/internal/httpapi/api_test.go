@@ -205,10 +205,10 @@ func TestSecurityBoundaries(t *testing.T) {
 
 	noCSRF := *owner
 	noCSRF.noCSRF = true
-	noCSRF.must(403, "POST", "/api/v1/users", map[string]any{"username": "bob"})
+	noCSRF.must(403, "POST", "/api/v1/users", map[string]any{"username": "bob", "domain": "CORP"})
 	noCSRF.must(200, "GET", "/api/v1/users", nil) // reads do not need the header
 
-	owner.must(400, "POST", "/api/v1/users", map[string]any{"username": strings.Repeat("x", 300)})
+	owner.must(400, "POST", "/api/v1/users", map[string]any{"username": strings.Repeat("x", 300), "domain": "CORP"})
 	owner.must(400, "PUT", "/api/v1/settings", map[string]any{"enforcement": "sometimes"})
 	owner.must(404, "GET", "/api/v1/users/does-not-exist", nil)
 	owner.must(404, "GET", "/api/v1/nope", nil)
@@ -219,7 +219,7 @@ func TestSecurityBoundaries(t *testing.T) {
 	viewer := s.browser()
 	viewer.must(200, "POST", "/api/v1/auth/login", map[string]any{"email": "viewer@example.com", "password": testPassword})
 	viewer.must(200, "GET", "/api/v1/users", nil)
-	viewer.must(403, "POST", "/api/v1/users", map[string]any{"username": "bob"})
+	viewer.must(403, "POST", "/api/v1/users", map[string]any{"username": "bob", "domain": "CORP"})
 	viewer.must(403, "POST", "/api/v1/admins", map[string]any{"email": "x@example.com", "name": "X", "role": "owner",
 		"password": testPassword})
 

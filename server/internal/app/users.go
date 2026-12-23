@@ -17,7 +17,12 @@ type UserInput struct {
 	MFAExempt                            bool
 }
 
-// CreateUser adds a user manually.
+// localAccountHint explains why a local account cannot be added by hand.
+const localAccountHint = "local accounts appear on their own once they enroll at the Windows sign-in"
+
+// CreateUser adds a domain or Entra ID user manually. A local account is known
+// by its machine and SID, which nobody can enter here: a user without a domain,
+// or with a machine's name as the domain, would never match a sign-in.
 func (a *App) CreateUser(ctx context.Context, actor Actor, in UserInput) (*store.User, error) {
 	if err := actor.requireWrite(); err != nil {
 		return nil, err
@@ -28,6 +33,18 @@ func (a *App) CreateUser(ctx context.Context, actor Actor, in UserInput) (*store
 	}
 	if strings.ContainsAny(in.Username, `\@`) {
 		return nil, Invalid(`enter the username without domain (put "CORP" into the domain field, not "CORP\user")`)
+	}
+	if in.Domain == "" || in.Domain == "." {
+		return nil, Invalid("domain is required; %s", localAccountHint)
+	}
+	hostnames, err := a.Store.MachineHostnames(ctx, actor.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range hostnames {
+		if strings.EqualFold(name, in.Domain) {
+			return nil, Invalid("%s is a computer, not a domain; %s", name, localAccountHint)
+		}
 	}
 	now := a.now()
 	u := &store.User{ID: newID(), TenantID: actor.TenantID, Username: in.Username, Domain: strings.ToUpper(in.Domain),

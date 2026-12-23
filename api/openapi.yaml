@@ -1766,10 +1766,17 @@ components:
 
     CreateUserRequest:
       type: object
-      required: [username]
+      description: |
+        A domain or Entra ID account. Local accounts cannot be added: they belong to one machine and
+        are recognized by their SID, so they become users when they enroll at the Windows sign-in.
+      required: [username, domain]
       properties:
         username: { type: string, minLength: 1, maxLength: 256 }
-        domain: { type: string, maxLength: 256 }
+        domain:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: NetBIOS domain, or the part after the @ for Entra ID. The name of a registered machine is refused.
         display_name: { type: string, maxLength: 256 }
         email: { type: string, maxLength: 320 }
         mfa_exempt: { type: boolean }

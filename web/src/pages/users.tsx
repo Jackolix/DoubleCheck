@@ -214,7 +214,7 @@ function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
         api.POST("/users", {
           body: {
             username: form.username.trim(),
-            domain: form.domain.trim() || undefined,
+            domain: form.domain.trim(),
             display_name: form.display_name || undefined,
             email: form.email || undefined,
             mfa_exempt: form.mfa_exempt,
@@ -234,7 +234,9 @@ function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Add user</DialogTitle>
-          <DialogDescription>Use the Windows account name. Domain accounts sign in as DOMAIN\username.</DialogDescription>
+          <DialogDescription>
+            For Active Directory and Entra ID accounts. Local accounts appear here on their own once they enroll at the Windows sign-in.
+          </DialogDescription>
         </DialogHeader>
         <form
           id="add-user"
@@ -246,19 +248,23 @@ function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
         >
           <div className="space-y-1.5">
             <Label htmlFor="u-domain">Domain</Label>
-            <Input id="u-domain" placeholder="CORP" value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} />
-            <p className="text-xs text-muted-foreground">Leave empty for local accounts.</p>
+            <Input id="u-domain" required placeholder="CORP" value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} />
+            <p className="text-xs text-muted-foreground">For Entra ID, the part after the @.</p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="u-name">Username</Label>
             <Input id="u-name" required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoFocus />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="u-display">Display name</Label>
+            <Label htmlFor="u-display">
+              Display name <span className="font-normal text-muted-foreground">(optional)</span>
+            </Label>
             <Input id="u-display" value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })} />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="u-email">Email</Label>
+            <Label htmlFor="u-email">
+              Email <span className="font-normal text-muted-foreground">(optional)</span>
+            </Label>
             <Input id="u-email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           </div>
           <label className="flex items-start gap-2 sm:col-span-2">

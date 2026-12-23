@@ -56,7 +56,7 @@ func (h *Handler) ListUsers(ctx context.Context, req api.ListUsersRequestObject)
 
 func (h *Handler) CreateUser(ctx context.Context, req api.CreateUserRequestObject) (api.CreateUserResponseObject, error) {
 	b := req.Body
-	u, err := h.app.CreateUser(ctx, actor(ctx), app.UserInput{Username: b.Username, Domain: deref(b.Domain),
+	u, err := h.app.CreateUser(ctx, actor(ctx), app.UserInput{Username: b.Username, Domain: b.Domain,
 		DisplayName: deref(b.DisplayName), Email: deref(b.Email), MFAExempt: deref(b.MfaExempt)})
 	if err != nil {
 		return nil, err
