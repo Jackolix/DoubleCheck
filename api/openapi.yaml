@@ -495,6 +495,10 @@ paths:
           in: query
           description: "true: only machines whose client is older than the server"
           schema: { type: boolean }
+        - name: status
+          in: query
+          description: Only these machines, without blocked ones
+          schema: { $ref: "#/components/schemas/MachineStatusFilter" }
         - { $ref: "#/components/parameters/Page" }
         - { $ref: "#/components/parameters/PageSize" }
       responses:
@@ -1631,7 +1635,7 @@ components:
     # ------------------------------------------------------------ dashboard
     Stats:
       type: object
-      required: [users_total, users_enrolled, users_locked, users_exempt, users_disabled, machines_total, machines_seen_24h, machines_outdated, auth_success_24h, auth_failure_24h, auth_daily, recent_events]
+      required: [users_total, users_enrolled, users_locked, users_exempt, users_disabled, machines_total, machines_blocked, machines_seen_24h, machines_inactive, machines_with_recovery_code, machines_with_offline_sign_in, machines_outdated, auth_success_24h, auth_failure_24h, auth_daily, recent_events]
       properties:
         users_total: { type: integer }
         users_enrolled: { type: integer }
@@ -1639,7 +1643,15 @@ components:
         users_exempt: { type: integer, description: Enabled users exempt from the second factor }
         users_disabled: { type: integer }
         machines_total: { type: integer }
+        machines_blocked: { type: integer, description: Blocked machines; the next four numbers leave them out }
         machines_seen_24h: { type: integer }
+        machines_inactive: { type: integer, description: Machines that were not in contact for 7 days }
+        machines_with_recovery_code: { type: integer, description: Machines that confirmed the recovery code they have }
+        machines_with_offline_sign_in:
+          type: integer
+          description: |
+            Machines that were given the offline secret of at least one user, and it was not revoked.
+            The server does not know whether a secret has expired on the machine since.
         machines_outdated: { type: integer, description: Machines whose client is older than the server }
         auth_success_24h: { type: integer }
         auth_failure_24h: { type: integer }
@@ -1896,6 +1908,14 @@ components:
             client is too old or has not been in contact, or the last code was used.
         last_seen_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
+
+    MachineStatusFilter:
+      type: string
+      enum: [inactive, no_recovery_code, offline_sign_in]
+      description: |
+        - `inactive`: not in contact for 7 days
+        - `no_recovery_code`: has not confirmed a recovery code
+        - `offline_sign_in`: was given the offline secret of at least one user, and it was not revoked
 
     ClientUpdateState:
       type: string

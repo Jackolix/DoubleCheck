@@ -5,6 +5,15 @@ days, and what needs your attention:
 
 ![Overview page of the web console: 9 of 11 users can pass the second factor, a chart of second-factor checks over 14 days, and recent activity](../images/console-overview-light.png)
 
+Under **Machines** it shows how many PCs were connected in the last 24 hours, how
+many have a [recovery code](recovery.md#recovery-code), and how many can check
+the codes of at least one user [offline](offline-sign-in.md). PCs that were not
+in contact for 7 days or have no recovery code are also listed under *Needs
+attention*. Click a number's link for the list of PCs. Blocked PCs do not count.
+
+The offline number says which PCs were given a secret that was not revoked. The
+server does not know when a secret has since expired on a PC.
+
 For what you manage in the console, see [Users](users.md), [PCs](machines.md) and
 [Policies](policies.md).
 

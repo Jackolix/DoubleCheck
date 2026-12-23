@@ -3,7 +3,7 @@ import { format } from "date-fns"
 import { Link } from "react-router"
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 
-import { api, call } from "@/api/client"
+import { api, call, type Schemas } from "@/api/client"
 import { ActivityList } from "@/components/activity"
 import { Empty, ErrorNote, LoadingRows, Page, Section } from "@/components/common"
 import { GettingStarted } from "@/components/getting-started"
@@ -40,21 +40,75 @@ function Coverage({ total, enrolled, exempt }: { total: number; enrolled: number
   )
 }
 
+function MachineFigure({ title, count, total, to, children }: { title: string; count: number; total: number; to: string; children: string }) {
+  return (
+    <div className="rounded-lg border bg-card p-5">
+      <h3 className="text-muted-foreground">{title}</h3>
+      <p className="mt-1 text-xl font-semibold">
+        {count.toLocaleString()} of {total.toLocaleString()}
+      </p>
+      <Link to={to} className="mt-1 inline-block hover:underline">
+        {children}
+      </Link>
+    </div>
+  )
+}
+
+/** Contact, recovery codes and offline sign-in of the machines that are not blocked. */
+function MachineCoverage({ stats: s }: { stats: Schemas["Stats"] }) {
+  const total = s.machines_total - s.machines_blocked
+  if (total === 0) return null
+  const noCode = total - s.machines_with_recovery_code
+  return (
+    <Section title="Machines" description={s.machines_blocked > 0 ? `Not counting ${plural(s.machines_blocked, "blocked machine")}.` : undefined}>
+      <div className="grid gap-4 md:grid-cols-3">
+        <MachineFigure
+          title="Seen in the last 24 hours"
+          count={s.machines_seen_24h}
+          total={total}
+          to={s.machines_inactive > 0 ? "/machines?status=inactive" : "/machines"}
+        >
+          {s.machines_inactive > 0 ? `${plural(s.machines_inactive, "machine")} not seen for 7 days` : "All seen within 7 days"}
+        </MachineFigure>
+        <MachineFigure
+          title="Recovery code ready"
+          count={s.machines_with_recovery_code}
+          total={total}
+          to={noCode > 0 ? "/machines?status=no_recovery_code" : "/machines"}
+        >
+          {noCode > 0 ? `${plural(noCode, "machine")} without a recovery code` : "Every machine has one"}
+        </MachineFigure>
+        <MachineFigure
+          title="Set up for offline sign-in"
+          count={s.machines_with_offline_sign_in}
+          total={total}
+          to="/machines?status=offline_sign_in"
+        >
+          {s.machines_with_offline_sign_in > 0 ? "For at least one user each" : "No machine can check codes offline"}
+        </MachineFigure>
+      </div>
+    </Section>
+  )
+}
+
 function Attention({
   locked,
   notEnrolled,
-  quietMachines,
+  inactiveMachines,
+  noRecoveryCode,
   outdatedMachines,
 }: {
   locked: number
   notEnrolled: number
-  quietMachines: number
+  inactiveMachines: number
+  noRecoveryCode: number
   outdatedMachines: number
 }) {
   const items = [
     locked > 0 && { to: "/users?status=locked", text: `${plural(locked, "user")} locked out`, tone: "text-locked" },
     notEnrolled > 0 && { to: "/users?status=not_enrolled", text: `${plural(notEnrolled, "user")} without a second factor`, tone: "" },
-    quietMachines > 0 && { to: "/machines", text: `${plural(quietMachines, "machine")} not seen in 24 hours`, tone: "" },
+    inactiveMachines > 0 && { to: "/machines?status=inactive", text: `${plural(inactiveMachines, "machine")} not seen for 7 days`, tone: "" },
+    noRecoveryCode > 0 && { to: "/machines?status=no_recovery_code", text: `${plural(noRecoveryCode, "machine")} without a recovery code`, tone: "" },
     outdatedMachines > 0 && { to: "/machines?outdated=true", text: `${plural(outdatedMachines, "machine")} with an outdated client`, tone: "" },
   ].filter(Boolean) as { to: string; text: string; tone: string }[]
   return (
@@ -123,10 +177,12 @@ export function OverviewPage() {
             <Attention
               locked={s.users_locked}
               notEnrolled={s.users_total - s.users_exempt - s.users_disabled - s.users_enrolled}
-              quietMachines={s.machines_total - s.machines_seen_24h}
+              inactiveMachines={s.machines_inactive}
+              noRecoveryCode={s.machines_total - s.machines_blocked - s.machines_with_recovery_code}
               outdatedMachines={s.machines_outdated}
             />
           </div>
+          <MachineCoverage stats={s} />
           <Section
             title="Recent activity"
             actions={

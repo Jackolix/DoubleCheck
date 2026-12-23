@@ -8,6 +8,11 @@ about the list under **Machines**.
 **Machines** lists every registered Windows client with its last contact, IP
 address, client version and whether it reported a TPM.
 
+Narrow the list to PCs that were **Not seen for 7 days**, have **No recovery
+code**, or can check a user's code themselves (**Offline sign-in**). These three
+leave out blocked PCs. A PC has no recovery code when its client is too old, or
+until its sign-in screen has reached the server.
+
 ## Client versions
 
 A PC whose client is older than the server is marked *Outdated*, and

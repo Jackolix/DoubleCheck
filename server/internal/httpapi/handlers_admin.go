@@ -20,7 +20,9 @@ func (h *Handler) GetStats(ctx context.Context, _ api.GetStatsRequestObject) (ap
 	}
 	out := api.Stats{UsersTotal: s.Users.Total, UsersEnrolled: s.Users.Enrolled, UsersLocked: s.Users.Locked,
 		UsersExempt: s.Users.Exempt, UsersDisabled: s.Users.Disabled,
-		MachinesTotal: s.Machines.Total, MachinesSeen24h: s.Machines.Recent, MachinesOutdated: s.Outdated, AuthSuccess24h: s.Success24h,
+		MachinesTotal: s.Machines.Total, MachinesBlocked: s.Machines.Blocked, MachinesSeen24h: s.Machines.Recent,
+		MachinesInactive: s.Machines.Inactive, MachinesWithRecoveryCode: s.Machines.RecoveryCode,
+		MachinesWithOfflineSignIn: s.Machines.OfflineSignIn, MachinesOutdated: s.Outdated, AuthSuccess24h: s.Success24h,
 		AuthFailure24h: s.Failure24h, RecentEvents: toAuditEvents(s.RecentEvents)}
 	for _, d := range s.Daily {
 		out.AuthDaily = append(out.AuthDaily, struct {
@@ -185,7 +187,7 @@ func (h *Handler) RevokeOfflineGrant(ctx context.Context, req api.RevokeOfflineG
 
 func (h *Handler) ListMachines(ctx context.Context, req api.ListMachinesRequestObject) (api.ListMachinesResponseObject, error) {
 	offset, limit, page, size := pageArgs(req.Params.Page, req.Params.PageSize)
-	ms, total, err := h.app.ListMachines(ctx, actor(ctx), deref(req.Params.Q), deref(req.Params.Outdated), offset, limit)
+	ms, total, err := h.app.ListMachines(ctx, actor(ctx), deref(req.Params.Q), string(deref(req.Params.Status)), deref(req.Params.Outdated), offset, limit)
 	if err != nil {
 		return nil, err
 	}

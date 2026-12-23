@@ -126,7 +126,7 @@ func (a *App) GetStats(ctx context.Context, actor Actor) (*Stats, error) {
 	if s.Users, err = a.Store.CountUsers(ctx, actor.TenantID, now); err != nil {
 		return nil, err
 	}
-	if s.Machines, err = a.Store.CountMachines(ctx, actor.TenantID, now.Add(-24*time.Hour)); err != nil {
+	if s.Machines, err = a.Store.CountMachines(ctx, actor.TenantID, now.Add(-24*time.Hour), now.Add(-machineInactiveAfter)); err != nil {
 		return nil, err
 	}
 	if _, s.Outdated, err = a.outdatedClients(ctx, actor.TenantID); err != nil {

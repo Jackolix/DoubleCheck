@@ -18,12 +18,17 @@ const (
 	enrollmentTokenPrefix = "dce_"
 )
 
+// machineInactiveAfter is how long a machine may be out of contact before the
+// console points it out: longer than a weekend or a few days off.
+const machineInactiveAfter = 7 * 24 * time.Hour
+
 // ---------------------------------------------------------------- console
 
-// ListMachines returns a page of machines, or only of those whose client is
-// older than the server.
-func (a *App) ListMachines(ctx context.Context, actor Actor, query string, outdated bool, offset, limit int) ([]store.Machine, int, error) {
-	f := store.MachineFilter{Query: strings.TrimSpace(query), ByVersion: outdated, Offset: offset, Limit: limit}
+// ListMachines returns a page of machines, or only of those with a status (see
+// store.MachineFilter) or whose client is older than the server.
+func (a *App) ListMachines(ctx context.Context, actor Actor, query, status string, outdated bool, offset, limit int) ([]store.Machine, int, error) {
+	f := store.MachineFilter{Query: strings.TrimSpace(query), Status: status,
+		InactiveSince: a.now().Add(-machineInactiveAfter), ByVersion: outdated, Offset: offset, Limit: limit}
 	if outdated {
 		var err error
 		if f.ClientVersions, _, err = a.outdatedClients(ctx, actor.TenantID); err != nil {

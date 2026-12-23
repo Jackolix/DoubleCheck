@@ -40,9 +40,24 @@ func (q *Q) GetMachineByID(ctx context.Context, id string) (*Machine, error) {
 	return &m, q.get(ctx, &m, `SELECT * FROM machines WHERE id = ?`, id)
 }
 
+// Values of MachineFilter.Status. All of them leave out blocked machines.
+const (
+	MachineInactive       = "inactive"         // not in contact since MachineFilter.InactiveSince
+	MachineNoRecoveryCode = "no_recovery_code" // has not confirmed a recovery code
+	MachineOfflineSignIn  = "offline_sign_in"  // holds the offline secret of a user
+)
+
+// Conditions that the list and the dashboard counters share.
+const (
+	machineInactive = `COALESCE(last_seen_at, created_at) < ?`
+	machineOffline  = `EXISTS (SELECT 1 FROM offline_grants g WHERE g.machine_id = machines.id AND g.revoked_at IS NULL)`
+)
+
 // MachineFilter narrows ListMachines.
 type MachineFilter struct {
 	Query          string
+	Status         string // "" for every machine
+	InactiveSince  time.Time
 	ByVersion      bool     // only machines with one of ClientVersions
 	ClientVersions []string // none: no machine matches
 	Offset, Limit  int
@@ -59,6 +74,19 @@ func (q *Q) ListMachines(ctx context.Context, tenantID string, f MachineFilter) 
 		for _, v := range f.ClientVersions {
 			args = append(args, v)
 		}
+	}
+	if f.Status != "" {
+		where = append(where, "enabled = ?")
+		args = append(args, true)
+	}
+	switch f.Status {
+	case MachineInactive:
+		where = append(where, machineInactive)
+		args = append(args, f.InactiveSince)
+	case MachineNoRecoveryCode:
+		where = append(where, "recovery_code_at IS NULL")
+	case MachineOfflineSignIn:
+		where = append(where, machineOffline)
 	}
 	if f.Query != "" {
 		where = append(where, `(lower(hostname) LIKE ? ESCAPE '\' OR lower(machine_guid) LIKE ? ESCAPE '\' OR lower(ip_address) LIKE ? ESCAPE '\')`)
@@ -157,17 +185,27 @@ func (q *Q) DeleteMachine(ctx context.Context, tenantID, id string) error {
 	return q.execOne(ctx, `DELETE FROM machines WHERE tenant_id = ? AND id = ?`, tenantID, id)
 }
 
-// MachineCounts are dashboard counters.
+// MachineCounts are dashboard counters. All but Total and Blocked leave out
+// blocked machines.
 type MachineCounts struct {
-	Total  int `db:"total"`
-	Recent int `db:"recent"`
+	Total         int `db:"total"`
+	Blocked       int `db:"blocked"`
+	Recent        int `db:"recent"`
+	Inactive      int `db:"inactive"`
+	RecoveryCode  int `db:"recovery_code"`
+	OfflineSignIn int `db:"offline_sign_in"`
 }
 
-func (q *Q) CountMachines(ctx context.Context, tenantID string, since time.Time) (MachineCounts, error) {
+func (q *Q) CountMachines(ctx context.Context, tenantID string, recentSince, inactiveSince time.Time) (MachineCounts, error) {
 	var c MachineCounts
 	err := q.get(ctx, &c, `SELECT COUNT(*) AS total,
-			COALESCE(SUM(CASE WHEN last_seen_at >= ? THEN 1 ELSE 0 END), 0) AS recent
-		FROM machines WHERE tenant_id = ?`, since, tenantID)
+			COALESCE(SUM(CASE WHEN enabled = ? THEN 1 ELSE 0 END), 0) AS blocked,
+			COALESCE(SUM(CASE WHEN enabled = ? AND last_seen_at >= ? THEN 1 ELSE 0 END), 0) AS recent,
+			COALESCE(SUM(CASE WHEN enabled = ? AND `+machineInactive+` THEN 1 ELSE 0 END), 0) AS inactive,
+			COALESCE(SUM(CASE WHEN enabled = ? AND recovery_code_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS recovery_code,
+			COALESCE(SUM(CASE WHEN enabled = ? AND `+machineOffline+` THEN 1 ELSE 0 END), 0) AS offline_sign_in
+		FROM machines WHERE tenant_id = ?`,
+		false, true, recentSince, true, inactiveSince, true, true, tenantID)
 	return c, err
 }
 

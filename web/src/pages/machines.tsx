@@ -96,11 +96,21 @@ function MachineState({ m }: { m: Machine }) {
   return <Tag tone="ok">Online</Tag>
 }
 
+/** The filters of the list, by their name in the address. */
+const filters: { value: string; label: string; empty: string }[] = [
+  { value: "outdated", label: "Outdated client", empty: "No outdated clients" },
+  { value: "inactive", label: "Not seen for 7 days", empty: "Every machine was seen within 7 days" },
+  { value: "no_recovery_code", label: "No recovery code", empty: "Every machine has a recovery code" },
+  { value: "offline_sign_in", label: "Offline sign-in", empty: "No machine can check codes offline" },
+]
+
 export function MachinesPage() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const page = Number(params.get("page") || 1)
   const outdated = params.get("outdated") === "true"
+  const filter = filters.find((f) => f.value === (outdated ? "outdated" : params.get("status")))
+  const status = outdated ? undefined : (filter?.value as Schemas["MachineStatusFilter"] | undefined)
   const { canWrite } = useRole()
   const updateNow = useUpdateNow()
   const [q, setQ] = useState(params.get("q") || "")
@@ -111,16 +121,18 @@ export function MachinesPage() {
   }, [q])
 
   const machines = useQuery({
-    queryKey: ["machines", { page, q: dq, outdated }],
-    queryFn: () => call(api.GET("/machines", { params: { query: { page, page_size: 50, q: dq || undefined, outdated: outdated || undefined } } })),
+    queryKey: ["machines", { page, q: dq, outdated, status }],
+    queryFn: () => call(api.GET("/machines", { params: { query: { page, page_size: 50, q: dq || undefined, outdated: outdated || undefined, status } } })),
     placeholderData: keepPreviousData,
   })
 
   const setFilter = (f: string) => {
     if (!f) return
     const p = new URLSearchParams(params)
+    p.delete("outdated")
+    p.delete("status")
     if (f === "outdated") p.set("outdated", "true")
-    else p.delete("outdated")
+    else if (f !== "all") p.set("status", f)
     p.delete("page")
     setParams(p)
   }
@@ -140,9 +152,11 @@ export function MachinesPage() {
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input className="pl-8" placeholder="Search host name, GUID or IP" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search machines" />
         </div>
-        <ToggleGroup type="single" value={outdated ? "outdated" : "all"} onValueChange={setFilter} variant="outline" size="sm" aria-label="Filter machines">
+        <ToggleGroup type="single" value={filter?.value ?? "all"} onValueChange={setFilter} variant="outline" size="sm" className="flex-wrap" aria-label="Filter machines">
           <ToggleGroupItem value="all" className="px-3">All</ToggleGroupItem>
-          <ToggleGroupItem value="outdated" className="px-3">Outdated client</ToggleGroupItem>
+          {filters.map((f) => (
+            <ToggleGroupItem key={f.value} value={f.value} className="px-3">{f.label}</ToggleGroupItem>
+          ))}
         </ToggleGroup>
         {outdated && canWrite && !!machines.data?.total && (
           <Button variant="outline" size="sm" className="ml-auto" disabled={updateNow.isPending} onClick={() => updateNow.mutate(undefined)}>
@@ -156,16 +170,16 @@ export function MachinesPage() {
         <ErrorNote error={machines.error} />
       ) : machines.data.items.length === 0 ? (
         <Empty
-          title={dq ? "No machines match" : outdated ? "No outdated clients" : "No machines yet"}
+          title={dq ? "No machines match" : filter ? filter.empty : "No machines yet"}
           action={
-            !dq && !outdated && (
+            !dq && !filter && (
               <Button asChild>
                 <Link to="/enrollment-tokens">Create an enrollment token</Link>
               </Button>
             )
           }
         >
-          {!dq && !outdated && "Install the DoubleCheck client with an enrollment token; the machine shows up here after its first start."}
+          {!dq && !filter && "Install the DoubleCheck client with an enrollment token; the machine shows up here after its first start."}
         </Empty>
       ) : (
         <>
