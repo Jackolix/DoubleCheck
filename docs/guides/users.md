@@ -2,8 +2,10 @@
 
 A user is a Windows account. Users appear in three ways:
 
-- **At first sign-in** on a protected PC, when *Accept Windows accounts
-  DoubleCheck does not know yet* is on (the default).
+- **At first sign-in** on a protected PC, when the user sets up a second
+  factor there. For domain and Entra ID accounts, *Accept domain and Entra ID
+  accounts DoubleCheck does not know yet* must be on (the default). Local
+  accounts do not depend on it.
 - **Directory sync** from Active Directory or Entra ID.
 - **By hand** under **Users → Add user** (domain and Entra ID accounts).
 
@@ -33,7 +35,11 @@ default [policy](policies.md), as users added by hand do.
 factor at all:
 
 - **Same as other accounts** (default): they enroll and are asked for a code
-  like everyone else, once per PC.
+  like everyone else, once per PC. You cannot add local accounts by hand, so
+  they enroll at the Windows sign-in even when *Accept domain and Entra ID
+  accounts DoubleCheck does not know yet* is off. If *Users enroll at the
+  Windows sign-in* is off, a local account that DoubleCheck does not know yet
+  cannot sign in where the policy asks *Everyone*.
 - **Password only**: they are never asked. Choose this when your local accounts
   are break-glass accounts.
 

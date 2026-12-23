@@ -123,6 +123,14 @@ func (acc *Account) passwordOnly(s Settings) bool {
 	return acc.Type == store.AccountLocal && s.LocalAccounts == LocalPasswordOnly
 }
 
+// mayEnrollUnknown reports whether this account may enroll although it is not
+// a user yet. AutoCreateUsers is about domain and Entra ID accounts only:
+// nobody can add a local account by hand or by directory sync, so refusing an
+// unknown one would keep it out for good. LocalAccounts decides about those.
+func (acc *Account) mayEnrollUnknown(s Settings) bool {
+	return s.SelfEnrollment && (s.AutoCreateUsers || acc.Type == store.AccountLocal)
+}
+
 // technicianCode reports whether signing in with this account needs the
 // second factor of the person using it: the LAPS-managed account is shared,
 // so it has no second factor of its own.
@@ -301,7 +309,7 @@ func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account, p
 	if errors.Is(err, store.ErrNotFound) {
 		st.TwoFA = st.Policy.Enforcement == EnforceAllUsers && st.Policy.asks(place)
 		st.RequireSetup = st.TwoFA
-		st.CanEnroll = st.TwoFA && s.SelfEnrollment && s.AutoCreateUsers
+		st.CanEnroll = st.TwoFA && acc.mayEnrollUnknown(s)
 		return st, a.applyEnrollmentLimit(ctx, ms, s, acc, st)
 	}
 	if err != nil {
@@ -744,7 +752,7 @@ func (a *App) enrollUser(ctx context.Context, ms *MachineSession, s Settings, in
 		return nil, clientFail("METHOD_NOT_ALLOWED", "This kind of second factor is not allowed by your organization.")
 	}
 	if unknown {
-		if !s.AutoCreateUsers || !s.SelfEnrollment {
+		if !in.mayEnrollUnknown(s) {
 			return nil, clientFail("USER_NOT_FOUND", "This account is not known to DoubleCheck. Ask your administrator.")
 		}
 		u = a.newAccountUser(ms, in.Account)

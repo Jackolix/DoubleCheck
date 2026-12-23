@@ -2181,7 +2181,10 @@ components:
             a code of one they have. Otherwise adding one needs an enrollment code from an administrator.
         auto_create_users:
           type: boolean
-          description: Unknown Windows accounts are created on first login (otherwise only synced/manual users)
+          description: |
+            Unknown domain and Entra ID accounts are created when they enroll at the Windows login
+            (otherwise only synced/manual users). Local accounts cannot be added any other way, so
+            they do not depend on this: see `local_accounts`.
         enrollment_limit: { $ref: "#/components/schemas/EnrollmentLimit" }
         allowed_methods:
           type: array

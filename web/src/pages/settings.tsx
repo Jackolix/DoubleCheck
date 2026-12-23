@@ -83,7 +83,20 @@ export function SettingsPage() {
     >
       <div className="rounded-lg border bg-card px-6 py-6">
         <Group title="Local accounts" description="Accounts that exist on one machine only, not in Active Directory or Entra ID. Microsoft accounts signed in on a PC count as local accounts. Each one appears under Users, tagged Local, after its first sign-in.">
-          <Choice value={s.local_accounts} options={localAccounts} disabled={ro} onChange={(v) => set({ local_accounts: v })} />
+          <Choice
+            value={s.local_accounts}
+            options={localAccounts}
+            disabled={ro}
+            onChange={(v) => set({ local_accounts: v })}
+            extra={{
+              included: !s.self_enrollment && (
+                <p className="rounded-md border bg-muted/40 px-3 py-2.5 text-xs">
+                  “Users enroll at the Windows sign-in” is off, so a local account DoubleCheck does not know yet cannot set up a second
+                  factor. Where the policy asks everyone, it cannot sign in, and you cannot add it here either.
+                </p>
+              ),
+            }}
+          />
           <fieldset className="pt-2">
             <legend className="mb-1">The account managed by Windows LAPS</legend>
             <p className="mb-3 text-xs text-muted-foreground">
@@ -139,8 +152,8 @@ export function SettingsPage() {
             onChange={(v) => set({ self_service_methods: v })}
           />
           <Toggle
-            label="Accept Windows accounts DoubleCheck does not know yet"
-            hint="Off: only users added here or by directory sync can enroll."
+            label="Accept domain and Entra ID accounts DoubleCheck does not know yet"
+            hint="Off: only users added here or by directory sync can enroll. Local accounts cannot be added that way, so they follow “Local accounts” above."
             checked={s.auto_create_users}
             disabled={ro}
             onChange={(v) => set({ auto_create_users: v })}

@@ -91,8 +91,44 @@ func localAccounts(t *testing.T, s *testServer) {
 		t.Fatalf("local account without SID: %v", r)
 	}
 
-	// Password only for local accounts; domain accounts are unaffected.
+	// Accepting unknown accounts is about domain and Entra ID accounts: local
+	// ones cannot be added in advance, so they enroll all the same.
 	settings := owner.must(200, "GET", "/api/v1/settings", nil).m(t)
+	settings["auto_create_users"] = false
+	owner.must(200, "PUT", "/api/v1/settings", settings)
+	for typ, sid := range map[string]string{"domain": "S-1-5-21-7-7-7-1001", "entra": "S-1-12-1-7-7-7-7"} {
+		acc := map[string]any{"username": "eve", "domain": "CORP", "account_type": typ, "sid": sid, "device_name": "Phone"}
+		if st := pc2.must(200, "POST", "/api/v1/client/users/status", acc).m(t); st["require_setup"] != true || st["can_enroll"] != false {
+			t.Fatalf("unknown %s account: %v", typ, st)
+		}
+		if r := pc2.must(200, "POST", "/api/v1/client/enroll/otp", acc).m(t); r["success"] != false || r["error"] != "USER_NOT_FOUND" {
+			t.Fatalf("enrollment of an unknown %s account: %v", typ, r)
+		}
+	}
+	const sid3 = "S-1-5-21-4444-5555-6666-1001"
+	other := func() map[string]any {
+		return map[string]any{"username": "kiosk", "account_type": "local", "sid": sid3, "device_name": "Phone"}
+	}
+	// Without self-enrollment nobody enrolls at the sign-in, local or not.
+	settings["self_enrollment"] = false
+	owner.must(200, "PUT", "/api/v1/settings", settings)
+	if st := pc2.must(200, "POST", "/api/v1/client/users/status", other()).m(t); st["require_setup"] != true || st["can_enroll"] != false {
+		t.Fatalf("unknown local account without self-enrollment: %v", st)
+	}
+	if r := pc2.must(200, "POST", "/api/v1/client/enroll/otp", other()).m(t); r["success"] != false || r["error"] != "USER_NOT_FOUND" {
+		t.Fatalf("enrollment of an unknown local account without self-enrollment: %v", r)
+	}
+	settings["self_enrollment"] = true
+	owner.must(200, "PUT", "/api/v1/settings", settings)
+	if st := pc2.must(200, "POST", "/api/v1/client/users/status", other()).m(t); st["require_setup"] != true || st["can_enroll"] != true {
+		t.Fatalf("unknown local account: %v", st)
+	}
+	if r := pc2.must(200, "POST", "/api/v1/client/enroll/otp", other()).m(t); r["success"] != true {
+		t.Fatalf("enrollment of an unknown local account: %v", r)
+	}
+
+	// Password only for local accounts; domain accounts are unaffected.
+	settings = owner.must(200, "GET", "/api/v1/settings", nil).m(t)
 	if settings["local_accounts"] != "included" {
 		t.Fatalf("default local account policy: %v", settings["local_accounts"])
 	}
