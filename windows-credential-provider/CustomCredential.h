@@ -169,6 +169,7 @@ private:
     HRESULT SwitchToOtpStep();
     HRESULT SwitchToSmartOtpStep();
     bool OpenCodeWindow(bool fYubiKey);
+    CodePrompt::MicrosoftState AskMicrosoftMfa(const std::wstring& code);
     bool CheckYubiKeyCode(const std::wstring& code, bool fOffline, std::wstring& status);
     void CodeWindowFinished(CodePrompt::Result result);
     bool HasAcceptedCode() const;
@@ -300,5 +301,6 @@ private:
     CustomProvider*                         _pProvider;
     ULONGLONG                               _ullCodeAccepted;
     bool                                    _fCodeWindowFailed;      // ask for the YubiKey in Connect() instead
+    std::wstring                            _microsoftTransaction;   // the server's number for the sign-in with Microsoft's MFA
     bool                                    _fWindowKeyOffline;      // the window reads the key for the PC's time
 };

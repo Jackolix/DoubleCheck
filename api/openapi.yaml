@@ -774,6 +774,62 @@ paths:
               schema: { $ref: "#/components/schemas/DirectoryConfig" }
         "400": { $ref: "#/components/responses/BadRequest" }
 
+  /microsoft-mfa:
+    get:
+      tags: [settings]
+      operationId: getMicrosoftMfaConfig
+      summary: How Microsoft's MFA is used
+      security:
+        - adminSession: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MicrosoftMfaConfig" }
+    put:
+      tags: [settings]
+      operationId: updateMicrosoftMfaConfig
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MicrosoftMfaConfigInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MicrosoftMfaConfig" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /microsoft-mfa/test:
+    post:
+      tags: [settings]
+      operationId: testMicrosoftMfaConfig
+      summary: Test a configuration without saving it
+      description: |
+        Mode `phone`: checks that Microsoft knows the tenant and returns the `url` of a page where a
+        sign-in can be tried for ten minutes. Mode `nps`: checks that the Network Policy Server
+        answers and refuses a user that does not exist. With `username`, Microsoft then asks that
+        user, which can take up to 40 seconds.
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MicrosoftMfaTestInput" }
+      responses:
+        "200":
+          description: Test finished (check `ok`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MicrosoftMfaTestResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
   /directory/test:
     post:
       tags: [directory]
@@ -1248,6 +1304,56 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ClientVerifyResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /client/auth/microsoft/start:
+    post:
+      tags: [client]
+      operationId: clientMicrosoftStart
+      summary: Have Microsoft ask the user for the second factor
+      description: |
+        For accounts whose status has `microsoft_mfa`. Ask `/client/auth/microsoft/continue` about
+        once a second until the status is `accepted` or `rejected`.
+      security:
+        - machineToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClientUserRef" }
+      responses:
+        "200":
+          description: Result (check `success`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientMicrosoftSignIn" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /client/auth/microsoft/continue:
+    post:
+      tags: [client]
+      operationId: clientMicrosoftContinue
+      summary: Where a sign-in with Microsoft's MFA stands
+      security:
+        - machineToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transaction_id]
+              properties:
+                transaction_id: { type: string, format: uuid }
+                otp_code: { type: string, maxLength: 64, description: The code the user typed after the status `code` }
+      responses:
+        "200":
+          description: Result (check `success` and `status`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientMicrosoftSignIn" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
 
@@ -1804,7 +1910,10 @@ components:
 
     MethodType:
       type: string
-      enum: [totp, yubikey_totp, yubikey_hotp, yubikey_otp]
+      enum: [totp, yubikey_totp, yubikey_hotp, yubikey_otp, microsoft]
+      description: |
+        `microsoft`: Microsoft's own MFA, see `/microsoft-mfa`. Policies allow it like the others; no
+        user has a method of this type.
 
     OtpMethodType:
       type: string
@@ -2324,6 +2433,70 @@ components:
           type: string
           description: Bind password or client secret. Omit to keep the stored one.
 
+    MicrosoftMfaMode:
+      type: string
+      enum: [phone, nps]
+      description: |
+        `phone`: users scan a QR code at the Windows sign-in and sign in at Microsoft on their phone.
+        `nps`: a Network Policy Server with Microsoft's MFA extension asks; for accounts of an
+        Active Directory only.
+
+    MicrosoftMfaConfig:
+      type: object
+      required: [enabled, mode, entra_tenant_id, client_id, redirect_uri, server, timeout_seconds, allow_unsigned, has_secret]
+      properties:
+        enabled: { type: boolean }
+        mode: { $ref: "#/components/schemas/MicrosoftMfaMode" }
+        entra_tenant_id: { type: string, description: "Directory (tenant) ID of the app registration, for `phone`" }
+        client_id: { type: string, description: "Application (client) ID of the app registration, for `phone`" }
+        redirect_uri:
+          type: string
+          description: |
+            What the app registration needs as its redirect URI (platform Web). Empty when the
+            server has no https address, which `phone` needs.
+        server: { type: string, description: "Name or address of the Network Policy Server, with its port" }
+        timeout_seconds: { type: integer, description: How long to wait for Microsoft and the user }
+        allow_unsigned:
+          type: boolean
+          description: |
+            Accept answers without a Message-Authenticator. Someone in the network between the
+            servers can forge those (CVE-2024-3596).
+        has_secret: { type: boolean }
+
+    MicrosoftMfaConfigInput:
+      type: object
+      required: [enabled, mode, entra_tenant_id, client_id, server, timeout_seconds, allow_unsigned]
+      properties:
+        enabled: { type: boolean }
+        mode: { $ref: "#/components/schemas/MicrosoftMfaMode" }
+        entra_tenant_id: { type: string, maxLength: 64 }
+        client_id: { type: string, maxLength: 64 }
+        server: { type: string, maxLength: 260 }
+        timeout_seconds: { type: integer, minimum: 30, maximum: 180 }
+        allow_unsigned: { type: boolean }
+        secret:
+          type: string
+          maxLength: 256
+          description: RADIUS shared secret. Omit to keep the stored one.
+
+    MicrosoftMfaTestInput:
+      allOf:
+        - $ref: "#/components/schemas/MicrosoftMfaConfigInput"
+        - type: object
+          properties:
+            username:
+              type: string
+              maxLength: 256
+              description: 'A user Microsoft should ask, as `DOMAIN\name` or `name@domain`'
+
+    MicrosoftMfaTestResult:
+      type: object
+      required: [ok, message]
+      properties:
+        ok: { type: boolean }
+        message: { type: string }
+        url: { type: string, description: "Where to try a sign-in, for `phone`" }
+
     DirectoryTestResult:
       type: object
       required: [ok, message, user_count, sample]
@@ -2619,6 +2792,9 @@ components:
           description: |
             Where the account signs in. Without it (clients up to 2.7.0, or when the client cannot
             tell) the second factor is needed if the policy asks for it at any place.
+        microsoft_mfa:
+          type: boolean
+          description: The client can sign in with `/client/auth/microsoft/start`
 
     ClientRecoveryCodeRequest:
       type: object
@@ -2697,6 +2873,12 @@ components:
             local_secret_allowed:
               type: boolean
               description: This machine may keep an offline secret for this user. When false, delete any stored one.
+            microsoft_mfa:
+              type: boolean
+              description: |
+                The account can sign in with `/client/auth/microsoft/start`. Only sent to clients that
+                say they can. Others get `require_setup` without `can_enroll` for an account that has
+                no factor of its own, and refuse the sign-in.
             technician_required:
               type: boolean
               description: |
@@ -2764,6 +2946,28 @@ components:
               description: Base32 TOTP secret for offline login; only returned when requested and allowed
             offline_method_id: { type: string }
             offline_max_days: { type: integer }
+
+    ClientMicrosoftSignIn:
+      allOf:
+        - $ref: "#/components/schemas/ClientResult"
+        - type: object
+          properties:
+            transaction_id: { type: string }
+            status:
+              type: string
+              enum: [waiting, code, accepted, rejected]
+              description: |
+                `waiting`: for Microsoft, or for the user to approve the notification. `code`: the
+                user has to type a code; with `error`, the last one was wrong. `accepted` and
+                `rejected` are final. Only `accepted` is a second factor.
+            qr:
+              type: string
+              description: |
+                While `waiting`, when the user has to sign in on the phone: the QR code to show. Its
+                squares row by row, `1` for dark; the length is the square of its size. Without it,
+                the phone asks by itself.
+            locked_until: { type: string, format: date-time, nullable: true }
+            remaining_attempts: { type: integer }
 
     ClientEnrollOtpRequest:
       type: object

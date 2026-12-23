@@ -174,6 +174,9 @@ const (
 	MethodYubiKeyTOTP = "yubikey_totp"
 	MethodYubiKeyHOTP = "yubikey_hotp"
 	MethodYubiKeyOTP  = "yubikey_otp"
+	// MethodMicrosoft is Microsoft's own MFA. Policies allow it like the
+	// others, but nobody enrolls it here: no mfa_methods row has this type.
+	MethodMicrosoft = "microsoft"
 )
 
 // Method statuses.
@@ -312,6 +315,26 @@ type DirectoryConfig struct {
 	Config          string    `db:"config"` // JSON: ldap/entra settings without secrets
 	Secret          *string   `db:"secret"` // encrypted
 	UpdatedAt       time.Time `db:"updated_at"`
+}
+
+// Ways to have Microsoft ask for the second factor.
+const (
+	MicrosoftPhone = "phone" // a sign-in at Microsoft on the user's phone
+	MicrosoftNPS   = "nps"   // a Network Policy Server with Microsoft's MFA extension
+)
+
+// MicrosoftMFAConfig is how a tenant uses Microsoft MFA.
+type MicrosoftMFAConfig struct {
+	TenantID       string    `db:"tenant_id"`
+	Enabled        bool      `db:"enabled"`
+	Mode           string    `db:"mode"`
+	EntraTenantID  string    `db:"entra_tenant_id"` // of the app registration (phone)
+	ClientID       string    `db:"client_id"`
+	Server         string    `db:"server"` // host:port (nps, like the rest)
+	TimeoutSeconds int       `db:"timeout_seconds"`
+	AllowUnsigned  bool      `db:"allow_unsigned"`
+	Secret         *string   `db:"secret"` // encrypted
+	UpdatedAt      time.Time `db:"updated_at"`
 }
 
 type DirectoryRun struct {

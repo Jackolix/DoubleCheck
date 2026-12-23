@@ -35,7 +35,7 @@ func TestSIDs(t *testing.T) {
 	if got := sidString(b[:len(b)-1]); got != "" {
 		t.Fatalf("truncated SID: %q", got)
 	}
-	if got := entraSID("73d664e4-0886-4a73-b745-c694da45ddb4"); got != "S-1-12-1-1943430372-1249052806-2496021943-3034400218" {
+	if got := EntraSID("73d664e4-0886-4a73-b745-c694da45ddb4"); got != "S-1-12-1-1943430372-1249052806-2496021943-3034400218" {
 		t.Fatalf("entraSID: %s", got)
 	}
 }

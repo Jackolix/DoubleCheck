@@ -99,6 +99,12 @@ drawn with GDI+ in the look of the sign-in screen.
   input, another tile, or the end of the tile close the window, and the sign-in
   starts with the password again.
 
+With Microsoft MFA the window asks the server once a second how the sign-in
+stands (`AskMicrosoft`), on LogonUI's thread; the server waits for Microsoft, not
+the client. When the answer has a QR code (`qr`), the window draws it in place of the boxes
+and grows for it. An account whose only second factor is Microsoft's has no way without
+the window, except a recovery code.
+
 The code field is still there as the way without the window. It is used when the
 window cannot be shown, with `CodeWindow` = 0 (see [Registry](#registry)), and
 after a crash: while the window is open, `CodeWindowOpen` has a value for the

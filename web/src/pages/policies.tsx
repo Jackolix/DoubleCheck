@@ -29,7 +29,7 @@ const unlock = [
   ["never", "Don't ask"],
 ] as const
 
-const methodTypes = ["totp", "yubikey_totp", "yubikey_hotp", "yubikey_otp"] as const
+const enrolledTypes: MethodType[] = ["totp", "yubikey_totp", "yubikey_hotp", "yubikey_otp"]
 
 /** The settings every policy consists of; the default policy is these fields of Settings. */
 type Rules = Pick<Policy, "enforcement" | "allowed_methods" | "offline_login" | "at_computer" | "over_rdp">
@@ -55,7 +55,7 @@ function askSummary(r: AskRule): string {
 function summary(p: Rules): string {
   if (p.enforcement === "disabled" || (!p.at_computer.sign_in && !p.over_rdp.sign_in)) return "Nobody is asked for a second factor"
   const parts = [p.enforcement === "all_users" ? "Everyone is asked" : "Enrolled users are asked"]
-  parts.push(p.allowed_methods.length === methodTypes.length ? "any second factor" : p.allowed_methods.map(methodTypeName).join(", "))
+  parts.push(enrolledTypes.every((m) => p.allowed_methods.includes(m)) && p.allowed_methods.length === enrolledTypes.length ? "any second factor" : p.allowed_methods.map(methodTypeName).join(", "))
   const [pc, rdp] = [askSummary(p.at_computer), askSummary(p.over_rdp)]
   if (pc === rdp) parts.push(p.at_computer.sign_in ? pc : "but only for the password")
   else parts.push(`at the computer: ${pc}`, `Remote Desktop: ${rdp}`)
@@ -380,6 +380,9 @@ function PolicyEditor({
     }
   }, [editing]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const microsoft = useQuery({ queryKey: ["microsoft-mfa"], queryFn: () => call(api.GET("/microsoft-mfa")) })
+  const microsoftOn = microsoft.data?.enabled ?? false
+
   if (!editing || !draft) return null
   const isDefault = editing.kind === "default"
   const set = (patch: Partial<Policy>) => setDraft({ ...draft, ...patch })
@@ -447,12 +450,20 @@ function PolicyEditor({
           </Block>
 
           <Block title="Allowed second factors">
-            {methodTypes.map((m) => (
+            {(microsoftOn || draft.allowed_methods.includes("microsoft") ? [...enrolledTypes, "microsoft" as const] : enrolledTypes).map((m) => (
               <label key={m} className="flex items-center gap-2">
                 <Checkbox checked={draft.allowed_methods.includes(m)} onCheckedChange={(v) => toggleMethod(m, v === true)} />
                 {methodTypeName(m)}
               </label>
             ))}
+            {draft.allowed_methods.includes("microsoft") && (
+              <p className="text-xs text-muted-foreground">
+                {microsoft.data?.mode === "nps" ? "For Active Directory accounts only" : "Not for local accounts"}, and not while a machine is offline.{" "}
+                {draft.enforcement === "enrolled_only" &&
+                  "“Enrolled users only” does not count it: a user without another second factor is not asked at all. "}
+                {draft.allowed_methods.length === 1 && (microsoft.data?.mode === "nps" ? "Local and Entra ID accounts" : "Local accounts") + " cannot sign in where nothing else is allowed."}
+              </p>
+            )}
           </Block>
 
           <Block title="When to ask for the code">

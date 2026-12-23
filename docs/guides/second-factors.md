@@ -16,6 +16,7 @@ second factor**, after a code of one they have (see
 | YubiKey (time-based) | The client reads the code from the YubiKey automatically (OATH-TOTP) | Yes, as the user's primary second factor |
 | YubiKey (counter) | The client reads the code from the YubiKey automatically (OATH-HOTP) | No |
 | YubiKey (touch) | Touches the YubiKey; it types a Yubico OTP into the code field | No |
+| Microsoft MFA | Scans a QR code and signs in at Microsoft on the phone; or, with a Network Policy Server, approves a notification or types a code. Nothing to set up in DoubleCheck for the user; the administrator [connects Microsoft](microsoft-mfa.md) once. Not for local accounts | No |
 
 ## Authenticator apps (TOTP)
 

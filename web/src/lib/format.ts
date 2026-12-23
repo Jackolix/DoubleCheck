@@ -40,6 +40,7 @@ const methodNames: Record<string, string> = {
   yubikey_totp: "YubiKey (time-based)",
   yubikey_hotp: "YubiKey (counter)",
   yubikey_otp: "YubiKey (touch)",
+  microsoft: "Microsoft MFA",
 }
 
 export function methodTypeName(t: string): string {

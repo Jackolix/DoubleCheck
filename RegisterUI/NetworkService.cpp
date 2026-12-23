@@ -389,7 +389,8 @@ std::string NetworkService::CreateJsonFromUserStatusRequest(const UserStatusRequ
          << "\"machine_guid\":\"" << EscapeJsonString(request.machine_guid) << "\","
          << AccountJson(request.account);
     if (*place) json << ",\"place\":\"" << place << "\"";
-    json << "}";
+    // An account that signed in with Microsoft's MFA has nothing to set up
+    json << ",\"microsoft_mfa\":true}";
     return json.str();
 }
 

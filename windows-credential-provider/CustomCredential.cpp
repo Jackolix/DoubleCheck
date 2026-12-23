@@ -962,6 +962,11 @@ HRESULT CustomCredential::SwitchToSmartOtpStep()
             instructionText = L"The DoubleCheck server cannot be reached. Connect your YubiKey and press Enter, or enter a recovery code from your administrator.";
         }
 
+        if (_smartLoginFlow.microsoft_mfa && !_smartLoginFlow.has_2fa_methods) {
+            // Only the window can wait for the phone (OpenCodeWindow)
+            instructionText = L"Microsoft MFA cannot be shown on this PC right now. Restart the PC, or enter a recovery code from your administrator.";
+        }
+
         // LAPS-managed account: the account is shared, so the person signing in
         // names themselves and enters a code of their own second factor.
         if (_smartLoginFlow.technician_required) {
@@ -1022,15 +1027,29 @@ bool CustomCredential::OpenCodeWindow(bool fYubiKey)
     }
 
     CodePrompt::Request request;
-    request.checkCode = [this](const std::wstring& code, std::wstring& error)
+    // Not for an account whose only second factor is Microsoft's MFA
+    const bool fMicrosoft = _smartLoginFlow.success && _smartLoginFlow.microsoft_mfa && !_smartLoginFlow.technician_required;
+    if (!fMicrosoft || _smartLoginFlow.has_2fa_methods)
     {
-        if (_fPasswordValidated && ValidateOtpCode(code.c_str()))
+        request.checkCode = [this](const std::wstring& code, std::wstring& error)
         {
-            return true;
-        }
-        error = L"Invalid verification code";
-        return false;
-    };
+            if (_fPasswordValidated && ValidateOtpCode(code.c_str()))
+            {
+                return true;
+            }
+            error = L"Invalid verification code";
+            return false;
+        };
+    }
+    if (fMicrosoft)
+    {
+        request.microsoft.start = [this]()
+        {
+            _microsoftTransaction.clear();
+            return AskMicrosoftMfa(std::wstring());
+        };
+        request.microsoft.next = [this](const std::wstring& code) { return AskMicrosoftMfa(code); };
+    }
     request.checkRecovery = [this](const std::wstring& code, std::wstring& error)
     {
         if (_fPasswordValidated && SignInWithRecoveryCode(code))
@@ -1081,6 +1100,53 @@ bool CustomCredential::OpenCodeWindow(bool fYubiKey)
     }
     _pCredProvCredentialEvents->EndFieldUpdates();
     return true;
+}
+
+// Starts the sign-in with Microsoft's MFA, or continues it once the server has
+// given it a number. Only the server's "accepted" is a second factor.
+CodePrompt::MicrosoftState CustomCredential::AskMicrosoftMfa(const std::wstring& code)
+{
+    using Step = CodePrompt::MicrosoftState::Step;
+    CodePrompt::MicrosoftState state;
+    if (!_fPasswordValidated)
+    {
+        return state;
+    }
+    NetworkService& network = NetworkService::GetInstance();
+    const MicrosoftMfaResponse response = _microsoftTransaction.empty() ? network.StartMicrosoftMfa(Account())
+                                                                         : network.ContinueMicrosoftMfa(_microsoftTransaction, code);
+    if (_microsoftTransaction.empty())
+    {
+        _microsoftTransaction = response.transaction_id;
+    }
+    if (response.status == L"waiting" && !_microsoftTransaction.empty())
+    {
+        state.step = Step::Waiting;
+        state.qr = response.qr;
+        return state;
+    }
+    if (response.status == L"code" && !_microsoftTransaction.empty())
+    {
+        state.step = Step::Code;
+        state.error = response.message;
+        return state;
+    }
+
+    const std::wstring who = _pszQualifiedUserName ? _pszQualifiedUserName : L"";
+    if (response.status == L"accepted" && response.error.empty())
+    {
+        RecordSecondFactor();
+        CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, true, L"Microsoft MFA accepted by the server");
+        state.step = Step::Accepted;
+        return state;
+    }
+    _microsoftTransaction.clear();
+    state.error = !response.message.empty() ? response.message
+                : response.reached_server   ? L"Microsoft MFA is not available right now. Try again."
+                                            : L"The DoubleCheck server cannot be reached. Microsoft MFA needs it.";
+    CredentialUtilityManager::GetInstance().LogAuthenticationAttempt(who, false,
+        L"Microsoft MFA failed - " + (response.error.empty() ? state.error : response.error));
+    return state;
 }
 
 void CustomCredential::CodeWindowFinished(CodePrompt::Result result)
@@ -1963,6 +2029,8 @@ HRESULT CustomCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIALI
                             goto SerializeCredentials;
                         } else if (response.technician_required) {
                             isRegistered = true; // LAPS-managed account: the technician's code is asked below
+                        } else if (response.microsoft_mfa) {
+                            isRegistered = true; // Microsoft has the account's second factor
                         }
                     }
                 } else {

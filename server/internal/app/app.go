@@ -17,6 +17,7 @@ import (
 
 	"github.com/Jackolix/DoubleCheck/server/internal/clientmsi"
 	"github.com/Jackolix/DoubleCheck/server/internal/config"
+	"github.com/Jackolix/DoubleCheck/server/internal/entra"
 	"github.com/Jackolix/DoubleCheck/server/internal/secrets"
 	"github.com/Jackolix/DoubleCheck/server/internal/store"
 )
@@ -43,12 +44,17 @@ type App struct {
 	PasswordCost int
 
 	directory DirectoryConnector
+	microsoft microsoftSignIns
+	// Entra signs users in at Microsoft; tests replace its address.
+	Entra *entra.Client
 }
 
 // New creates an App.
 func New(st *store.Store, keys *secrets.Keyring, cfg *config.Config, log *slog.Logger) *App {
-	return &App{Store: st, Keys: keys, Cfg: cfg, Log: log, Now: store.Now, PasswordCost: bcryptCost,
-		ReleaseURL: latestReleaseURL, directory: defaultConnector{}}
+	a := &App{Store: st, Keys: keys, Cfg: cfg, Log: log, Now: store.Now, PasswordCost: bcryptCost,
+		ReleaseURL: latestReleaseURL, directory: defaultConnector{}, microsoft: newMicrosoftSignIns()}
+	a.Entra = &entra.Client{Now: func() time.Time { return a.Now() }}
+	return a
 }
 
 // Mode returns the deployment mode.

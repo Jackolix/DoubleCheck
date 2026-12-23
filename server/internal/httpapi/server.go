@@ -96,6 +96,7 @@ func New(a *app.App, web http.Handler) (http.Handler, error) {
 		}
 		http.NotFound(w, r)
 	})
+	h.phoneRoutes(root)
 	root.Handle("/", web)
 
 	return h.recoverer(h.requestInfo(securityHeaders(root))), nil

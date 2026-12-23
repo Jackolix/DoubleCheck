@@ -108,6 +108,23 @@ func (q *Q) SaveDirectoryConfig(ctx context.Context, c *DirectoryConfig) error {
 	return err
 }
 
+func (q *Q) GetMicrosoftMFAConfig(ctx context.Context, tenantID string) (*MicrosoftMFAConfig, error) {
+	var c MicrosoftMFAConfig
+	return &c, q.get(ctx, &c, `SELECT * FROM microsoft_mfa_configs WHERE tenant_id = ?`, tenantID)
+}
+
+func (q *Q) SaveMicrosoftMFAConfig(ctx context.Context, c *MicrosoftMFAConfig) error {
+	_, err := q.exec(ctx, `INSERT INTO microsoft_mfa_configs (tenant_id, enabled, mode, entra_tenant_id, client_id, server,
+			timeout_seconds, allow_unsigned, secret, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (tenant_id) DO UPDATE SET enabled = excluded.enabled, mode = excluded.mode,
+			entra_tenant_id = excluded.entra_tenant_id, client_id = excluded.client_id, server = excluded.server,
+			timeout_seconds = excluded.timeout_seconds, allow_unsigned = excluded.allow_unsigned,
+			secret = excluded.secret, updated_at = excluded.updated_at`,
+		c.TenantID, c.Enabled, c.Mode, c.EntraTenantID, c.ClientID, c.Server, c.TimeoutSeconds, c.AllowUnsigned, c.Secret, c.UpdatedAt)
+	return err
+}
+
 // ListEnabledDirectoryConfigs returns sync configs of all tenants with sync enabled.
 func (q *Q) ListEnabledDirectoryConfigs(ctx context.Context) ([]DirectoryConfig, error) {
 	var cs []DirectoryConfig

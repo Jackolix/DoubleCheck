@@ -45,6 +45,8 @@ clock) with every request; the difference is the machine's
 | `POST /client/config` | The current policy |
 | `POST /client/users/status` | What the sign-in screen should ask this user for |
 | `POST /client/auth/verify` | Check a code; optionally returns the offline secret |
+| `POST /client/auth/microsoft/start` | Have Microsoft ask the user for the second factor |
+| `POST /client/auth/microsoft/continue` | Where that stands; with `otp_code`, hands in the code Microsoft asked for |
 | `POST /client/enroll/otp` | Start enrolling an authenticator app or YubiKey OATH credential |
 | `POST /client/enroll/yubikey-otp` | Start enrolling a YubiKey in Yubico OTP mode |
 | `POST /client/enroll/verify` | Activate the pending factor with a first code |
@@ -73,6 +75,16 @@ the server cannot be reached. `unlock_mode`, `unlock_minutes` and
 `technician_required` for a LAPS-managed account in *technician's code* mode.
 The client then sends the technician's user name as `technician` with
 `/client/auth/verify`.
+
+A client that knows Microsoft MFA sends `microsoft_mfa: true` with the status
+request, and gets `microsoft_mfa: true` for an account that can use it. It then
+calls `start` and asks `continue` about once a second until `status` is
+`accepted` or `rejected`; with `code`, it asks the user for a code. While `waiting`, `qr`
+holds the QR code to show, if the user has to sign in on the phone. That code opens
+`/m/<token>`, a page of the server for the phone, and Microsoft sends the browser back to
+`/microsoft/callback`. Neither is part of the API. A client that
+does not send it gets `require_setup` without `can_enroll` for an account with no
+other second factor, and refuses the sign-in.
 
 ## Console endpoints
 

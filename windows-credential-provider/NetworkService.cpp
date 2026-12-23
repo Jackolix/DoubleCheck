@@ -678,7 +678,7 @@ std::wstring NetworkService::CreateJsonFromUserStatusRequest(const UserStatusReq
          << L"\"machine_guid\":\"" << EscapeJsonString(request.machine_guid) << L"\","
          << AccountJson(request.account);
     if (*place) json << L",\"place\":\"" << place << L"\"";
-    json << L"}";
+    json << L",\"microsoft_mfa\":true}"; // this client can ask for it
          
     std::wstring jsonStr = json.str();
     OutputDebugStringW((L"[2FA-DEBUG] Final JSON: " + jsonStr + L"\n").c_str());
@@ -774,6 +774,34 @@ bool NetworkService::SyncRecoveryCode() {
         appLogger.LogInfo(L"Stored a new recovery code", L"NetworkService");
     }
     return true;
+}
+
+MicrosoftMfaResponse NetworkService::StartMicrosoftMfa(const AccountIdentity& account) {
+    return SendMicrosoftMfa(L"/client/auth/microsoft/start", L"{" + AccountJson(account) + L"}");
+}
+
+MicrosoftMfaResponse NetworkService::ContinueMicrosoftMfa(const std::wstring& transactionId, const std::wstring& otpCode) {
+    std::wstring json = L"{\"transaction_id\":\"" + EscapeJsonString(transactionId) + L"\"";
+    if (!otpCode.empty()) json += L",\"otp_code\":\"" + EscapeJsonString(otpCode) + L"\"";
+    return SendMicrosoftMfa(L"/client/auth/microsoft/continue", json + L"}");
+}
+
+MicrosoftMfaResponse NetworkService::SendMicrosoftMfa(const wchar_t* path, const std::wstring& json) {
+    MicrosoftMfaResponse response;
+    if (!initialized_ && !Initialize()) {
+        return response;
+    }
+    std::wstring jsonResponse;
+    const bool ok = SendHttpRequest(serverPath_ + path, json, jsonResponse);
+    response.reached_server = serverAnswered_;
+    if (ok && serverAnswered_) {
+        response.transaction_id = JsonStringValue(jsonResponse, L"transaction_id");
+        response.status = JsonStringValue(jsonResponse, L"status");
+        response.error = JsonStringValue(jsonResponse, L"error");
+        response.message = JsonStringValue(jsonResponse, L"message");
+        response.qr = JsonStringValue(jsonResponse, L"qr");
+    }
+    return response;
 }
 
 bool NetworkService::ParseAuthResponse(const std::wstring& jsonResponse, AuthResponse& response) {
@@ -1059,6 +1087,8 @@ bool NetworkService::ParseUserStatusResponse(const std::wstring& jsonResponse, U
         response.can_skip_setup = jsonResponse.find(L"\"can_skip_setup\":false") == std::wstring::npos;
         response.is_locked = jsonResponse.find(L"\"is_locked\":true") != std::wstring::npos;
         response.message = JsonStringValue(jsonResponse, L"message");
+
+        response.microsoft_mfa = jsonResponse.find(L"\"microsoft_mfa\":true") != std::wstring::npos;
 
         // LAPS-managed account, and when the policy asks at each place
         response.technician_required = jsonResponse.find(L"\"technician_required\":true") != std::wstring::npos;

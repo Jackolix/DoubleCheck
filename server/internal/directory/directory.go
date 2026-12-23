@@ -329,7 +329,7 @@ func FetchEntraGroupMembers(ctx context.Context, client *http.Client, cfg EntraC
 // the UPN before the @.
 func mapEntraUser(gu graphUser, domain string) User {
 	u := User{ExternalID: gu.ID, DisplayName: gu.DisplayName, Email: gu.Mail, Enabled: gu.AccountEnabled == nil || *gu.AccountEnabled,
-		SID: strings.ToUpper(gu.OnPremisesSID), EntraSID: entraSID(gu.ID)}
+		SID: strings.ToUpper(gu.OnPremisesSID), EntraSID: EntraSID(gu.ID)}
 	if u.Email == "" {
 		u.Email = gu.UserPrincipalName
 	}
@@ -349,9 +349,9 @@ func mapEntraUser(gu graphUser, domain string) User {
 	return u
 }
 
-// entraSID returns the SID Windows gives an Entra ID account on Entra-joined
+// EntraSID returns the SID Windows gives an Entra ID account on Entra-joined
 // devices: S-1-12-1- and the object ID read as four little-endian numbers.
-func entraSID(objectID string) string {
+func EntraSID(objectID string) string {
 	id, err := uuid.Parse(objectID)
 	if err != nil {
 		return ""

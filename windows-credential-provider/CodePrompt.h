@@ -1,7 +1,8 @@
 //
 // CodePrompt.h - the window that asks for the second factor: a YubiKey that the
-// client reads itself, a 6-digit code in six boxes, or the machine's recovery
-// code in one field.
+// client reads itself, a 6-digit code in six boxes, the machine's recovery
+// code in one field, or Microsoft's MFA (a QR code for the phone, a notification
+// there, or a code).
 //
 // LogonUI draws the fields of a tile itself and knows only plain text fields.
 // This window looks like the password field, takes its place on the tile, and is transparent otherwise. For everything else (a
@@ -43,13 +44,38 @@ struct KeyReader {
     std::function<std::wstring()> read;  // the code, after the touch; empty if the key gave none
 };
 
+// Where a sign-in with Microsoft's MFA stands
+struct MicrosoftState {
+    enum class Step {
+        Waiting,  // for the user to approve it on the phone; ask again in a second
+        Code,     // the user has to type a code; with error, the last one was wrong
+        Accepted,
+        Failed    // over, error says why
+    };
+    Step step = Step::Failed;
+    std::wstring error;
+    // Waiting only: the QR code that the user scans, its squares row by row, '1'
+    // for dark. Empty when the phone asks by itself.
+    std::wstring qr;
+};
+
+// Asks the server about it. Runs while the window waits, on its thread.
+struct Microsoft {
+    std::function<MicrosoftState()> start;                         // also to start again
+    std::function<MicrosoftState(const std::wstring& code)> next;  // with a code, or empty to only ask
+};
+
 struct Request {
-    Check checkCode;     // gets six digits
+    Check checkCode;     // gets six digits. Empty if the user has no such code: then microsoft is set.
     Check checkRecovery; // gets a text that looks like a recovery code (RecoveryCode.h)
 
     // With a YubiKey the window asks for it first. key is called for every try.
     std::function<KeyReader()> key;
     Check checkKey;
+
+    // Microsoft's MFA, if the account can use it: next to the others, or the
+    // only second factor
+    Microsoft microsoft;
 };
 
 // Called once, when the window has closed by itself

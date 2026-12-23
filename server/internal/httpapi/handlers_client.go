@@ -9,6 +9,8 @@ import (
 
 	"github.com/Jackolix/DoubleCheck/server/internal/api"
 	"github.com/Jackolix/DoubleCheck/server/internal/app"
+	"github.com/Jackolix/DoubleCheck/server/internal/otp"
+	"github.com/Jackolix/DoubleCheck/server/internal/store"
 )
 
 // clientFailure turns an app.ClientFailure into the (success=false) fields
@@ -123,7 +125,14 @@ func (h *Handler) ClientUserStatus(ctx context.Context, req api.ClientUserStatus
 	if st.User != nil {
 		out.UserId = &st.User.ID
 	}
+	if st.MicrosoftMFA && deref(b.MicrosoftMfa) {
+		// This client knows Microsoft MFA, which needs no setup here.
+		out.MicrosoftMfa, out.RequireSetup = ptr(true), false
+	}
 	for _, t := range st.Policy.AllowedMethods {
+		if t == store.MethodMicrosoft {
+			continue // nothing to enroll
+		}
 		out.AllowedMethodTypes = append(out.AllowedMethodTypes, api.MethodType(t))
 	}
 	for _, m := range st.Methods {
@@ -175,6 +184,49 @@ func (h *Handler) ClientVerify(ctx context.Context, req api.ClientVerifyRequestO
 		out.OfflineSecret, out.OfflineMethodId, out.OfflineMaxDays = &res.OfflineSecret, &res.Method.ID, &res.OfflineMaxDays
 	}
 	return api.ClientVerify200JSONResponse(out), nil
+}
+
+func (h *Handler) ClientMicrosoftStart(ctx context.Context, req api.ClientMicrosoftStartRequestObject) (api.ClientMicrosoftStartResponseObject, error) {
+	b := req.Body
+	r, err := h.app.StartMicrosoftMFA(ctx, machineFrom(ctx), account(b.Username, b.Domain, b.AccountType, b.Sid, b.LapsManaged), info(ctx).IP)
+	out, err := microsoftSignIn(r, err)
+	if err != nil {
+		return nil, err
+	}
+	return api.ClientMicrosoftStart200JSONResponse(out), nil
+}
+
+func (h *Handler) ClientMicrosoftContinue(ctx context.Context, req api.ClientMicrosoftContinueRequestObject) (api.ClientMicrosoftContinueResponseObject, error) {
+	r, err := h.app.ContinueMicrosoftMFA(machineFrom(ctx), req.Body.TransactionId.String(), deref(req.Body.OtpCode))
+	out, err := microsoftSignIn(r, err)
+	if err != nil {
+		return nil, err
+	}
+	return api.ClientMicrosoftContinue200JSONResponse(out), nil
+}
+
+// microsoftSignIn converts the state of a sign-in. success is false once it
+// failed, and when the last code was wrong.
+func microsoftSignIn(r *app.MicrosoftSignIn, err error) (api.ClientMicrosoftSignIn, error) {
+	if code, msg, ok := clientFailure(err); ok {
+		return api.ClientMicrosoftSignIn{Error: &code, Message: &msg, Status: ptr(api.ClientMicrosoftSignInStatusRejected)}, nil
+	}
+	if err != nil {
+		return api.ClientMicrosoftSignIn{}, err
+	}
+	out := api.ClientMicrosoftSignIn{Success: r.Code == "", TransactionId: &r.ID, Status: ptr(api.ClientMicrosoftSignInStatus(r.Status)),
+		LockedUntil: r.LockedUntil, RemainingAttempts: r.RemainingAttempts}
+	if r.Code != "" {
+		out.Error, out.Message = &r.Code, &r.Message
+	}
+	if r.URL != "" && r.Status == app.MicrosoftWaiting {
+		qr, err := otp.QRModules(r.URL)
+		if err != nil {
+			return api.ClientMicrosoftSignIn{}, err
+		}
+		out.Qr = &qr
+	}
+	return out, nil
 }
 
 func (h *Handler) ClientRecoveryCode(ctx context.Context, req api.ClientRecoveryCodeRequestObject) (api.ClientRecoveryCodeResponseObject, error) {

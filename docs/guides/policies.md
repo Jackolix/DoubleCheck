@@ -17,7 +17,7 @@ rules for terminal servers.
 | Setting | Choices |
 |---|---|
 | Who needs a second factor | *Everyone*; *Enrolled users only* (for a rollout); *Nobody* |
-| Allowed second factors | Authenticator app, YubiKey (time-based, counter, touch) |
+| Allowed second factors | Authenticator app, YubiKey (time-based, counter, touch), and [Microsoft MFA](microsoft-mfa.md) once it is set up |
 | When to ask for the code | For the computer and for Remote Desktop: at sign-in and at unlocking. See [below](#when-to-ask-for-the-code) |
 | Offline sign-in | Allowed or not, only with a TPM, and for how many days. See [Offline sign-in](offline-sign-in.md) |
 

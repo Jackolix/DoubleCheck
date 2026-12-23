@@ -29,6 +29,7 @@ server.
 - [The console](guides/administration.md): overview, administrators and roles, console sign-in, activity.
 - [Policies](guides/policies.md): who is asked for a second factor, where and how often.
 - [Second factors](guides/second-factors.md): authenticator apps, YubiKey OATH and Yubico OTP.
+- [Microsoft MFA](guides/microsoft-mfa.md): users sign in with the MFA they already have at Microsoft, on their phone or through a Network Policy Server.
 - [Offline sign-in](guides/offline-sign-in.md): how laptops sign in without the server, and what that trusts.
 - [Directory sync](guides/directory-sync.md): Active Directory and Entra ID.
 - [When nobody can sign in](guides/recovery.md): what to prepare, the ways into a PC, and the recovery script.

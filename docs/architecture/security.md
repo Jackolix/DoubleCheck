@@ -76,6 +76,8 @@ Besides its database, the server opens only these connections:
 | To | When | What it sends |
 |---|---|---|
 | Your domain controllers, or Microsoft Entra ID (`login.microsoftonline.com`, `graph.microsoft.com`) | Only with [directory sync](../guides/directory-sync.md) set up | The credentials you entered for it, and queries for users and groups |
+| `login.microsoftonline.com` | Only with [Microsoft MFA](../guides/microsoft-mfa.md) on the phone | Nothing about users: it fetches Microsoft's public keys. The phone's browser signs in there itself |
+| Your Network Policy Server (RADIUS, UDP) | Only with Microsoft MFA through such a server | The name of the user who signs in, and the code Microsoft asked for. Never the Windows password |
 | GitHub (`api.github.com`) | Once a day, unless you [turn it off](../guides/administration.md#new-server-versions) | A request for the latest DoubleCheck release |
 
 The request to GitHub has no host name, ID, version or number of users, and its
@@ -280,6 +282,24 @@ handed to DoubleCheck, which asks only for the second factor.
   refuses users without a second factor. The limit needs client 2.6.0 or later;
   older clients keep offering *Set up later*. It applies at sign-ins, not when
   a session is unlocked, and not to sign-in options that bypass DoubleCheck.
+- **Microsoft MFA on the phone trusts Microsoft's signed answer.** It counts only with
+  a valid signature, for this tenant, app and sign-in, for the account at the PC (by its
+  ID, not its name), with MFA done, once, and while the PC waits. It must come from the
+  browser whose user pressed the button on the page that names the PC. What remains:
+  someone who knows the password can send the link to the user and hope that they press the
+  button and sign in, and a phone whose browser stays signed in at Microsoft may not be asked
+  for MFA again. See [its limits](../guides/microsoft-mfa.md#limits-of-the-sign-in-on-the-phone).
+- **Microsoft MFA through a Network Policy Server is as safe as that server.** It is set to accept
+  users without checking a password, so without Microsoft's extension it would
+  accept everyone. DoubleCheck refuses every answer while the server accepts a user
+  that does not exist, and an approval that comes faster than a person can tap.
+  A server that refuses unknown users by itself and lost its extension
+  is noticed by the second check only. See
+  [Microsoft MFA](../guides/microsoft-mfa.md#how-doublecheck-notices-a-server-that-does-not-ask).
+- **A notification can be approved by mistake.** Microsoft's extension
+  asks users of Microsoft Authenticator for a code, unless it is set to send notifications
+  or the user has no code set up. A notification shows no number to compare, so someone
+  who knows the password can hope for a thoughtless tap. Refused notifications count as wrong codes and lock the account.
 - **Offline secrets on machines without a TPM** can be read by local
   administrators of that machine. Require a TPM for offline sign-in.
 - **Rate limits are per replica.** With N replicas an attacker gets N times the

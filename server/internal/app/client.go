@@ -286,7 +286,12 @@ type UserStatus struct {
 	TouchPolicy        string
 	LocalSecretAllowed bool
 	Policy             Policy // the policy that applies to the account
-	Technician         bool   // LAPS-managed account: ask who is signing in, and for their code
+	// MicrosoftMFA: Microsoft can ask the account for its second factor
+	// (StartMicrosoftMFA). An account without a factor of its own has
+	// RequireSetup and no CanEnroll then, which a client that does not know
+	// Microsoft MFA refuses.
+	MicrosoftMFA bool
+	Technician   bool // LAPS-managed account: ask who is signing in, and for their code
 }
 
 // UserStatus evaluates the policy for a Windows account that signs in at a
@@ -309,7 +314,12 @@ func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account, p
 	if errors.Is(err, store.ErrNotFound) {
 		st.TwoFA = st.Policy.Enforcement == EnforceAllUsers && st.Policy.asks(place)
 		st.RequireSetup = st.TwoFA
-		st.CanEnroll = st.TwoFA && acc.mayEnrollUnknown(s)
+		if acc.mayEnrollUnknown(s) {
+			if st.MicrosoftMFA, err = a.microsoftAvailable(ctx, ms.Tenant.ID, st.Policy, acc, nil); err != nil {
+				return nil, err
+			}
+		}
+		st.CanEnroll = st.TwoFA && acc.mayEnrollUnknown(s) && !st.MicrosoftMFA && st.Policy.enrollable()
 		return st, a.applyEnrollmentLimit(ctx, ms, s, acc, st)
 	}
 	if err != nil {
@@ -354,7 +364,10 @@ func (a *App) UserStatus(ctx context.Context, ms *MachineSession, acc Account, p
 		st.TwoFA, st.Locked, st.LockedUntil = false, false, nil
 	}
 	st.RequireSetup = st.TwoFA && !has
-	st.CanEnroll = !has && s.SelfEnrollment
+	if st.MicrosoftMFA, err = a.microsoftAvailable(ctx, ms.Tenant.ID, p, acc, u); err != nil {
+		return nil, err
+	}
+	st.CanEnroll = !has && s.SelfEnrollment && !st.MicrosoftMFA && p.enrollable()
 	st.CanAddMethods = has && s.SelfServiceMethods && !st.Locked
 	if has {
 		st.Primary = &st.Methods[0]
@@ -650,6 +663,13 @@ var auditReasons = map[string]string{
 	"METHOD_NOT_REGISTERED": "Rejected: no second factor enrolled",
 	"INVALID_CODE":          "Wrong code",
 	"LOCKED_NOW":            "Wrong code; account locked",
+
+	"MICROSOFT_REJECTED":      "Microsoft MFA refused: declined, not answered, or not set up for this account",
+	"MICROSOFT_TIMEOUT":       "Microsoft MFA: the Network Policy Server did not answer in time",
+	"MICROSOFT_UNAVAILABLE":   "Microsoft MFA: the Network Policy Server could not be asked",
+	"MICROSOFT_WRONG_ACCOUNT": "Microsoft MFA: signed in on the phone with another account",
+	"MICROSOFT_NO_MFA":        "Microsoft MFA: Microsoft did not ask for a second factor, or did not say so",
+	"MICROSOFT_UNPROTECTED":   "Microsoft MFA: the Network Policy Server accepts sign-ins without asking for a second factor",
 }
 
 // candidateMethods returns the methods a code may belong to, best guess first.
@@ -751,9 +771,18 @@ func (a *App) enrollUser(ctx context.Context, ms *MachineSession, s Settings, in
 	if !p.MethodAllowed(methodType) {
 		return nil, clientFail("METHOD_NOT_ALLOWED", "This kind of second factor is not allowed by your organization.")
 	}
+	// Microsoft's MFA is a second factor the account has already, also when
+	// this machine's policy does not use it.
+	microsoft, err := a.microsoftAnywhere(ctx, s, ms.Tenant.ID, in.Account, u)
+	if err != nil {
+		return nil, err
+	}
 	if unknown {
 		if !in.mayEnrollUnknown(s) {
 			return nil, clientFail("USER_NOT_FOUND", "This account is not known to DoubleCheck. Ask your administrator.")
+		}
+		if microsoft {
+			return nil, clientFail("ENROLLMENT_CODE_REQUIRED", "Ask your administrator for an enrollment code to add another second factor.")
 		}
 		u = a.newAccountUser(ms, in.Account)
 		if err := a.Store.CreateUser(ctx, u); err != nil {
@@ -776,7 +805,7 @@ func (a *App) enrollUser(ctx context.Context, ms *MachineSession, s Settings, in
 	if err != nil {
 		return nil, err
 	}
-	if len(active) > 0 || !s.SelfEnrollment {
+	if len(active) > 0 || microsoft || !s.SelfEnrollment {
 		// Adding a factor next to an existing one (or when self-service is
 		// off) needs a one-time code from an administrator; otherwise anyone
 		// who knows the password could add their own second factor.

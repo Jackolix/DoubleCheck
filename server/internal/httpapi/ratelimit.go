@@ -22,18 +22,23 @@ var (
 		"loginMfa":       {6 * time.Second, 10},
 		"runSetup":       {6 * time.Second, 5},
 		"clientRegister": {2 * time.Second, 30},
+		// Three requests per sign-in; phones of a company can share an address
+		"microsoftPhone": {200 * time.Millisecond, 150},
 	}
 	// Per machine, for operations that check codes.
 	machineLimits = map[string]limit{
-		"clientVerify":           {2 * time.Second, 20},
-		"clientEnrollOtp":        {6 * time.Second, 10},
-		"clientEnrollYubikeyOtp": {6 * time.Second, 10},
-		"clientEnrollVerify":     {3 * time.Second, 10},
-		"clientEnrollConfirm":    {6 * time.Second, 10},
-		"clientLogs":             {10 * time.Second, 10},
-		"clientRecoveryCode":     {6 * time.Second, 10},
-		"clientUpdate":           {10 * time.Second, 10},
-		"clientUpdateMsi":        {60 * time.Second, 5},
+		"clientVerify":         {2 * time.Second, 20},
+		"clientMicrosoftStart": {10 * time.Second, 6},
+		// Clients ask once a second
+		"clientMicrosoftContinue": {500 * time.Millisecond, 30},
+		"clientEnrollOtp":         {6 * time.Second, 10},
+		"clientEnrollYubikeyOtp":  {6 * time.Second, 10},
+		"clientEnrollVerify":      {3 * time.Second, 10},
+		"clientEnrollConfirm":     {6 * time.Second, 10},
+		"clientLogs":              {10 * time.Second, 10},
+		"clientRecoveryCode":      {6 * time.Second, 10},
+		"clientUpdate":            {10 * time.Second, 10},
+		"clientUpdateMsi":         {60 * time.Second, 5},
 	}
 	// Every API call, per client IP.
 	globalLimit = limit{50 * time.Millisecond, 200}

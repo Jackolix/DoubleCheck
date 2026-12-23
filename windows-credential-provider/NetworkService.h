@@ -60,6 +60,16 @@ struct AuthResponse {
     int offline_max_days = 0;      // 0 = no limit
 };
 
+// Where a sign-in with Microsoft's MFA stands
+struct MicrosoftMfaResponse {
+    bool reached_server = false;
+    std::wstring transaction_id;
+    std::wstring status;   // "waiting", "code", "accepted" or "rejected"; empty without a valid answer
+    std::wstring error;    // machine-readable reason
+    std::wstring message;  // for the user
+    std::wstring qr;       // while waiting: the QR code to show, if the user has to scan one
+};
+
 // TOTP Registration request
 struct TOTPRegistrationRequest {
     AccountIdentity account;
@@ -169,6 +179,9 @@ struct UserStatusResponse {
     // The server answered (IsServerAnswer). Rules for an unreachable server apply only when false.
     bool reached_server = false;
 
+    // Microsoft can ask the account for its MFA (StartMicrosoftMfa)
+    bool microsoft_mfa = false;
+
     // LAPS-managed account: ask who is signing in, and for a code of their second factor
     bool technician_required = false;
 
@@ -229,6 +242,11 @@ public:
     // Sets config.unknown_machine when the credential is no longer valid.
     bool SendHeartbeat(const MachineRegistrationRequest& machine, MachineRegistrationResponse& config);
     
+    // Has Microsoft ask the user of the account for the second factor, and
+    // tells how that goes; otpCode answers status "code".
+    MicrosoftMfaResponse StartMicrosoftMfa(const AccountIdentity& account);
+    MicrosoftMfaResponse ContinueMicrosoftMfa(const std::wstring& transactionId, const std::wstring& otpCode);
+
     // User status check
     bool CheckUserStatus(const UserStatusRequest& request, UserStatusResponse& response);
     
@@ -282,6 +300,7 @@ private:
     std::wstring CreateJsonFromMachineRequest(const MachineRegistrationRequest& request);
     std::wstring CreateJsonFromUserStatusRequest(const UserStatusRequest& request);
     std::wstring CreateJsonFromYubiKeyOATHRequest(const YubiKeyOATHRegistrationRequest& request);
+    MicrosoftMfaResponse SendMicrosoftMfa(const wchar_t* path, const std::wstring& json);
     bool ParseAuthResponse(const std::wstring& jsonResponse, AuthResponse& response);
     bool ParseMachineResponse(const std::wstring& jsonResponse, MachineRegistrationResponse& response);
     bool ParseTOTPResponse(const std::wstring& jsonResponse, TOTPRegistrationResponse& response);

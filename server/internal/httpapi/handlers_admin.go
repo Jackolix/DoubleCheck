@@ -398,6 +398,49 @@ func toServerUpdate(u app.ServerUpdate) api.ServerUpdate {
 
 // ------------------------------------------------------------- directory
 
+func (h *Handler) GetMicrosoftMfaConfig(ctx context.Context, _ api.GetMicrosoftMfaConfigRequestObject) (api.GetMicrosoftMfaConfigResponseObject, error) {
+	c, err := h.app.GetMicrosoftMFA(ctx, actor(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return api.GetMicrosoftMfaConfig200JSONResponse(toMicrosoftMFA(c)), nil
+}
+
+func (h *Handler) UpdateMicrosoftMfaConfig(ctx context.Context, req api.UpdateMicrosoftMfaConfigRequestObject) (api.UpdateMicrosoftMfaConfigResponseObject, error) {
+	b := req.Body
+	c, err := h.app.SaveMicrosoftMFA(ctx, actor(ctx), fromMicrosoftMFA(*b))
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateMicrosoftMfaConfig200JSONResponse(toMicrosoftMFA(c)), nil
+}
+
+func (h *Handler) TestMicrosoftMfaConfig(ctx context.Context, req api.TestMicrosoftMfaConfigRequestObject) (api.TestMicrosoftMfaConfigResponseObject, error) {
+	b := req.Body
+	t, err := h.app.TestMicrosoftMFA(ctx, actor(ctx), fromMicrosoftMFA(api.MicrosoftMfaConfigInput{Enabled: b.Enabled,
+		Mode: api.MicrosoftMfaMode(b.Mode), EntraTenantId: b.EntraTenantId, ClientId: b.ClientId, Server: b.Server,
+		TimeoutSeconds: b.TimeoutSeconds, AllowUnsigned: b.AllowUnsigned, Secret: b.Secret}), deref(b.Username))
+	if err != nil {
+		return nil, err
+	}
+	out := api.TestMicrosoftMfaConfig200JSONResponse{Ok: t.OK, Message: t.Message}
+	if t.URL != "" {
+		out.Url = &t.URL
+	}
+	return out, nil
+}
+
+func fromMicrosoftMFA(b api.MicrosoftMfaConfigInput) app.MicrosoftMFASettings {
+	return app.MicrosoftMFASettings{Enabled: b.Enabled, Mode: string(b.Mode), EntraTenantID: b.EntraTenantId, ClientID: b.ClientId,
+		Server: b.Server, TimeoutSeconds: b.TimeoutSeconds, AllowUnsigned: b.AllowUnsigned, Secret: b.Secret}
+}
+
+func toMicrosoftMFA(c *app.MicrosoftMFASettings) api.MicrosoftMfaConfig {
+	return api.MicrosoftMfaConfig{Enabled: c.Enabled, Mode: api.MicrosoftMfaMode(c.Mode), EntraTenantId: c.EntraTenantID,
+		ClientId: c.ClientID, RedirectUri: c.RedirectURI, Server: c.Server, TimeoutSeconds: c.TimeoutSeconds,
+		AllowUnsigned: c.AllowUnsigned, HasSecret: c.HasSecret}
+}
+
 func (h *Handler) GetDirectoryConfig(ctx context.Context, _ api.GetDirectoryConfigRequestObject) (api.GetDirectoryConfigResponseObject, error) {
 	ds, err := h.app.GetDirectory(ctx, actor(ctx))
 	if err != nil {

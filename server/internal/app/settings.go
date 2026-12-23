@@ -196,7 +196,9 @@ type PolicyGroup struct {
 // DefaultPolicyName is shown for the settings that apply when no policy matches.
 const DefaultPolicyName = "Default"
 
-// AllMethodTypes lists every supported method type.
+// AllMethodTypes lists every method type that users enroll here. Policies can
+// also allow store.MethodMicrosoft, which is never on by default: it needs a
+// setup at Microsoft (see microsoft.go).
 var AllMethodTypes = []string{store.MethodTOTP, store.MethodYubiKeyTOTP, store.MethodYubiKeyHOTP, store.MethodYubiKeyOTP}
 
 // DefaultSettings are used for new tenants and missing fields.
@@ -303,6 +305,12 @@ func (s Settings) anyoneAsked(machineID, place string) bool {
 	return s.DefaultPolicy().asks(place)
 }
 
+// anyPolicyAllows reports whether some policy allows a method type.
+func (s Settings) anyPolicyAllows(t string) bool {
+	return s.DefaultPolicy().MethodAllowed(t) ||
+		slices.ContainsFunc(s.Policies, func(p Policy) bool { return p.MethodAllowed(t) })
+}
+
 // GroupKey is how directory group IDs are compared and stored: distinguished
 // names and object IDs are both case-insensitive.
 func GroupKey(id string) string { return strings.ToLower(strings.TrimSpace(id)) }
@@ -334,7 +342,7 @@ func (p *Policy) validate() error {
 		return Invalid("allow at least one method type")
 	}
 	for _, m := range p.AllowedMethods {
-		if !slices.Contains(AllMethodTypes, m) {
+		if m != store.MethodMicrosoft && !slices.Contains(AllMethodTypes, m) {
 			return Invalid("unknown method type %q", m)
 		}
 	}
@@ -483,6 +491,13 @@ func (a *App) UpdateSettings(ctx context.Context, actor Actor, s Settings) (Sett
 		return Settings{}, err
 	}
 	old := parseSettings(t.Settings)
+	if s.anyPolicyAllows(store.MethodMicrosoft) {
+		if c, err := a.microsoftConfig(ctx, t.ID); err != nil {
+			return Settings{}, err
+		} else if c == nil {
+			return Settings{}, Invalid("set up and turn on Microsoft MFA in the settings before a policy allows it")
+		}
+	}
 	if err := a.nameMachines(ctx, t.ID, s.Policies); err != nil {
 		return Settings{}, err
 	}

@@ -15,7 +15,7 @@ Invalid settings stop the server with a list of all problems.
 | `DOUBLECHECK_LISTEN` | `:8080` | Listen address |
 | `DOUBLECHECK_TLS_CERT` | | PEM certificate (chain) file; enables HTTPS together with `_KEY` |
 | `DOUBLECHECK_TLS_KEY` | | PEM private key file |
-| `DOUBLECHECK_PUBLIC_URL` | | How browsers reach the server, e.g. `https://2fa.example.com`. `https://` turns on secure cookies. |
+| `DOUBLECHECK_PUBLIC_URL` | | How browsers reach the server, e.g. `https://2fa.example.com`. `https://` turns on secure cookies. Needed for [Microsoft MFA on the phone](../guides/microsoft-mfa.md#sign-in-on-the-phone). |
 | `DOUBLECHECK_BASE_DOMAIN` | | Multi mode, optional: tenants can also be opened at `<short name>.<base domain>` |
 | `DOUBLECHECK_TRUSTED_PROXIES` | | Comma-separated IPs/CIDRs whose `X-Forwarded-For` and `X-Forwarded-Host` are trusted |
 | `DOUBLECHECK_MASTER_KEY` | | Base64 32-byte master key (`doublecheck keygen`) |

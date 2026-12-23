@@ -5,10 +5,11 @@ import { toast } from "sonner"
 
 import { api, call, errorMessage, type Settings } from "@/api/client"
 import { ErrorNote, LoadingRows, Page } from "@/components/common"
+import { MicrosoftMfaFields } from "@/components/microsoft-mfa"
 import { checkHint, checkLabel } from "@/components/server-update"
 import { Choice, NumberField, Toggle } from "@/components/settings-fields"
 import { Button } from "@/components/ui/button"
-import { useRole } from "@/lib/session"
+import { useMeta, useRole } from "@/lib/session"
 
 function Group({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
   return (
@@ -47,6 +48,7 @@ const lapsAccounts = [
 export function SettingsPage() {
   const qc = useQueryClient()
   const { canWrite } = useRole()
+  const meta = useMeta()
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => call(api.GET("/settings")) })
   const [s, setS] = useState<Settings | null>(null)
   useEffect(() => {
@@ -164,6 +166,15 @@ export function SettingsPage() {
           <NumberField id="lock-n" label="Lock the account after" suffix="attempts" value={s.lockout_threshold} min={1} max={100} disabled={ro} onChange={(v) => set({ lockout_threshold: v })} />
           <NumberField id="lock-m" label="Keep it locked for" suffix="minutes" value={s.lockout_minutes} min={1} max={10080} disabled={ro} onChange={(v) => set({ lockout_minutes: v })} />
         </Group>
+
+        {meta.data?.mode === "single" && (
+          <Group
+            title="Microsoft MFA"
+            description="Users who already have Microsoft MFA sign in with it instead of setting up another code. This needs an app registration in Entra ID, or a Network Policy Server with Microsoft's MFA extension."
+          >
+            <MicrosoftMfaFields readOnly={ro} />
+          </Group>
+        )}
 
         <Group title="Machines">
           <Toggle
