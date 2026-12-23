@@ -4,13 +4,14 @@ import { useEffect, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
 import { toast } from "sonner"
 
-import { api, call, errorMessage, type User } from "@/api/client"
+import { api, call, errorMessage, type Schemas, type User } from "@/api/client"
 import { Empty, ErrorNote, LoadingRows, Page, Pager, Tag } from "@/components/common"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { relative, userKey } from "@/lib/format"
@@ -24,6 +25,12 @@ const filters = [
   ["disabled", "Disabled"],
 ] as const
 type Filter = (typeof filters)[number][0]
+
+const accountTypes: { value: Schemas["AccountType"]; label: string }[] = [
+  { value: "local", label: "Local" },
+  { value: "domain", label: "Active Directory" },
+  { value: "entra", label: "Entra ID" },
+]
 
 const sources: Record<string, string> = {
   manual: "Added by admin",
@@ -54,6 +61,8 @@ export function UsersPage() {
   const navigate = useNavigate()
   const { canWrite } = useRole()
   const status = (params.get("status") as Filter) || "all"
+  const accountType = accountTypes.find((t) => t.value === params.get("account_type"))?.value
+  const filtered = status !== "all" || !!accountType
   const page = Number(params.get("page") || 1)
   const [q, setQ] = useState(params.get("q") || "")
   const dq = useDebounced(q)
@@ -70,16 +79,16 @@ export function UsersPage() {
   }, [dq]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const users = useQuery({
-    queryKey: ["users", { status, page, q: dq }],
-    queryFn: () => call(api.GET("/users", { params: { query: { status, page, page_size: 50, q: dq || undefined } } })),
+    queryKey: ["users", { status, accountType, page, q: dq }],
+    queryFn: () => call(api.GET("/users", { params: { query: { status, account_type: accountType, page, page_size: 50, q: dq || undefined } } })),
     placeholderData: keepPreviousData,
   })
 
-  const setFilter = (f: string) => {
+  const setFilter = (key: "status" | "account_type", f: string) => {
     if (!f) return
     const p = new URLSearchParams(params)
-    if (f === "all") p.delete("status")
-    else p.set("status", f)
+    if (f === "all") p.delete(key)
+    else p.set(key, f)
     p.delete("page")
     setParams(p)
   }
@@ -101,13 +110,26 @@ export function UsersPage() {
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input className="pl-8" placeholder="Search name, domain or email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search users" />
         </div>
-        <ToggleGroup type="single" value={status} onValueChange={setFilter} variant="outline" size="sm" aria-label="Filter users">
+        <ToggleGroup type="single" value={status} onValueChange={(f) => setFilter("status", f)} variant="outline" size="sm" aria-label="Filter users">
           {filters.map(([v, l]) => (
             <ToggleGroupItem key={v} value={v} className="px-3">
               {l}
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
+        <Select value={accountType ?? "all"} onValueChange={(t) => setFilter("account_type", t)}>
+          <SelectTrigger className="w-48 bg-card" aria-label="Account type">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All account types</SelectItem>
+            {accountTypes.map((t) => (
+              <SelectItem key={t.value} value={t.value}>
+                {t.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
       {users.isPending ? (
@@ -115,8 +137,8 @@ export function UsersPage() {
       ) : users.error ? (
         <ErrorNote error={users.error} />
       ) : users.data.items.length === 0 ? (
-        <Empty title={dq || status !== "all" ? "No users match" : "No users yet"}>
-          {dq || status !== "all"
+        <Empty title={dq || filtered ? "No users match" : "No users yet"}>
+          {dq || filtered
             ? "Try a different search or filter."
             : "Users are added when they sign in on a machine with the DoubleCheck client, by directory sync, or by hand."}
         </Empty>

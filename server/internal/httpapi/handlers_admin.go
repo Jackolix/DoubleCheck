@@ -42,6 +42,7 @@ func (h *Handler) ListUsers(ctx context.Context, req api.ListUsersRequestObject)
 	if req.Params.Status != nil {
 		f.Status = string(*req.Params.Status)
 	}
+	f.AccountType = string(deref(req.Params.AccountType))
 	users, total, err := h.app.ListUsers(ctx, actor(ctx), f)
 	if err != nil {
 		return nil, err

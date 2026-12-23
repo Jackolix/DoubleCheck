@@ -255,6 +255,10 @@ paths:
         - name: status
           in: query
           schema: { $ref: "#/components/schemas/UserStatusFilter" }
+        - name: account_type
+          in: query
+          description: Only accounts of this type
+          schema: { $ref: "#/components/schemas/AccountType" }
         - { $ref: "#/components/parameters/Page" }
         - { $ref: "#/components/parameters/PageSize" }
       responses:

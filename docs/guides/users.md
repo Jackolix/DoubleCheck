@@ -25,6 +25,11 @@ and neither has anything to do with a domain account called `CORP\Administrator`
 Microsoft accounts signed in on a PC count as local accounts of that
 PC. Removing a PC also removes its local accounts.
 
+To list only one type, pick it next to the status filter under **Users**. Accounts
+added by hand count as Active Directory, also those from Entra ID, unless
+directory sync takes them over. So do hybrid accounts, which exist in Active
+Directory and are synchronized to Entra ID.
+
 Local accounts need no directory. DoubleCheck learns about one the first time
 it signs in on a protected PC, and then lists it under **Users** with the
 tag **Local**. Its second factors are stored on the server, like those of any

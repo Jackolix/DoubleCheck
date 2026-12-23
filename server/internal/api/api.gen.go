@@ -2147,10 +2147,13 @@ type UpdatePlatformServerUpdateJSONBody struct {
 
 // ListUsersParams defines parameters for ListUsers.
 type ListUsersParams struct {
-	Q        *string           `form:"q,omitempty" json:"q,omitempty"`
-	Status   *UserStatusFilter `form:"status,omitempty" json:"status,omitempty"`
-	Page     *Page             `form:"page,omitempty" json:"page,omitempty"`
-	PageSize *PageSize         `form:"page_size,omitempty" json:"page_size,omitempty"`
+	Q      *string           `form:"q,omitempty" json:"q,omitempty"`
+	Status *UserStatusFilter `form:"status,omitempty" json:"status,omitempty"`
+
+	// AccountType Only accounts of this type
+	AccountType *AccountType `form:"account_type,omitempty" json:"account_type,omitempty"`
+	Page        *Page        `form:"page,omitempty" json:"page,omitempty"`
+	PageSize    *PageSize    `form:"page_size,omitempty" json:"page_size,omitempty"`
 }
 
 // CreateAdminJSONRequestBody defines body for CreateAdmin for application/json ContentType.
@@ -3732,6 +3735,19 @@ func (siw *ServerInterfaceWrapper) ListUsers(w http.ResponseWriter, r *http.Requ
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "account_type" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "account_type", r.URL.Query(), &params.AccountType, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "account_type"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_type", Err: err})
 		}
 		return
 	}
@@ -9595,19 +9611,19 @@ var swaggerSpec = []string{
 	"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",
-	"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",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

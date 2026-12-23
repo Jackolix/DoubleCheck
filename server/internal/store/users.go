@@ -87,11 +87,12 @@ func (q *Q) FindUserByExternalID(ctx context.Context, tenantID, source, external
 
 // UserFilter selects users for the console list.
 type UserFilter struct {
-	Query  string
-	Status string // all, enrolled, not_enrolled, locked, disabled
-	Offset int
-	Limit  int
-	Now    time.Time
+	Query       string
+	Status      string // all, enrolled, not_enrolled, locked, disabled
+	AccountType string // AccountDomain, AccountEntra or AccountLocal; empty for all
+	Offset      int
+	Limit       int
+	Now         time.Time
 }
 
 const userCountsSelect = `SELECT u.*,
@@ -107,6 +108,10 @@ func (q *Q) ListUsers(ctx context.Context, tenantID string, f UserFilter) ([]Use
 			OR lower(u.display_name) LIKE ? ESCAPE '\' OR lower(u.email) LIKE ? ESCAPE '\')`)
 		p := likePattern(f.Query)
 		args = append(args, p, p, p, p)
+	}
+	if f.AccountType != "" {
+		where = append(where, "u.account_type = ?")
+		args = append(args, f.AccountType)
 	}
 	active := `EXISTS (SELECT 1 FROM mfa_methods m WHERE m.user_id = u.id AND m.status = 'active')`
 	switch f.Status {
