@@ -476,6 +476,19 @@ func (h *Handler) SearchEntraGroups(ctx context.Context, req api.SearchEntraGrou
 	return out, nil
 }
 
+func (h *Handler) SearchLdapGroups(ctx context.Context, req api.SearchLdapGroupsRequestObject) (api.SearchLdapGroupsResponseObject, error) {
+	ds := fromDirectoryInput(&api.DirectoryConfigInput{Provider: app.ProviderLDAP, Ldap: &req.Body.Ldap, Secret: req.Body.Secret})
+	groups, err := h.app.SearchLDAPGroups(ctx, actor(ctx), req.Body.Query, ds)
+	if err != nil {
+		return nil, err
+	}
+	out := make(api.SearchLdapGroups200JSONResponse, len(groups))
+	for i, g := range groups {
+		out[i] = api.DirectoryGroup{Id: g.ID, DisplayName: g.DisplayName, Description: strPtr(g.Description)}
+	}
+	return out, nil
+}
+
 // ---------------------------------------------------------------- admins
 
 func (h *Handler) ListAdmins(ctx context.Context, _ api.ListAdminsRequestObject) (api.ListAdminsResponseObject, error) {

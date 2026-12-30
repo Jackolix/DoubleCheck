@@ -128,23 +128,18 @@ func FetchLDAPGroupMembers(ctx context.Context, cfg LDAPConfig, groupDN string) 
 	return ids, nil
 }
 
-// SearchLDAPGroups lists groups whose name contains query. A group's ID is its
-// distinguished name.
+// SearchLDAPGroups lists groups whose name contains query, or the group whose
+// distinguished name it is. A group's ID is its distinguished name.
 func SearchLDAPGroups(ctx context.Context, cfg LDAPConfig, query string) ([]Group, error) {
 	conn, err := dialLDAP(cfg)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	filter := "(objectCategory=group)"
-	if q := strings.TrimSpace(query); q != "" {
-		q = ldap.EscapeFilter(q)
-		filter = "(&" + filter + "(|(cn=*" + q + "*)(sAMAccountName=*" + q + "*)))"
+	res, err := conn.Search(ldapGroupSearch(cfg.BaseDN, query))
+	if ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {
+		return []Group{}, nil // no group with this distinguished name
 	}
-	// 50 results are enough for a picker; the administrator narrows the search.
-	req := ldap.NewSearchRequest(cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 50, 0, false, filter,
-		[]string{"cn", "description"}, nil)
-	res, err := conn.Search(req)
 	if err != nil && !ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
 		return nil, fmt.Errorf("LDAP group search: %w", err)
 	}
@@ -155,6 +150,35 @@ func SearchLDAPGroups(ctx context.Context, cfg LDAPConfig, query string) ([]Grou
 		}
 	}
 	return groups, nil
+}
+
+// ldapGroupSearch builds the search for SearchLDAPGroups. It covers the whole
+// domain, because groups are often kept outside the OU that users are synced from.
+func ldapGroupSearch(baseDN, query string) *ldap.SearchRequest {
+	base, scope, filter := domainRoot(baseDN), ldap.ScopeWholeSubtree, "(objectCategory=group)"
+	if q := strings.TrimSpace(query); domainRoot(q) != q {
+		base, scope = q, ldap.ScopeBaseObject
+	} else if q != "" {
+		q = ldap.EscapeFilter(q)
+		filter = "(&" + filter + "(|(cn=*" + q + "*)(sAMAccountName=*" + q + "*)))"
+	}
+	// 50 results are enough for a picker; the administrator narrows the search.
+	return ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, 50, 0, false, filter, []string{"cn", "description"}, nil)
+}
+
+// domainRoot returns the domain part of a distinguished name, e.g.
+// DC=corp,DC=example,DC=com, or the text itself if it has none.
+func domainRoot(dn string) string {
+	parsed, err := ldap.ParseDN(dn)
+	if err != nil {
+		return dn
+	}
+	for i, rdn := range parsed.RDNs {
+		if len(rdn.Attributes) == 1 && strings.EqualFold(rdn.Attributes[0].Type, "DC") {
+			return (&ldap.DN{RDNs: parsed.RDNs[i:]}).String()
+		}
+	}
+	return dn
 }
 
 func dialLDAP(cfg LDAPConfig) (*ldap.Conn, error) {
@@ -362,16 +386,27 @@ func entraSID(objectID string) string {
 		binary.LittleEndian.Uint32(b[8:]), binary.LittleEndian.Uint32(b[12:]))
 }
 
-// SearchEntraGroups lists groups whose display name starts with query.
+// SearchEntraGroups lists groups whose display name starts with query, or the
+// group whose object ID it is.
 func SearchEntraGroups(ctx context.Context, client *http.Client, cfg EntraConfig, query string) ([]Group, error) {
 	g, err := newGraph(ctx, client, cfg)
 	if err != nil {
 		return nil, err
 	}
-	u := graphBase + "/groups?$top=50&$select=id,displayName,description&$orderby=displayName"
-	if q := strings.TrimSpace(query); q != "" {
-		u += "&$filter=" + url.QueryEscape("startswith(displayName,'"+strings.ReplaceAll(q, "'", "''")+"')")
+	params := url.Values{"$top": {"50"}, "$select": {"id,displayName,description"}}
+	q := strings.TrimSpace(query)
+	if id, err := uuid.Parse(q); err == nil {
+		params.Set("$filter", "id eq '"+id.String()+"'")
+	} else {
+		params.Set("$orderby", "displayName")
+		if q != "" {
+			params.Set("$filter", "startswith(displayName,'"+strings.ReplaceAll(q, "'", "''")+"')")
+			// Graph only filters and sorts in one request as an "advanced query": with
+			// $count and the ConsistencyLevel header that get sends.
+			params.Set("$count", "true")
+		}
 	}
+	u := graphBase + "/groups?" + params.Encode()
 	var page struct {
 		Value []struct {
 			ID          string `json:"id"`

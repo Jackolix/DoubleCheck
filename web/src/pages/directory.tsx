@@ -1,10 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Loader2, RefreshCw, X } from "lucide-react"
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Loader2, RefreshCw } from "lucide-react"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { api, call, errorMessage, type DirectoryConfig, type DirectoryConfigInput, type Schemas } from "@/api/client"
 import { ErrorNote, LoadingRows, Page, Section, Tag } from "@/components/common"
+import { Picker } from "@/components/picker"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -38,6 +39,18 @@ function toForm(c: DirectoryConfig): Form {
   }
 }
 
+/** The settings that a connection test vouches for: where to connect, and as whom. */
+function connection(c: DirectoryConfigInput): string {
+  const parts = c.provider === "ldap" ? [c.ldap?.url, c.ldap?.bind_dn, c.ldap?.insecure_skip_verify] : [c.entra?.tenant_id, c.entra?.client_id]
+  return JSON.stringify([c.provider, ...parts.map((p) => String(p ?? "").trim().toLowerCase())])
+}
+
+/** The group's own name in its distinguished name: Staff for CN=Staff,OU=Groups,DC=corp. */
+function nameInDN(dn: string): string {
+  const cn = /^\s*cn=((?:\\.|[^,\\])+)/i.exec(dn)?.[1]
+  return cn && !/\\[0-9a-f]{2}/i.test(cn) ? cn.replace(/\\(.)/g, "$1") : dn
+}
+
 function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
@@ -61,7 +74,6 @@ export function DirectoryPage() {
   })
   const [form, setForm] = useState<Form | null>(null)
   const [secret, setSecret] = useState("")
-  const [groupQuery, setGroupQuery] = useState("")
   const [groupNames, setGroupNames] = useState<Record<string, string>>({})
   useEffect(() => {
     if (config.data) setForm(toForm(config.data))
@@ -74,7 +86,7 @@ export function DirectoryPage() {
     secret: secret || undefined,
   })
   const test = useMutation({
-    mutationFn: () => call(api.POST("/directory/test", { body: body() })),
+    mutationFn: (b: DirectoryConfigInput) => call(api.POST("/directory/test", { body: b })),
     onError: (e) => toast.error(errorMessage(e)),
   })
   const save = useMutation({
@@ -94,20 +106,32 @@ export function DirectoryPage() {
     },
     onError: (e) => toast.error(errorMessage(e)),
   })
-  const groups = useMutation({
-    mutationFn: () =>
-      call(
-        api.POST("/directory/entra/groups", {
-          body: {
-            query: groupQuery,
-            tenant_id: form!.entra.tenant_id || undefined,
-            client_id: form!.entra.client_id || undefined,
-            client_secret: secret || undefined,
-          },
-        }),
-      ),
-    onError: (e) => toast.error(errorMessage(e)),
+  const searchLdapGroups = (query: string) => call(api.POST("/directory/ldap/groups", { body: { query, ldap: form!.ldap, secret: secret || undefined } }))
+  const searchEntraGroups = (query: string) =>
+    call(
+      api.POST("/directory/entra/groups", {
+        body: {
+          query,
+          tenant_id: form?.entra.tenant_id || undefined,
+          client_id: form?.entra.client_id || undefined,
+          client_secret: secret || undefined,
+        },
+      }),
+    )
+
+  // Groups can be searched with the saved credentials, or with new ones that passed the test.
+  const saved = config.data
+  const usesSaved = !!form && !!saved?.has_secret && !secret && connection(saved) === connection(form)
+  const testIsCurrent = !!form && !!test.variables && connection(test.variables) === connection(form) && (test.variables.secret ?? "") === secret
+  const connected = usesSaved || (testIsCurrent && !!test.data?.ok)
+  const scope = form ? `${connection(form)} ${usesSaved ? "saved" : test.submittedAt}` : ""
+
+  // Only the IDs of the groups are saved: look up the names of those not picked just now.
+  const unnamed = form?.provider === "entra" ? form.entra.group_ids.filter((g) => !groupNames[g]) : []
+  const looked = useQueries({
+    queries: unnamed.map((g) => ({ queryKey: ["entra-group", scope, g], queryFn: () => searchEntraGroups(g), enabled: connected, retry: false, staleTime: Infinity })),
   })
+  const groupName = (id: string) => groupNames[id] ?? looked[unnamed.indexOf(id)]?.data?.[0]?.display_name ?? id
 
   if (config.isPending || !form) return <Page title="Directory sync">{config.error ? <ErrorNote error={config.error} /> : <LoadingRows />}</Page>
   const c = config.data!
@@ -115,6 +139,11 @@ export function DirectoryPage() {
   const setEntra = (p: Partial<Schemas["EntraConfig"]>) => setForm({ ...form, entra: { ...form.entra, ...p } })
   const ro = !canWrite
   const secretLabel = form.provider === "ldap" ? "Bind password" : "Client secret"
+  const directoryName = form.provider === "ldap" ? "Active Directory" : "Entra ID"
+  const groupCount = form.provider === "ldap" ? (form.ldap.group_dn?.trim() ? 1 : 0) : form.entra.group_ids.length
+  const searchAfterTest = "Enter the credentials above and test the connection first. Then you can search for groups here."
+  const selectionChanged =
+    !!test.variables && JSON.stringify([test.variables.ldap, test.variables.entra]) !== JSON.stringify([body().ldap, body().entra])
   const secretHint = c.has_secret && c.provider === form.provider ? "Stored. Leave empty to keep it." : undefined
 
   return (
@@ -161,9 +190,6 @@ export function DirectoryPage() {
             <Field id="l-url" label="Server" hint="ldaps://host:636, or ldap://host:389 with StartTLS. Passwords are never sent unencrypted.">
               <Input id="l-url" value={form.ldap.url} disabled={ro} onChange={(e) => setLdap({ url: e.target.value })} placeholder="ldaps://dc01.corp.example.com:636" />
             </Field>
-            <Field id="l-domain" label="Windows domain" hint="The NetBIOS name users sign in with. Taken from the base DN if empty.">
-              <Input id="l-domain" value={form.ldap.domain} disabled={ro} onChange={(e) => setLdap({ domain: e.target.value })} placeholder="CORP" />
-            </Field>
             <Field id="l-bind" label="Bind account">
               <Input id="l-bind" value={form.ldap.bind_dn} disabled={ro} onChange={(e) => setLdap({ bind_dn: e.target.value })} placeholder="CN=svc-doublecheck,OU=Service,DC=corp,DC=example,DC=com" />
             </Field>
@@ -172,12 +198,6 @@ export function DirectoryPage() {
             </Field>
             <Field id="l-base" label="Search base">
               <Input id="l-base" value={form.ldap.base_dn} disabled={ro} onChange={(e) => setLdap({ base_dn: e.target.value })} placeholder="DC=corp,DC=example,DC=com" />
-            </Field>
-            <Field id="l-group" label="Only members of group" hint="Distinguished name. Nested groups count. Leave empty for all users.">
-              <Input id="l-group" value={form.ldap.group_dn ?? ""} disabled={ro} onChange={(e) => setLdap({ group_dn: e.target.value })} />
-            </Field>
-            <Field id="l-filter" label="User filter">
-              <Input id="l-filter" value={form.ldap.user_filter} disabled={ro} onChange={(e) => setLdap({ user_filter: e.target.value })} className="font-mono text-xs" />
             </Field>
             <label className="flex items-start gap-3 self-end pb-2">
               <Switch checked={form.ldap.insecure_skip_verify} disabled={ro} onCheckedChange={(v) => setLdap({ insecure_skip_verify: v })} />
@@ -200,52 +220,98 @@ export function DirectoryPage() {
             <Field id="e-secret" label={secretLabel} hint={secretHint}>
               <Input id="e-secret" type="password" value={secret} disabled={ro} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" />
             </Field>
-            <Field id="e-domain" label="Windows domain" hint="Hybrid users keep their on-premises domain. Set this to force one domain for everyone.">
-              <Input id="e-domain" value={form.entra.domain} disabled={ro} onChange={(e) => setEntra({ domain: e.target.value })} placeholder="From the user" />
-            </Field>
-            <div className="space-y-2 md:col-span-2">
-              <Label htmlFor="e-groups">Only members of these groups</Label>
-              <div className="flex flex-wrap gap-1.5">
-                {form.entra.group_ids.length === 0 && <span className="text-muted-foreground">All users in the tenant.</span>}
-                {form.entra.group_ids.map((g) => (
-                  <Tag key={g}>
-                    {groupNames[g] ?? <span className="font-mono">{g}</span>}
-                    {!ro && (
-                      <button onClick={() => setEntra({ group_ids: form.entra.group_ids.filter((x) => x !== g) })} aria-label="Remove group">
-                        <X className="size-3" />
-                      </button>
-                    )}
-                  </Tag>
+          </div>
+        )}
+
+        {form.provider !== "none" && canWrite && (
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            <Button variant="outline" onClick={() => test.mutate(body())} disabled={test.isPending}>
+              {test.isPending && <Loader2 className="size-4 animate-spin" />} Test connection
+            </Button>
+            <span className="text-xs text-muted-foreground">Checks the settings without saving them.</span>
+          </div>
+        )}
+        {testIsCurrent && test.data && (
+          <div className={`mt-4 rounded-md border px-4 py-3 ${test.data.ok ? "border-ok/30 bg-ok-soft" : "border-fail/30 bg-fail-soft"}`} role="status">
+            <p className="font-medium">{test.data.message}</p>
+            {test.data.ok && selectionChanged && <p className="text-xs text-muted-foreground">The settings changed since. Test again to see who would be synced now.</p>}
+            {test.data.sample.length > 0 && (
+              <ul className="mt-2 grid gap-x-6 text-xs sm:grid-cols-2">
+                {test.data.sample.map((u) => (
+                  <li key={u.domain + u.username} className="truncate">
+                    <span className="font-mono">{u.domain ? `${u.domain}\\${u.username}` : u.username}</span>
+                    {u.display_name && <span className="text-muted-foreground"> {u.display_name}</span>}
+                  </li>
                 ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {form.provider !== "none" && (
+          <div className="mt-6 space-y-4 border-t pt-6">
+            <h2 className="font-medium">Users to sync</h2>
+            {form.provider === "ldap" && (
+              <div className="max-w-xl">
+                <Picker
+                  id="l-group"
+                  label="Only members of a group"
+                  placeholder="Search groups by name"
+                  empty="All users in the search base."
+                  nothing="No group found."
+                  hint={
+                    connected
+                      ? "Members of nested groups count. You can also paste a group's distinguished name. Choosing another group replaces this one."
+                      : searchAfterTest
+                  }
+                  chosen={form.ldap.group_dn ? [{ id: form.ldap.group_dn, name: nameInDN(form.ldap.group_dn) }] : []}
+                  search={async (q) => (await searchLdapGroups(q)).map((g) => ({ id: g.id, name: g.display_name, description: g.description || g.id }))}
+                  scope={`${scope} ${form.ldap.base_dn}`}
+                  disabled={!connected}
+                  readOnly={ro}
+                  onChange={(next) => setLdap({ group_dn: next.at(-1)?.id ?? "" })}
+                />
               </div>
-              {!ro && (
-                <div className="flex max-w-md gap-2">
-                  <Input id="e-groups" placeholder="Group name starts with" value={groupQuery} onChange={(e) => setGroupQuery(e.target.value)} />
-                  <Button type="button" variant="outline" onClick={() => groups.mutate()} disabled={groups.isPending}>
-                    Search
-                  </Button>
-                </div>
-              )}
-              {groups.data && (
-                <ul className="max-w-md divide-y rounded-md border">
-                  {groups.data.length === 0 && <li className="px-3 py-2 text-muted-foreground">No groups found.</li>}
-                  {groups.data.map((g) => (
-                    <li key={g.id} className="flex items-center justify-between gap-2 px-3 py-2">
-                      <span>{g.display_name}</span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={form.entra.group_ids.includes(g.id)}
-                        onClick={() => {
-                          setGroupNames({ ...groupNames, [g.id]: g.display_name })
-                          setEntra({ group_ids: [...form.entra.group_ids, g.id] })
-                        }}
-                      >
-                        Add
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
+            )}
+            {form.provider === "entra" && (
+              <div className="max-w-xl">
+                <Picker
+                  id="e-groups"
+                  label="Only members of these groups"
+                  placeholder="Search groups by the start of their name"
+                  empty="All users in the tenant."
+                  nothing="No group name starts with this."
+                  hint={
+                    connected
+                      ? "Members of nested groups count. Without a group, everyone in the tenant is synced."
+                      : searchAfterTest
+                  }
+                  chosen={form.entra.group_ids.map((g) => ({ id: g, name: groupName(g) }))}
+                  search={async (q) => (await searchEntraGroups(q)).map((g) => ({ id: g.id, name: g.display_name, description: g.description }))}
+                  scope={scope}
+                  disabled={!connected}
+                  readOnly={ro}
+                  onChange={(next) => {
+                    setGroupNames({ ...groupNames, ...Object.fromEntries(next.filter((g) => g.name !== g.id).map((g) => [g.id, g.name])) })
+                    setEntra({ group_ids: next.map((g) => g.id) })
+                  }}
+                />
+              </div>
+            )}
+            <div className="grid gap-4 md:grid-cols-2">
+              {form.provider === "ldap" ? (
+                <>
+                  <Field id="l-filter" label="User filter">
+                    <Input id="l-filter" value={form.ldap.user_filter} disabled={ro} onChange={(e) => setLdap({ user_filter: e.target.value })} className="font-mono text-xs" />
+                  </Field>
+                  <Field id="l-domain" label="Windows domain" hint="The NetBIOS name users sign in with. Taken from the base DN if empty.">
+                    <Input id="l-domain" value={form.ldap.domain} disabled={ro} onChange={(e) => setLdap({ domain: e.target.value })} placeholder="CORP" />
+                  </Field>
+                </>
+              ) : (
+                <Field id="e-domain" label="Windows domain" hint="Hybrid users keep their on-premises domain. Set this to force one domain for everyone.">
+                  <Input id="e-domain" value={form.entra.domain} disabled={ro} onChange={(e) => setEntra({ domain: e.target.value })} placeholder="From the user" />
+                </Field>
               )}
             </div>
           </div>
@@ -275,8 +341,12 @@ export function DirectoryPage() {
             <label className="flex items-start gap-3">
               <Switch checked={form.disable_missing} disabled={ro} onCheckedChange={(v) => setForm({ ...form, disable_missing: v })} />
               <span>
-                Disable users that leave the directory
-                <span className="block text-xs text-muted-foreground">They can no longer pass the second factor.</span>
+                {groupCount === 0 ? "Disable users who leave the directory" : groupCount === 1 ? "Disable users who leave the group" : "Disable users who leave the groups"}
+                <span className="block text-xs text-muted-foreground">
+                  {groupCount === 0
+                    ? `When their account is gone from ${directoryName}, they can't sign in on machines with DoubleCheck any more.`
+                    : "They can't sign in on machines with DoubleCheck any more, even if their account still exists."}
+                </span>
               </span>
             </label>
           </div>
@@ -284,30 +354,9 @@ export function DirectoryPage() {
 
         {canWrite && (
           <div className="mt-6 flex flex-wrap items-center gap-2">
-            {form.provider !== "none" && (
-              <Button variant="outline" onClick={() => test.mutate()} disabled={test.isPending}>
-                {test.isPending && <Loader2 className="size-4 animate-spin" />} Test connection
-              </Button>
-            )}
             <Button onClick={() => save.mutate()} disabled={save.isPending}>
               Save
             </Button>
-          </div>
-        )}
-
-        {test.data && (
-          <div className={`mt-4 rounded-md border px-4 py-3 ${test.data.ok ? "border-ok/30 bg-ok-soft" : "border-fail/30 bg-fail-soft"}`} role="status">
-            <p className="font-medium">{test.data.message}</p>
-            {test.data.sample.length > 0 && (
-              <ul className="mt-2 grid gap-x-6 text-xs sm:grid-cols-2">
-                {test.data.sample.map((u) => (
-                  <li key={u.domain + u.username} className="truncate">
-                    <span className="font-mono">{u.domain ? `${u.domain}\\${u.username}` : u.username}</span>
-                    {u.display_name && <span className="text-muted-foreground"> {u.display_name}</span>}
-                  </li>
-                ))}
-              </ul>
-            )}
           </div>
         )}
       </div>

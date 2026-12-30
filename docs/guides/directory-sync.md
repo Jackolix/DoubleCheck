@@ -8,6 +8,9 @@ Second factors are never touched by sync.
 Configure it under **Directory sync**. **Test connection** checks the settings
 without saving them and shows a sample of the users it would sync.
 
+Enter the credentials, test the connection, choose which users to sync, then
+save.
+
 ## Active Directory (LDAP)
 
 Only available for single-tenant servers (a cloud service usually cannot reach
@@ -20,9 +23,13 @@ your domain controllers).
 | Bind account | `CN=svc-doublecheck,OU=Service Accounts,DC=corp,DC=example,DC=com` |
 | Bind password | stored encrypted |
 | Search base | `DC=corp,DC=example,DC=com` |
-| Only members of group | `CN=DoubleCheck Users,OU=Groups,DC=corp,DC=example,DC=com` (nested groups count) |
+| Only members of a group | `DoubleCheck Users` (nested groups count) |
 | User filter | `(&(objectCategory=person)(objectClass=user))` |
 
+- **Test connection** first; after that you can search for the group by any part
+  of its name, or paste its distinguished name. The search covers the whole
+  domain, also outside the search base. Once the bind password is saved, you can
+  search without testing again.
 - The connection always uses TLS: `ldaps://`, or `ldap://` with StartTLS.
   DoubleCheck refuses to send the bind password unencrypted.
 - *Skip certificate check* is for tests with a self-signed domain controller
@@ -48,7 +55,10 @@ Create an app registration in the Entra admin center:
 3. **Certificates & secrets → New client secret.** Copy the value.
 
 In DoubleCheck enter the directory (tenant) ID, application (client) ID and
-client secret. Optionally pick groups (members of nested groups count).
+client secret, then **Test connection**. After that you can limit the sync to
+the members of groups (members of nested groups count): type the start of a
+group's name, or paste its object ID. Once the credentials are saved, you can
+search for groups without testing again.
 
 How Entra users map to Windows accounts:
 
@@ -72,6 +82,27 @@ of machine they sign in on, even though Windows shows `CORP\jdoe` on one and
 With **Sync automatically** on, the sync runs every *N* minutes (at least 15)
 in the background. **Sync now** starts one immediately. In a cloud deployment
 with several replicas, each tenant's sync still runs only once at a time.
+
+## Users who leave
+
+With **Disable users who leave the directory** on, each sync disables the
+users it synced before and no longer finds. What it looks at is the selection
+under *Users to sync*:
+
+- **No group chosen:** users whose account was deleted from the directory.
+- **Groups chosen:** users who are in none of these groups any more, even if
+  their account still exists. This includes everyone outside the groups when
+  you add the first group to a sync that covered all users until then.
+- **Active Directory:** the search base and the user filter count too.
+
+A disabled user cannot sign in on machines with DoubleCheck, not even with the
+password alone. They keep their second factors, and the next sync that finds
+them again enables them. Users who were added by hand or at their first sign-in
+and that sync never found are left alone.
+
+With the setting off, users who leave stay as they are. An account that is
+*disabled* in the directory but still found by the sync is always disabled in
+DoubleCheck, with the setting on or off.
 
 ## Groups for policies
 

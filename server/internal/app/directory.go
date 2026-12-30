@@ -304,6 +304,29 @@ func (a *App) SearchEntraGroups(ctx context.Context, actor Actor, query string, 
 	return groups, nil
 }
 
+// SearchLDAPGroups searches groups with settings that need not be saved yet.
+// The secret falls back to the stored one, as for a connection test.
+func (a *App) SearchLDAPGroups(ctx context.Context, actor Actor, query string, ds DirectorySettings) ([]directory.Group, error) {
+	if err := actor.requireWrite(); err != nil {
+		return nil, err
+	}
+	ds.Provider, ds.IntervalMinutes = ProviderLDAP, 60
+	if err := a.validateDirectory(&ds); err != nil { // also refuses LDAP in the cloud service
+		return nil, err
+	}
+	secret, err := a.directorySecret(ctx, actor.TenantID, ds)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	groups, err := a.directory.SearchLDAPGroups(ctx, ds.ldapConfig(secret), query)
+	if err != nil {
+		return nil, Invalid("%s", err.Error())
+	}
+	return groups, nil
+}
+
 // SearchDirectoryGroups searches the groups of the configured directory, for
 // choosing the groups a policy applies to.
 func (a *App) SearchDirectoryGroups(ctx context.Context, actor Actor, query string) ([]directory.Group, error) {

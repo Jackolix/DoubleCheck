@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowDown, ArrowUp, Plus, Search, Trash2, TriangleAlert, X } from "lucide-react"
+import { ArrowDown, ArrowUp, Plus, Trash2, TriangleAlert } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { Link } from "react-router"
 import { toast } from "sonner"
@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { api, call, errorMessage, type AskRule, type MethodType, type Policy, type Settings } from "@/api/client"
 import { ErrorNote, LoadingRows, Page, Tag } from "@/components/common"
 import { useConfirm } from "@/components/confirm"
+import { Picker } from "@/components/picker"
 import { Choice, NumberField, Toggle } from "@/components/settings-fields"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -159,79 +160,6 @@ function AskFields({ id, title, rule, onChange }: { id: string; title: string; r
           <span className="text-muted-foreground">min after last code</span>
         </label>
       )}
-    </div>
-  )
-}
-
-type Found = { id: string; name: string; description?: string }
-
-/** Searches for things and lists the chosen ones as tags. */
-function Picker({
-  id,
-  label,
-  placeholder,
-  empty,
-  nothing,
-  hint,
-  chosen,
-  search,
-  onChange,
-}: {
-  id: string
-  label: string
-  placeholder: string
-  empty: string
-  nothing: string
-  hint: ReactNode
-  chosen: { id: string; name: string; gone?: boolean }[]
-  search: (q: string) => Promise<Found[]>
-  onChange: (ids: { id: string; name: string }[]) => void
-}) {
-  const [q, setQ] = useState("")
-  const [dq, setDq] = useState("")
-  useEffect(() => {
-    const t = setTimeout(() => setDq(q.trim()), 300)
-    return () => clearTimeout(t)
-  }, [q])
-  const found = useQuery({ queryKey: [id, dq], queryFn: () => search(dq), enabled: dq.length > 0, retry: false })
-  const has = (x: string) => chosen.some((c) => c.id.toLowerCase() === x.toLowerCase())
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={id}>{label}</Label>
-      <div className="flex flex-wrap gap-1.5">
-        {chosen.length === 0 && <span className="text-muted-foreground">{empty}</span>}
-        {chosen.map((c) => (
-          <Tag key={c.id}>
-            {c.name}
-            {c.gone && <span className="font-normal">· removed</span>}
-            <button type="button" onClick={() => onChange(chosen.filter((x) => x.id !== c.id))} aria-label={`Remove ${c.name}`}>
-              <X className="size-3" />
-            </button>
-          </Tag>
-        ))}
-      </div>
-      <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input id={id} className="pl-8" placeholder={placeholder} value={q} onChange={(e) => setQ(e.target.value)} />
-      </div>
-      {found.error && <ErrorNote error={found.error} />}
-      {found.data && (
-        <ul className="max-h-48 divide-y overflow-y-auto rounded-md border">
-          {found.data.length === 0 && <li className="px-3 py-2 text-muted-foreground">{nothing}</li>}
-          {found.data.map((f) => (
-            <li key={f.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
-              <span className="min-w-0">
-                {f.name}
-                {f.description && <span className="block truncate text-xs text-muted-foreground">{f.description}</span>}
-              </span>
-              <Button type="button" size="sm" variant="ghost" disabled={has(f.id)} onClick={() => onChange([...chosen, { id: f.id, name: f.name }])}>
-                {has(f.id) ? "Added" : "Add"}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="text-xs text-muted-foreground">{hint}</p>
     </div>
   )
 }

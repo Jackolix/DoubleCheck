@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/go-ldap/ldap/v3"
 )
 
 func TestGUIDString(t *testing.T) {
@@ -111,5 +113,65 @@ func TestFetchEntraGroupsPagingAndDedup(t *testing.T) {
 	_, err = FetchEntra(context.Background(), srv.Client(), EntraConfig{TenantID: "t", ClientID: "c", ClientSecret: "wrong"})
 	if err == nil || !strings.Contains(err.Error(), "bad secret") {
 		t.Fatalf("expected the Entra error message, got %v", err)
+	}
+}
+
+func TestLDAPGroupSearch(t *testing.T) {
+	const root = "dc=corp,dc=example,dc=com"
+	for query, want := range map[string]struct {
+		base   string
+		scope  int
+		filter string
+	}{
+		"":         {root, ldap.ScopeWholeSubtree, "(objectCategory=group)"},
+		" Staff ":  {root, ldap.ScopeWholeSubtree, "(&(objectCategory=group)(|(cn=*Staff*)(sAMAccountName=*Staff*)))"},
+		"a*)(cn=b": {root, ldap.ScopeWholeSubtree, `(&(objectCategory=group)(|(cn=*a\2a\29\28cn=b*)(sAMAccountName=*a\2a\29\28cn=b*)))`},
+		"CN=Staff": {root, ldap.ScopeWholeSubtree, "(&(objectCategory=group)(|(cn=*CN=Staff*)(sAMAccountName=*CN=Staff*)))"},
+		"CN=Staff,OU=Groups,DC=corp,DC=example,DC=com": {"CN=Staff,OU=Groups,DC=corp,DC=example,DC=com", ldap.ScopeBaseObject, "(objectCategory=group)"},
+	} {
+		// Groups are found outside the OU that users are synced from.
+		r := ldapGroupSearch("OU=People, DC=corp,DC=example,DC=com", query)
+		if !strings.EqualFold(r.BaseDN, want.base) || r.Scope != want.scope || r.Filter != want.filter {
+			t.Errorf("%q: got base %q, scope %d, filter %s", query, r.BaseDN, r.Scope, r.Filter)
+		}
+		if _, err := ldap.CompileFilter(r.Filter); err != nil {
+			t.Errorf("%q: %v", query, err)
+		}
+	}
+}
+
+func TestSearchEntraGroups(t *testing.T) {
+	const id = "73d664e4-0886-4a73-b745-c694da45ddb4"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/oauth2/v2.0/token") {
+			_, _ = w.Write([]byte(`{"access_token":"tok"}`))
+			return
+		}
+		q := r.URL.Query()
+		// Like Microsoft Graph: filter and sort together need an advanced query.
+		if q.Has("$filter") && q.Has("$orderby") && (q.Get("$count") != "true" || r.Header.Get("ConsistencyLevel") != "eventual") {
+			w.WriteHeader(400)
+			_, _ = w.Write([]byte(`{"error":{"code":"Request_UnsupportedQuery","message":"Sorting not supported for current query."}}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"value": []any{
+			map[string]any{"id": id, "displayName": q.Get("$filter")}}})
+	}))
+	defer srv.Close()
+	graphBase, loginBase = srv.URL+"/v1.0", srv.URL
+
+	for query, filter := range map[string]string{
+		"":                  "",
+		" R&D ":             "startswith(displayName,'R&D')",
+		"Bob's team":        "startswith(displayName,'Bob''s team')",
+		strings.ToUpper(id): "id eq '" + id + "'",
+	} {
+		groups, err := SearchEntraGroups(context.Background(), srv.Client(), EntraConfig{TenantID: "t", ClientID: "c", ClientSecret: "s"}, query)
+		if err != nil {
+			t.Fatalf("%q: %v", query, err)
+		}
+		if len(groups) != 1 || groups[0].ID != id || groups[0].DisplayName != filter {
+			t.Fatalf("%q: got %+v", query, groups)
+		}
 	}
 }

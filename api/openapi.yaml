@@ -869,6 +869,33 @@ paths:
                 items: { $ref: "#/components/schemas/EntraGroup" }
         "400": { $ref: "#/components/responses/BadRequest" }
 
+  /directory/ldap/groups:
+    post:
+      tags: [directory]
+      operationId: searchLdapGroups
+      summary: Search Active Directory groups with the given settings
+      description: |
+        For choosing the group to sync before the settings are saved. Without a
+        `secret` it uses the saved bind password, which only goes to the server and
+        bind account it was saved for. Single mode only.
+      security:
+        - adminSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LdapGroupSearchRequest" }
+      responses:
+        "200":
+          description: Up to 50 groups
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/DirectoryGroup" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   # ------------------------------------------------------------------ admins
   /admins:
     get:
@@ -2369,6 +2396,14 @@ components:
         tenant_id: { type: string, description: Use these credentials instead of the saved ones }
         client_id: { type: string }
         client_secret: { type: string }
+
+    LdapGroupSearchRequest:
+      type: object
+      required: [query, ldap]
+      properties:
+        query: { type: string, maxLength: 1024, description: "Part of the group's name, or its distinguished name" }
+        ldap: { $ref: "#/components/schemas/LdapConfig" }
+        secret: { type: string, description: Bind password; the saved one if left out }
 
     EntraGroup:
       type: object
