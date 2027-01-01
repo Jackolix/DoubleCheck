@@ -116,7 +116,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: microsoft/setup-msbuild@v2
+      - uses: microsoft/setup-msbuild@v3
       # One patch version after the latest release, so that the MSI installs over it.
       # MSBuild reads ClientVersion from the environment (Directory.Build.targets).
       # The upgrade test uses the same release, also when a newer one comes out meanwhile.
