@@ -103,7 +103,7 @@ jobs:
               -ldflags "-s -w -X github.com/Jackolix/DoubleCheck/server/internal/app.Version=$VERSION" \
               -o ../dist/doublecheck-$VERSION-$os-$arch$ext ./cmd/doublecheck
           done
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/*
@@ -135,7 +135,7 @@ jobs:
           dotnet tool install --global wix --version 6.0.2  # WiX 7 requires accepting the OSMF EULA
           cd installer
           wix build Product-configurable.wxs -arch x64 -d Version=$version -o DoubleCheck-$version.msi
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           draft: true
           files: |
